@@ -16,6 +16,10 @@ public sealed record AuditProductionRequest(
 {
     /// <summary>Design-task snapshot used when the review decisions were made.</summary>
     public string RouteFingerprint { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservationDay { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ObservationFiles { get; init; }
     // Omit empty selections so older request fingerprints stay valid.
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> ActualRepeatLegIds { get; init; } = [];
@@ -30,6 +34,9 @@ public sealed record AuditProductionRequest(
     public IReadOnlyList<string> ConfirmedPassIds { get; init; } = [];
     /// <summary>When true, only checked passes may contribute to production selection.</summary>
     public bool RequirePassConfirmation { get; init; }
+    /// <summary>Export the explicitly reviewed Passes while retaining observations outside that scope for review.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExportConfirmedSubset { get; init; }
     /// <summary>Explicit user choice to continue processing coordinate-valid samples outside confirmed selections.</summary>
     public bool IncludeUnconfirmedSamples { get; init; }
     /// <summary>Per-leg manual assignment, kept separate from automatic match evidence.</summary>
@@ -103,15 +110,21 @@ public sealed class AuditProductionService
         PlannedSurveyLineTask[] Tasks, double? Axis, string[] Warnings);
 
     public static string RecognitionInputFingerprint(FieldMagFolderAnalysis analysis,
-        IReadOnlyList<PlannedSurveyLineTask> tasks, AuditProductionRequest? request, string routeFingerprint = "") =>
-        TrackSegmentationReferenceService.Hash(JsonSerializer.Serialize(new
+        IReadOnlyList<PlannedSurveyLineTask> tasks, AuditProductionRequest? request, string routeFingerprint = "")
+    {
+        var evidence = new
         {
             Source = analysis.Fingerprint, Route = routeFingerprint, Tasks = tasks,
             Windows = request?.MissionWindows.Select(w => w.TaskScopeSource == "AUTO"
                 ? w with { SurveyTaskStableIds = [] } : w).ToArray(),
             request?.SpatialScreening, request?.TrackSegmentation, request?.ProjectCentralMeridian,
             Version = RecognitionVersion(request)
-        }));
+        };
+        string json = request?.ObservationDay is not null || request?.ObservationFiles is not null
+            ? JsonSerializer.Serialize(new { evidence, request.ObservationDay, request.ObservationFiles })
+            : JsonSerializer.Serialize(evidence);
+        return TrackSegmentationReferenceService.Hash(json);
+    }
 
     public static string RecognitionVersion(AuditProductionRequest? request) => request?.TrackSegmentation?.Enabled == true
         ? TrackSegmentationService.AlgorithmVersion + "/" + WholeLegMatcherService.AlgorithmVersion : WholeLegMatcherService.AlgorithmVersion;
@@ -143,6 +156,17 @@ public sealed class AuditProductionService
         _cachedAnalysis = analysis; _screeningKey = screeningKey; _screening = screening;
         Stage("screening", reuseScreening);
         var activeSamples = screening?.IncludedSamples ?? analysis.UavSamples;
+        if (request?.ObservationDay is { } day)
+        {
+            var date = DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(analysis.ProjectTimeZoneId);
+            activeSamples = activeSamples.Where(row => ProjectTime.Date(row.TimestampUtc, zone) == date).ToArray();
+        }
+        if (request?.ObservationFiles is { } selectedFiles)
+        {
+            var files = selectedFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            activeSamples = activeSamples.Where(row => files.Contains(row.SourceFile)).ToArray();
+        }
         bool screeningMatches = screening is null || request?.ScreeningFingerprint == screening.Fingerprint;
         bool hasDecisions = request is not null && (request.ActualRepeatLegIds.Count > 0 || request.QualityConfirmations.Count > 0 ||
             request.ConfirmedPassIds.Count > 0 || request.ManualLegAssignments.Count > 0 ||
@@ -420,7 +444,9 @@ public sealed class AuditProductionService
         if (productionAnomalies.Any(x => x.ProductionDecision == "KEEP_PENDING_REVIEW" &&
             x.Samples.Any(s => selectedKeys.Contains((s.SourceFile, s.SourceRecord)))))
             blocked.Add("PRODUCTION_ANOMALY_REVIEW: 已选数据含证据不足的停留区间，保留并待复核。");
-        bool draft = blocked.Count > 0;
+        bool subset = request?.ExportConfirmedSubset == true && request.RequirePassConfirmation &&
+            decisionsMatch && selected.Count > 0;
+        bool draft = blocked.Any(reason => !subset || !IsConfirmedSubsetAdvisory(reason));
         // Recompute the selected footprint from actual chosen observations,
         // not from all passes that happened to be recognised.
         var selectedCoverage = passes.Select(pass =>
@@ -446,6 +472,10 @@ public sealed class AuditProductionService
         Stage("snapshot");
         return result;
     }
+
+    private static bool IsConfirmedSubsetAdvisory(string reason) => reason.Split(':', 2)[0] is
+        "UNRESOLVED_LEGS" or "PASS_REVIEW_REQUIRED" or "QC_REVIEW_REQUIRED" or "PRODUCTION_SELECTION_REVIEW" or
+        "PRODUCTION_ANOMALY_EXCLUDED" or "SPATIAL_SCREENING_REVIEW";
 
     private static SurveyExecutionResult ApplyManualAssignments(SurveyExecutionResult execution,
         IReadOnlyList<PlannedSurveyLineTask> tasks,

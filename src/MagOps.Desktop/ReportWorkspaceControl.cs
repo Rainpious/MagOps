@@ -5,22 +5,27 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace MagOps.Desktop;
 
-internal sealed class ReportWorkspaceControl : UserControl
+internal sealed class ReportWorkspaceControl : UserControl, IReportWorkspaceState
 {
     private readonly Dictionary<string, TextBox> _fields = new();
     private readonly RichTextBox _checks = new() { Dock = DockStyle.Fill, ReadOnly = true };
-    private readonly Label _context = new() { AutoSize = true, MaximumSize = new Size(1000, 0) };
+    private readonly Label _context = new() { AutoSize = true };
+    private readonly Label _workfileStatus = UiComponents.HelpLabel("");
+    private readonly ToolTip _statusTips = new();
+    private string? _pingquanWorkfile;
+    private string? _tarmanWorkfile;
+    private ComboBox? _workfileTemplate;
     private bool _loading;
     private ReportInputs _loaded = new();
     private readonly DataGridView _surveyTasks = new();
     private readonly DataGridView _repeatPairs = new();
     private readonly DataGridView _supplements = new();
     private readonly DataGridView _staticTrials = new();
-    private readonly Label _freshness = new() { AutoSize = true, MaximumSize = new Size(1000, 0) };
+    private readonly Label _freshness = new() { AutoSize = true };
     public bool HasChanges { get; private set; }
     public event EventHandler? Changed;
 
-    public ReportWorkspaceControl(Action save, Action check, Action generate, Action exportTemplate, Action openOutput, Action rediscover, Action importDesign, Action? qualityCheck = null, Action? shared = null, Action? delivery = null, Action<string>? workingReport = null)
+    public ReportWorkspaceControl(Action save, Action check, Action generate, Action exportTemplate, Action openOutput, Action rediscover, Action importDesign, Action? qualityCheck = null, Action? shared = null, Action? delivery = null, Action<string>? workingReport = null, Action? editProjectProfile = null)
     {
         Dock = DockStyle.Fill;
         _checks.AccessibleName = "报告检查结果与统计";
@@ -28,48 +33,105 @@ internal sealed class ReportWorkspaceControl : UserControl
         _repeatPairs.AccessibleName = "报告检查线配对";
         _supplements.AccessibleName = "报告人工补录";
         _staticTrials.AccessibleName = "报告独立静态试验";
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = UiTheme.PagePadding };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = UiTheme.PagePadding };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.Controls.Add(UiComponents.PageHeader("报告编写", "选择工作稿模板后，可在 Word 中续写。更新或导出前，请保存并关闭工作稿。"), 0, 0);
+        for (int row = 0; row < 6; row++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(UiComponents.PageHeader("报告编写"), 0, 0);
+        Disposed += (_, _) => _statusTips.Dispose();
+        foreach (Label status in new[] { _context, _freshness, _workfileStatus })
+        {
+            status.Font = UiTheme.CaptionFont;
+            status.ForeColor = UiTheme.TextSecondary;
+            status.AutoSize = false;
+            status.AutoEllipsis = true;
+            status.Dock = DockStyle.Fill;
+            status.Height = status.Font.Height + 6;
+            status.TextChanged += (_, _) => _statusTips.SetToolTip(status, status.Text);
+        }
         root.Controls.Add(_context, 0, 1);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        void ActionButton(string title, Action action)
-        { var button = new Button { Text = title, AutoSize = true }; button.Click += (_, _) => action(); actions.Controls.Add(button); }
-        ActionButton("保存资料", save); ActionButton("检查与统计", check); ActionButton("生成 Word 草稿", generate);
-        if (delivery != null) ActionButton("生成小结审阅与交付文件", delivery);
+        var workfileActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, BackColor = UiTheme.Surface,
+            Padding = new Padding(4, 3, 4, 3), Margin = new Padding(0, 2, 0, 3)
+        };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+        var tools = new ContextMenuStrip();
+        void AddTool(string title, Action action) => tools.Items.Add(title, null, (_, _) => action());
+        AddTool("生成 Word 草稿…", generate);
+        if (delivery is not null) AddTool("生成小结审阅与交付文件", delivery);
         if (workingReport != null)
         {
-            var format = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 115, AccessibleName = "工作稿模板" };
+            var format = _workfileTemplate = new ComboBox
+                { DropDownStyle = ComboBoxStyle.DropDownList, Width = 115, AccessibleName = "工作稿模板" };
             format.Items.AddRange(["平泉", "塔尔曼"]);
             format.SelectedIndex = 0;
-            actions.Controls.Add(format);
-            foreach (var verb in new[] { "新建", "打开", "更新", "导出" })
+            workfileActions.Controls.Add(new Label
             {
-                var button = new Button { AutoSize = true };
-                void SetLabel() => button.Text = verb + format.SelectedItem + (verb == "导出" ? "交付稿" : "工作稿");
+                Text = "工作稿模板", Font = UiTheme.CaptionFont, AutoSize = true, Margin = new Padding(4, 11, 2, 0)
+            });
+            format.Margin = new Padding(4, 7, 8, 2);
+            workfileActions.Controls.Add(format);
+            foreach (var verb in new[] { "打开", "新建", "导出" })
+            {
+                string suffix = verb == "导出" ? "交付稿" : "工作稿";
+                string Command() => verb + format.SelectedItem + suffix;
+                var button = UiComponents.Button(verb + suffix, (_, _) => workingReport(Command()),
+                    verb == "打开" ? UiButtonRole.Primary : UiButtonRole.Neutral);
+                void SetLabel() => button.AccessibleName = Command();
                 SetLabel();
                 format.SelectedIndexChanged += (_, _) => SetLabel();
-                button.Click += (_, _) => workingReport(button.Text);
-                actions.Controls.Add(button);
+                if (verb == "导出")
+                {
+                    _statusTips.SetToolTip(button, "先在 Word 保存并关闭工作稿。");
+                    actions.Controls.Add(button);
+                }
+                else workfileActions.Controls.Add(button);
             }
-            foreach (var label in new[] { "更新塔尔曼表 4-3 探头参数", "更新塔尔曼日变基站", "更新塔尔曼日变站选址及基值", "更新塔尔曼图 5-1 偏航距", "塔尔曼第二轮装配" })
+            workfileActions.Controls.Add(UiComponents.Button("选择工作稿…", (_, _) =>
+                workingReport("选择" + format.SelectedItem + "工作稿"), UiButtonRole.Subtle));
+            format.SelectedIndexChanged += (_, _) => UpdateWorkfileStatus();
+            UpdateWorkfileStatus();
+            var refreshDraft = new ToolStripMenuItem("更新工作稿…")
             {
-                var button = new Button { Text = label, AutoSize = true, Visible = false };
-                format.SelectedIndexChanged += (_, _) => button.Visible = Equals(format.SelectedItem, "塔尔曼");
-                button.Click += (_, _) => workingReport(label);
-                actions.Controls.Add(button);
-            }
+                ToolTipText = "先在 Word 保存并关闭要更新的工作稿。"
+            };
+            refreshDraft.Click += (_, _) => workingReport("更新" + format.SelectedItem + "工作稿");
+            tools.Items.Add(refreshDraft);
+            var tarman = new ToolStripMenuItem("局部更新塔尔曼工作稿") { Enabled = false };
+            foreach (var label in new[] { "更新塔尔曼表 4-3 探头参数", "更新塔尔曼日变基站", "更新塔尔曼日变站选址及基值", "更新塔尔曼图 5-1 偏航距", "塔尔曼第二轮装配" })
+                tarman.DropDownItems.Add(label, null, (_, _) => workingReport(label));
+            format.SelectedIndexChanged += (_, _) => tarman.Enabled = Equals(format.SelectedItem, "塔尔曼");
+            tools.Items.Add(tarman);
         }
-        ActionButton("另存内置模板", exportTemplate);
-        ActionButton("字段字典", () => { using var dialog = new ReportFieldDictionaryDialog(); dialog.ShowDialog(this); }); ActionButton("打开报告目录", openOutput);
-        ActionButton("重新识别已有成果", rediscover);
-        if (shared is not null) ActionButton("引用共用资料", shared);
-        ActionButton("引用当前设计身份", importDesign);
-        if (qualityCheck is not null) ActionButton("独立质量验算", qualityCheck);
-        root.Controls.Add(actions, 0, 2);
-        var tabs = new TabControl
+        tools.Items.Add(new ToolStripSeparator());
+        AddTool("重新识别已有成果", rediscover);
+        if (shared is not null) AddTool("引用共用资料", shared);
+        if (editProjectProfile is not null) AddTool("项目报告资料字典…", editProjectProfile);
+        AddTool("引用当前设计身份", importDesign);
+        if (qualityCheck is not null) AddTool("独立质量验算", qualityCheck);
+        tools.Items.Add(new ToolStripSeparator());
+        AddTool("字段字典", () => { using var dialog = new ReportFieldDictionaryDialog(); dialog.ShowDialog(this); });
+        AddTool("另存内置模板", exportTemplate);
+        actions.Controls.Add(UiComponents.Button("保存报告资料", (_, _) => save()));
+        actions.Controls.Add(UiComponents.Button("检查与统计", (_, _) => check()));
+        AddTool("打开报告目录", openOutput);
+        var deliveryAction = actions.Controls.OfType<Button>().FirstOrDefault(b => b.Text == "导出交付稿");
+        if (deliveryAction is not null) actions.Controls.SetChildIndex(deliveryAction, actions.Controls.Count - 1);
+        var more = UiComponents.Button("报告工具 ▾", (_, _) => { }, UiButtonRole.Subtle);
+        more.Click += (_, _) => tools.Show(more, new Point(0, more.Height));
+        more.ContextMenuStrip = tools;
+        more.Disposed += (_, _) => tools.Dispose();
+        actions.Controls.Add(more);
+        if (workingReport is not null)
+        {
+            root.Controls.Add(workfileActions, 0, 2);
+            root.Controls.Add(_workfileStatus, 0, 3);
+        }
+        else workfileActions.Dispose();
+        root.Controls.Add(actions, 0, 4);
+        root.Controls.Add(_freshness, 0, 5);
+        var tabs = new SectionTabs
         {
             Dock = DockStyle.Fill,
             Multiline = true,
@@ -78,14 +140,35 @@ internal sealed class ReportWorkspaceControl : UserControl
             Padding = new Point(10, 4)
         };
         var info = new TabPage("资料与来源");
-        var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(8) };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120)); form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); info.AutoScroll = true; info.Controls.Add(form);
-        void Field(string key, string title, string? kind = null)
+        var advanced = new TabPage("统计与边界");
+        TableLayoutPanel BuildForm(TabPage page)
         {
-            int row = form.RowCount++; form.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            form.Controls.Add(new Label { Text = title, AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, 0, row);
-            var box = MakeBox(key); box.AccessibleName = title; form.Controls.Add(box, 1, row);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(12) };
+            void FitFormWidth() => layout.MaximumSize = new Size(layout.LogicalToDeviceUnits(1180), 0);
+            FitFormWidth();
+            layout.DpiChangedAfterParent += (_, _) => FitFormWidth();
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            page.AutoScroll = true;
+            page.Controls.Add(layout);
+            return layout;
+        }
+        var form = BuildForm(info);
+        var advancedForm = BuildForm(advanced);
+        void Field(string key, string title, string? kind = null, TableLayoutPanel? section = null)
+        {
+            var layout = section ?? form;
+            int row = layout.RowCount++;
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.Controls.Add(new Label { Text = title, AutoSize = true, Margin = new Padding(3, 8, 12, 3) }, 0, row);
+            var box = MakeBox(key);
+            box.AccessibleName = title;
+            box.Dock = kind is null ? DockStyle.Left : DockStyle.Fill;
+            if (kind is null)
+                box.Width = key is nameof(ReportInputs.ProjectName) or nameof(ReportInputs.WorkareaName)
+                    or nameof(ReportInputs.Organization) or nameof(ReportInputs.Author) ? 345 : 230;
+            layout.Controls.Add(box, 1, row);
             if (kind is null) return;
             var browse = new Button { Text = "选择…", AccessibleName = "选择" + title, AutoSize = true };
             browse.Click += (_, _) =>
@@ -95,42 +178,47 @@ internal sealed class ReportWorkspaceControl : UserControl
                 else
                 { using var dialog = new OpenFileDialog { Filter = kind == "csv" ? "正式测线 CSV|*.csv" : kind == "kml" ? "设计边界KML|*.kml" : kind == "quality" ? "质量验算结果|质量验算结果.json;result.json" : "MagOps报告模板|*.docx", CheckFileExists = true }; if (dialog.ShowDialog(this) == DialogResult.OK) box.Text = dialog.FileName; }
             };
-            form.Controls.Add(browse, 2, row);
+            layout.Controls.Add(browse, 2, row);
         }
         Field(nameof(ReportInputs.ProjectName), "项目名称"); Field(nameof(ReportInputs.WorkareaName), "工区名称");
-        Field(nameof(ReportInputs.QualityCheckResultPath), "质量验算结果文件（可选）", "quality");
-        form.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(760, 0),
-            Text = "报告数据有两种来源：独立验算目录中的“动态噪声逐线统计.csv”按母线列Sv；“动态噪声直方图分箱.csv”复核其报告图。正式报告编译目录中的“母测线统计.csv”列“动态噪声Sv参考值_nT”是正式报告统计口径。若需把独立结果作为参考附表和图，请在此选择其“质量验算结果.json”；该参考不会替换正式统计或自动判定合格。" }, 1, form.RowCount++);
+
         Field(nameof(ReportInputs.Organization), "编写单位"); Field(nameof(ReportInputs.Author), "编写人");
         Field(nameof(ReportInputs.ReportDate), "报告日期"); Field(nameof(ReportInputs.ProductionCsv), "正式测线 CSV", "csv");
-        Field(nameof(ReportInputs.AssessmentDirectory), "飞行评估（可选）", "folder"); Field(nameof(ReportInputs.TemplatePath), "自选模板（可选）", "docx");
-        Field(nameof(ReportInputs.MaximumTimeGapSeconds), "连续时间上限秒");
-        Field(nameof(ReportInputs.MaximumSpatialGapM), "连续距离上限m");
-        Field(nameof(ReportInputs.KmlMatchToleranceM), "飞高匹配容差m");
-        Field(nameof(ReportInputs.RepeatMatchToleranceM), "检查配对容差m");
-        Field(nameof(ReportInputs.GradientLimitNtKm), "噪声梯度限nT/km");
-        Field(nameof(ReportInputs.DesignBoundaryKml), "设计边界（可选）", "kml");
-        Field(nameof(ReportInputs.BoundaryDatum), "边界投影椭球"); Field(nameof(ReportInputs.BoundaryCentralMeridian), "边界中央经线°");
-        Field(nameof(ReportInputs.BoundaryEvidence), "边界用途/版本依据");
-        form.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(760, 0),
-            Text = "模板留空使用内置小结模板。自选模板应从内置模板另存后调整，保留变量及内容控件。旧项目成品不能直接当作模板。飞行评估仅作为独立参考，不自动认定与最终CSV范围一致。" }, 1, form.RowCount++);
+        Field(nameof(ReportInputs.QualityCheckResultPath), "独立验算参考（可选）", "quality");
+        var noiseEvidence = UiComponents.HelpLabel(
+            "独立验算使用“动态噪声逐线统计.csv”作为参考附表。正式报告引用“母测线统计.csv”的动态噪声Sv参考值_nT。");
+        noiseEvidence.MaximumSize = new Size(720, 0);
+        form.Controls.Add(noiseEvidence, 1, form.RowCount++);
+        Field(nameof(ReportInputs.AssessmentDirectory), "飞行评估（可选）", "folder");
+        Field(nameof(ReportInputs.TemplatePath), "自选模板（可选）", "docx", advancedForm);
+        Field(nameof(ReportInputs.MaximumTimeGapSeconds), "连续时间上限 (s)", section: advancedForm);
+        Field(nameof(ReportInputs.MaximumSpatialGapM), "连续距离上限 (m)", section: advancedForm);
+        Field(nameof(ReportInputs.KmlMatchToleranceM), "飞高匹配容差 (m)", section: advancedForm);
+        Field(nameof(ReportInputs.RepeatMatchToleranceM), "检查线配对容差 (m)", section: advancedForm);
+        Field(nameof(ReportInputs.GradientLimitNtKm), "噪声梯度上限 (nT/km)", section: advancedForm);
+        Field(nameof(ReportInputs.DesignBoundaryKml), "设计边界（可选）", "kml", advancedForm);
+        Field(nameof(ReportInputs.BoundaryDatum), "边界投影椭球", section: advancedForm);
+        Field(nameof(ReportInputs.BoundaryCentralMeridian), "边界中央子午线 (°)", section: advancedForm);
+        Field(nameof(ReportInputs.BoundaryEvidence), "边界用途与版本依据", section: advancedForm);
         tabs.TabPages.Add(info);
-        void GridPage(string title, string help, DataGridView grid)
+        void GridPage(string title, string help, DataGridView grid, Control? action = null)
         {
             var page = new TabPage(title);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(new Label { Text = help, AutoSize = true, MaximumSize = new Size(1000, 0) }, 0, 0);
             grid.Dock = DockStyle.Fill; grid.AutoGenerateColumns = true; grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
             grid.AllowUserToOrderColumns = false; grid.RowHeadersWidth = 28;
             grid.DataError += (_, e) => { e.ThrowException = false; grid.Rows[e.RowIndex].ErrorText = "请按列类型填写有效值。"; };
             grid.CellValueChanged += (_, _) => MarkChanged(); grid.UserDeletedRow += (_, _) => MarkChanged();
             grid.CurrentCellDirtyStateChanged += (_, _) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-            layout.Controls.Add(grid, 0, 1); page.Controls.Add(layout); tabs.TabPages.Add(page);
+            if (action is not null) layout.Controls.Add(action, 0, 1);
+            layout.Controls.Add(grid, 0, 2); page.Controls.Add(layout); tabs.TabPages.Add(page);
         }
-        GridPage("母测线资料", "仅用于本报告的人工映射，须填写稳定ID、用途和依据并确认。第一条确认KML起终点定义母线正向；反向子线自动倒序。KML有多条线时须填准确线名称。双击KML路径单元格可选文件。", _surveyTasks);
-        var loadTasks = new Button { Text = "载入CSV任务待确认", AutoSize = true };
-        loadTasks.Click += (_, _) => LoadCsvTasks(); actions.Controls.Add(loadTasks);
+        GridPage("母测线资料", "仅用于本报告。填写稳定 ID、用途和依据后确认。双击 KML 路径可选文件。首条已确认 KML 定义母线正向；文件含多条线时填写线名称。", _surveyTasks,
+            UiComponents.Button("载入 CSV 任务待确认", (_, _) => LoadCsvTasks()));
         _surveyTasks.CellDoubleClick += (_, e) =>
         {
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || _surveyTasks.Columns[e.ColumnIndex].DataPropertyName != nameof(ReportSurveyTask.KmlPath)) return;
@@ -164,17 +252,22 @@ internal sealed class ReportWorkspaceControl : UserControl
         };
         figureLayout.Controls.Add(addFigures, 0, 1); figureLayout.Controls.Add(figureBox, 0, 2);
         figures.Controls.Add(figureLayout); tabs.TabPages.Add(figures);
+        var narrative = new TabPage("正文");
+        var chapters = new SectionTabs { Dock = DockStyle.Fill, AccessibleName = "正文小节" };
+        narrative.Controls.Add(chapters);
+        tabs.TabPages.Add(narrative);
         foreach (var field in new[] { (nameof(ReportInputs.Objectives), "任务目的"), (nameof(ReportInputs.Methods), "方法与设备"),
                      (nameof(ReportInputs.ProcessingDescription), "处理说明"), (nameof(ReportInputs.Interpretation), "成果解释"), (nameof(ReportInputs.Conclusions), "结论建议") })
         {
             var page = new TabPage(field.Item2); var box = MakeBox(field.Item1);
             box.AccessibleName = field.Item2;
             box.Multiline = true; box.AcceptsReturn = true; box.ScrollBars = ScrollBars.Vertical; box.Dock = DockStyle.Fill;
-            page.Controls.Add(box); tabs.TabPages.Add(page);
+            page.Controls.Add(box); chapters.TabPages.Add(page);
         }
+        tabs.TabPages.Add(advanced);
         var checks = new TabPage("检查结果"); checks.Controls.Add(_checks); tabs.TabPages.Add(checks);
-        root.Controls.Add(tabs, 0, 3); Controls.Add(root);
-        actions.Controls.Add(_freshness);
+        root.Controls.Add(tabs, 0, 6);
+        Controls.Add(root);
     }
 
     private TextBox MakeBox(string key)
@@ -219,13 +312,34 @@ internal sealed class ReportWorkspaceControl : UserControl
             _repeatPairs.DataSource = new BindingList<ReportRepeatPair>(clone.RepeatPairs.ToList());
             _supplements.DataSource = new BindingList<ReportSupplement>(clone.Supplements.ToList());
             _staticTrials.DataSource = new BindingList<ReportStaticTrial>(clone.StaticTrials.ToList());
-            _context.Text = context;
+            _context.Text = string.IsNullOrWhiteSpace(inputs.WorkareaName)
+                ? context.ReplaceLineEndings(" ")
+                : $"工区 {inputs.WorkareaName} · 正式测线来源 " +
+                  (string.IsNullOrWhiteSpace(inputs.ProductionCsv) ? "待选择" : Path.GetFileName(inputs.ProductionCsv));
+            _statusTips.SetToolTip(_context, context);
             _checks.Text = changed ? "报告资料已修改，原检查结果已失效。请重新执行检查与统计。" : "尚未检查当前报告资料。";
             _freshness.Text = changed ? "报告资料已修改，请重新检查已有报告。" : "尚未核对当前工区的已有报告。";
             HasChanges = changed;
         }
         finally { _loading = false; }
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void ShowWorkfiles(string? pingquan, string? tarman)
+    {
+        _pingquanWorkfile = pingquan;
+        _tarmanWorkfile = tarman;
+        UpdateWorkfileStatus();
+    }
+
+    private void UpdateWorkfileStatus()
+    {
+        if (_workfileTemplate is null) return;
+        string? path = Equals(_workfileTemplate.SelectedItem, "塔尔曼") ? _tarmanWorkfile : _pingquanWorkfile;
+        _workfileStatus.Text = path is null
+            ? "当前模板尚无已选工作稿，可以新建或选用已有 Word 文件。"
+            : $"当前工作稿 · {Path.GetFileName(path)} · 文件更新 {File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}";
+        _statusTips.SetToolTip(_workfileStatus, path ?? _workfileStatus.Text);
     }
 
     public void MarkSaved() { HasChanges = false; Changed?.Invoke(this, EventArgs.Empty); }

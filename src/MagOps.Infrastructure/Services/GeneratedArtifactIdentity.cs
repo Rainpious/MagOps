@@ -117,10 +117,11 @@ public static class GeneratedArtifactIdentity
         }
     }
 
-    public static string InspectProjectSpatialReferenceStatus(string path)
+    public static string InspectProjectSpatialReferenceStatus(string path) =>
+        File.Exists(path) ? InspectSpatialReferenceStatus(path, Inspect(path)) : "UNVERIFIED";
+
+    private static string InspectSpatialReferenceStatus(string path, ArtifactIdentityInspection identity)
     {
-        if (!File.Exists(path)) return "UNVERIFIED";
-        ArtifactIdentityInspection identity = Inspect(path);
         GeneratedArtifactMetadata? metadata = identity.Metadata;
         if (identity.Status != "VERIFIED" || metadata is null) return "UNVERIFIED";
         if (!ProductionSnapshotService.UsesProjectSpatialReference(metadata)) return "NOT_APPLICABLE";
@@ -169,10 +170,24 @@ public static class GeneratedArtifactIdentity
 
     public static string InspectSourceFreshnessStatus(string path, IDictionary<string, string>? sourceHashCache = null)
     {
-        ArtifactDependencyStatus independent = InspectIndependentFreshness(path, sourceHashCache);
-        if (independent.Status != "NOT_APPLICABLE") return independent.Status;
         if (!File.Exists(path)) return "UNVERIFIED";
-        ArtifactIdentityInspection identity = Inspect(path);
+        var identity = Inspect(path);
+        return CompleteSourceFreshness(path, identity, InspectIndependentFreshness(path, identity, sourceHashCache), sourceHashCache);
+    }
+
+    internal static (string Spatial, string Source, string Reason) InspectRegistryFreshness(
+        string path, ArtifactIdentityInspection identity, IDictionary<string, string>? sourceHashCache)
+    {
+        if (!File.Exists(path)) return ("UNVERIFIED", "UNVERIFIED", "成果文件缺失。");
+        var evidence = InspectIndependentFreshness(path, identity, sourceHashCache);
+        return (InspectSpatialReferenceStatus(path, identity),
+            CompleteSourceFreshness(path, identity, evidence, sourceHashCache), evidence.Reason);
+    }
+
+    private static string CompleteSourceFreshness(string path, ArtifactIdentityInspection identity,
+        ArtifactDependencyStatus independent, IDictionary<string, string>? sourceHashCache)
+    {
+        if (independent.Status != "NOT_APPLICABLE") return independent.Status;
         GeneratedArtifactMetadata? metadata = identity.Metadata;
         if (identity.Status != "VERIFIED" || metadata is null) return "UNVERIFIED";
         bool analysisFingerprintBound = UsesFieldDataAnalysisFingerprint(metadata);
@@ -259,7 +274,12 @@ public static class GeneratedArtifactIdentity
     public static ArtifactDependencyStatus InspectIndependentFreshness(string path, IDictionary<string, string>? cache = null)
     {
         if (!File.Exists(path)) return new("UNVERIFIED", "成果文件缺失。");
-        var identity = Inspect(path);
+        return InspectIndependentFreshness(path, Inspect(path), cache);
+    }
+
+    private static ArtifactDependencyStatus InspectIndependentFreshness(string path,
+        ArtifactIdentityInspection identity, IDictionary<string, string>? cache)
+    {
         if (identity.Status == "HASH_MISMATCH") return new("STALE", "成果内容已改变，与身份文件不一致。");
         if (identity.Status != "VERIFIED" || identity.Metadata is null)
             return new("UNVERIFIED", identity.Warning ?? "缺少可验证的身份文件。");

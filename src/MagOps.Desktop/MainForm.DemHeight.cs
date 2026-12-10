@@ -8,14 +8,6 @@ public sealed partial class MainForm
     private DemHeightOptions _demHeightOptions = new();
     private DemHeightSnapshot? _demHeightSnapshot;
 
-    private void CalculateImportedDemHeight(FieldMagFolderAnalysis raw)
-    {
-        // Derived snapshot only. Never mutates raw samples or recognition/production fingerprints.
-        _demHeightSnapshot = null;
-        if (!_demHeightOptions.CalculateOnImport || string.IsNullOrWhiteSpace(_demHeightOptions.DemPath)) return;
-        _demHeightSnapshot = DemHeightService.Calculate(raw, _demHeightOptions);
-    }
-
     private void ConfigureProcessingDemHeight(AutomaticSegmentationReviewDialog review, string output)
     {
         var options = _demHeightOptions;

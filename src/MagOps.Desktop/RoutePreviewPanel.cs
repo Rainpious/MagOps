@@ -236,11 +236,6 @@ internal sealed partial class RoutePreviewPanel : Panel
 
     private void DrawLegend(Graphics graphics)
     {
-        using var legendFont = new Font(
-            Font.FontFamily,
-            Math.Max(7f, Font.Size - 0.5f),
-            FontStyle.Bold,
-            GraphicsUnit.Point);
         string state = string.IsNullOrWhiteSpace(SelectedSortieState)
             ? "自动生成"
             : SelectedSortieState;
@@ -248,21 +243,18 @@ internal sealed partial class RoutePreviewPanel : Panel
             !string.IsNullOrWhiteSpace(Plan.PartitionCode)
                 ? $"   {Plan.PartitionCode} 起始侧：{DisplayPartitionStartSide(Plan.Options.PartitionStartSide)}"
                 : "";
-        string legend =
-            $"● 总起点   △ 架次起始   箭头=首段飞行方向   虚线=编辑   点线=测线方向已更换   当前架次：{state}{partitionStart}";
-        float uiScale = UiScale;
-        TextRenderer.DrawText(
-            graphics,
-            legend,
-            legendFont,
-            new Rectangle(
-                (int)(10f * uiScale),
-                (int)(7f * uiScale),
-                Math.Max(0, Width - (int)(20f * uiScale)),
-                (int)(24f * uiScale)),
-            UiTheme.TextPrimary,
-            UiTheme.Surface,
+        int inset = (int)(8f * UiScale);
+        int available = Math.Max(0, Width - 2 * inset);
+        if (available == 0) return;
+        int line = TextRenderer.MeasureText(graphics, "架次", UiTheme.CaptionFont).Height;
+        TextRenderer.DrawText(graphics, $"当前架次：{state}{partitionStart}", UiTheme.BodyBoldFont,
+            new Rectangle(inset, inset, available, line + 2),
+            UiTheme.TextPrimary, UiTheme.Surface,
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        const string legend = "● 总起点   △ 架次起点   → 首段方向   虚线 已编辑   点线 已换向";
+        TextRenderer.DrawText(graphics, legend, UiTheme.CaptionFont,
+            new Rectangle(inset, inset + line + 3, available, line * 2),
+            UiTheme.TextSecondary, UiTheme.Surface, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
     }
 
     private void DrawSortieStartsAndDirections(

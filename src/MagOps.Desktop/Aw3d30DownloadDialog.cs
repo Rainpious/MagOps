@@ -83,10 +83,27 @@ internal sealed class Aw3d30DownloadDialog : Form
             _south.Value = Math.Clamp((decimal)south.Value, -90, 90); _north.Value = Math.Clamp((decimal)north.Value, -90, 90);
         }
         _download.Click += async (_, _) => await Download();
-        _cancel.Click += (_, _) => { if (_work is null) Close(); else _work.Cancel(); };
+        _cancel.Click += (_, _) =>
+        {
+            if (_work is null) NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);
+            else _work.Cancel();
+        };
         FormClosing += (_, e) => { if (_work is not null) { e.Cancel = true; _work.Cancel(); } };
         Shown += async (_, _) => { if (StartDownloadOnShown) await Download(); };
     }
+    internal DialogResult ShowTerrainDialog(IWin32Window owner)
+    {
+        return NativeWpf.NativeSpatialDialog.Show(this, owner, () =>
+        {
+            if (StartDownloadOnShown) _ = Download();
+        }, () =>
+        {
+            if (_work is null) return true;
+            _work.Cancel();
+            return false;
+        });
+    }
+
     private void RefreshLibraryPath()
     {
         _libraryPath.Text = new TerrainLibraryService().Settings().DefaultDirectory;
@@ -95,13 +112,28 @@ internal sealed class Aw3d30DownloadDialog : Form
     private bool ChooseLibrary()
     {
         var library = new TerrainLibraryService();
-        using var folder = new FolderBrowserDialog { Description = "选择公共地形库（不会移动原库文件）", ShowNewFolderButton = true };
+        const string title = "选择公共地形库（不会移动原库文件）";
         var history = FileInteractions.For(this, "terrain-library", projectLevel: true, global: true);
-        history.Prepare(folder, current: library.Settings().DefaultDirectory);
-        if (folder.ShowDialog(this) != DialogResult.OK) return false;
-        if (File.Exists(TerrainLibraryService.IndexPath(folder.SelectedPath))) library.Reconnect(folder.SelectedPath);
-        else library.SetDefault(folder.SelectedPath);
-        history.DirectorySucceeded(folder.SelectedPath);
+        string path;
+        if (NativeWpf.NativeSpatialDialog.Owner(this) is { } owner)
+        {
+            var folder = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = title, InitialDirectory = history.Initial(current: library.Settings().DefaultDirectory)
+            };
+            if (folder.ShowDialog(owner) != true) return false;
+            path = folder.FolderName;
+        }
+        else
+        {
+            using var folder = new FolderBrowserDialog { Description = title, ShowNewFolderButton = true };
+            history.Prepare(folder, current: library.Settings().DefaultDirectory);
+            if (folder.ShowDialog(this) != DialogResult.OK) return false;
+            path = folder.SelectedPath;
+        }
+        if (File.Exists(TerrainLibraryService.IndexPath(path))) library.Reconnect(path);
+        else library.SetDefault(path);
+        history.DirectorySucceeded(path);
         RefreshLibraryPath();
         _status.Text = "公共库已更改。原库文件和已有工区引用保留。";
         return true;
@@ -143,6 +175,7 @@ internal sealed class Aw3d30DownloadDialog : Form
         catch (OperationCanceledException) { _status.Text = "下载已取消；完整登记的瓦片保留，当前未完成下载已清理。"; }
         catch (Exception ex) { _status.Text = "下载未完成：" + ex.Message; }
         finally { _work?.Dispose(); _work = null; _inputs.Enabled = true; _download.Enabled = true; _cancel.Text = "关闭"; }
-        if (DownloadCompleted && StartDownloadOnShown) { DialogResult = DialogResult.OK; Close(); }
+        if (DownloadCompleted && StartDownloadOnShown)
+            NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK);
     }
 }

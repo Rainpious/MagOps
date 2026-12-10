@@ -53,7 +53,7 @@ internal sealed class SurveyTrackControl : UserControl
         {
             using var d = new OpenFileDialog { Filter = "踏勘轨迹和道路|*.ovkml;*.ovobj;*.kml;*.gpx;*.csv;*.tsv;*.txt" };
             files.Prepare(d);
-            if (d.ShowDialog(this) != DialogResult.OK) return; path = d.FileName;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(d, this) != DialogResult.OK) return; path = d.FileName;
         }
         ProjectionParameters? projection = null;
         if (Path.GetExtension(path).ToLowerInvariant() is ".csv" or ".tsv" or ".txt")

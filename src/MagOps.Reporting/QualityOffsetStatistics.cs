@@ -1,5 +1,6 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
+using MagOps.Core;
 
 namespace MagOps.Reporting;
 
@@ -71,6 +72,16 @@ public sealed partial class QualityCheckService
             means.Length == 0 ? null : means.Average(), input == 0 ? 0 : (double)values.Length / input);
     }
 
+    public static IEnumerable<QualityOffsetLine> OffsetLinesInDisplayOrder(IEnumerable<QualityOffsetLine> lines) =>
+        lines.OrderBy(line => line.Identity, SurveyLineNameOrder.Comparer)
+            .Select((line, index) => line with { LineOrder = index + 1 });
+
+    public static IEnumerable<QualityGroupResult> GroupsInDisplayOrder(IEnumerable<QualityGroupResult> groups) =>
+        groups.GroupBy(group => (group.Metric, group.GroupKind))
+            .SelectMany(group => group.Key.Metric == "OFFSET"
+                ? group.OrderBy(row => row.Group, SurveyLineNameOrder.Comparer)
+                : group.AsEnumerable());
+
     public static void WriteOffsetLines(string directory, QualityCheckResult result)
     {
         if (result.OffsetLines.Length == 0) return;
@@ -83,7 +94,7 @@ public sealed partial class QualityCheckService
         {
             writer.WriteLine(Header("顺序", "母线身份", "状态", "输入点数", "可计算点数", "整线端点外点数", "未对应点数", "坐标无效点数", "其他不可计算点数",
                 "平均偏航距_m", "最大偏航距_m", "RMS_m", "P95_m", "可计算点比例", "外部参考KML（嵌入/拟合时为空）", "参考线名称", "统计口径"));
-            foreach (var l in result.OffsetLines)
+            foreach (var l in OffsetLinesInDisplayOrder(result.OffsetLines))
                 writer.WriteLine(Row(l.LineOrder, l.Identity, l.Status, l.InputPoints, l.ValidPoints, l.EndOutsidePoints,
                     l.UnmappedPoints, l.InvalidCoordinatePoints, l.OtherRejectedPoints, l.MeanM, l.MaximumM, l.RmsM, l.P95M,
                     l.ComputablePointRatio, l.KmlPath, l.Placemark, OffsetBasis(result.Request) + "；有限参考折线水平距离；不按匹配容差剔除；P95线性插值；比例非里程覆盖率"));
@@ -96,11 +107,13 @@ public sealed partial class QualityCheckService
             summary.UnmappedPoints, summary.InvalidCoordinatePoints, summary.OtherRejectedPoints, summary.PointWeightedMeanM, summary.MaximumM,
             summary.RmsM, summary.P95M, summary.EqualLineMeanM, summary.ComputablePointRatio,
             summary.ValidPoints == summary.InputPoints ? "输入范围内全部点可计算；不自动判定合格" : "仅输入范围内可计算点；存在未计算点，不代表完整工区；不自动判定合格"));
+        var originalCsv = result.Sources.FirstOrDefault(source => source.Role == QualityOffsetImport.OriginalObservedRole);
         using (var detail = new StreamWriter(new FileStream(Path.Combine(directory, Name("偏航距逐点明细.csv")), FileMode.CreateNew), new UTF8Encoding(true)))
         {
             detail.WriteLine(Header("原CSV记录号", "母线身份", "偏航距_m", "处理代码", "处理说明", "来源文件", "来源SHA256"));
             foreach (var p in result.Details.Where(p => p.Metric == "OFFSET").OrderBy(p => p.FirstRecord))
-                detail.WriteLine(Row(p.FirstRecord, p.Segment, p.Value, p.ReasonCode, p.Reason, result.Request.SourcePath, result.Request.SourceSha256));
+                detail.WriteLine(Row(p.FirstRecord, p.Segment, p.Value, p.ReasonCode, p.Reason,
+                    originalCsv?.Path ?? result.Request.SourcePath, originalCsv?.Sha256 ?? result.Request.SourceSha256));
         }
         using (var parameters = new StreamWriter(new FileStream(Path.Combine(directory, Name("偏航距报告参数.csv")), FileMode.CreateNew), new UTF8Encoding(true)))
         {

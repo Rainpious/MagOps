@@ -1,4 +1,5 @@
 using System.Globalization;
+using MagOps.Core;
 using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
 
@@ -39,7 +40,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
             // Keep wrapped actions reachable without consuming the two leg lists on short windows.
             int preferred = settings.GetPreferredSize(new Size(Math.Max(1, panel.ClientSize.Width - 24), 0)).Height;
             panel.RowStyles[0].Height = Math.Min(preferred, Math.Max(48, panel.ClientSize.Height / 4));
-            panel.RowStyles[2].Height = detailsExpanded ? 180 : Math.Clamp(panel.ClientSize.Height / 6, 32, 70);
+            panel.RowStyles[2].Height = detailsExpanded ? Math.Min(180, panel.ClientSize.Height / 3) : Math.Clamp(panel.ClientSize.Height / 6, 28, 70);
         }
         panel.SizeChanged += (_, _) => FitSelectionLayout();
         settings.Controls.Add(new Label { Text = "排序", AutoSize = true, Margin = new Padding(3, 8, 3, 3) });
@@ -168,7 +169,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
         layout.Controls.Add(grid, 0, 0); layout.Controls.Add(controls, 0, 1); dialog.Controls.Add(layout);
         UiTheme.Apply(dialog);
         UiLayout.FitFormToWorkingArea(dialog);
-        if (dialog.ShowDialog(this) == DialogResult.OK) RefreshReviewedExecution();
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) == DialogResult.OK) RefreshReviewedExecution();
     }
 
     private void ConfigureLegSelectionGrid(DataGridView grid)
@@ -252,7 +253,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
         }
         int comparison = _legSort.SelectedIndex switch
         {
-            1 => CompareNaturalLineNames(LineName(a), LineName(b)),
+            1 => SurveyLineNameOrder.Compare(LineName(a), LineName(b)),
             2 => a.Leg.StartUtc.CompareTo(b.Leg.StartUtc),
             3 => (a.Pass?.PlannedCoverage ?? -1).CompareTo(b.Pass?.PlannedCoverage ?? -1),
             4 => Direction(a).CompareTo(Direction(b)),
@@ -262,31 +263,11 @@ internal sealed partial class AutomaticSegmentationReviewDialog
         if (comparison != 0) return _legSortDescending.Checked ? -comparison : comparison;
         if (_legSort.SelectedIndex == 0)
         {
-            comparison = CompareNaturalLineNames(LineName(a), LineName(b));
+            comparison = SurveyLineNameOrder.Compare(LineName(a), LineName(b));
             if (comparison != 0) return comparison;
         }
         comparison = a.Leg.StartUtc.CompareTo(b.Leg.StartUtc);
         return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(a.Leg.FlightLegId, b.Leg.FlightLegId);
-    }
-
-    private static int CompareNaturalLineNames(string left, string right)
-    {
-        string[] a = System.Text.RegularExpressions.Regex.Split(left, "(\\d+)");
-        string[] b = System.Text.RegularExpressions.Regex.Split(right, "(\\d+)");
-        for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
-        {
-            string x = a[i], y = b[i];
-            int comparison;
-            if (x.Length > 0 && y.Length > 0 && char.IsDigit(x[0]) && char.IsDigit(y[0]))
-            {
-                x = x.TrimStart('0'); y = y.TrimStart('0');
-                comparison = x.Length.CompareTo(y.Length);
-                if (comparison == 0) comparison = StringComparer.Ordinal.Compare(x, y);
-            }
-            else comparison = StringComparer.OrdinalIgnoreCase.Compare(x, y);
-            if (comparison != 0) return comparison;
-        }
-        return a.Length.CompareTo(b.Length);
     }
 
     private void RefreshLegSelectionViews()

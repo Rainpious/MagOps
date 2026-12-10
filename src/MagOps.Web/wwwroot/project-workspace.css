@@ -1,0 +1,41 @@
+.setup-grid { display: grid; gap: 13px; max-width: 760px; }
+.setup-card { padding: 16px; display: grid; gap: 9px; align-content: start; }
+.setup-card h2 { font-size: 16px; }
+.setup-card.compact { padding: 12px; }
+.setup-card .field-grid { margin: 0; }
+.setup-card label { color: var(--soft); font-size: 12px; }
+.setup-form { display: grid; gap: 6px; justify-items: start; }
+.setup-action { width: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
+.setup-action input, .setup-action select { flex: 1 1 190px; }
+.setup-form > input, .setup-form > select { width: 100%; }
+.setup-form input, .setup-form select {
+  min-width: 0; min-height: 36px; border: 1px solid #b9ccc0; background: white;
+  color: var(--ink); border-radius: 6px; padding: 5px 8px;
+}
+.setup-form input[type=file] { max-width: 100%; font-size: 13px; }
+.setup-form > #boundary-meridian { max-width: 330px; }
+.setup-next { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.recent-projects { display: grid; gap: 5px; justify-items: start; }
+.recent-projects button { overflow-wrap: anywhere; }
+.nav-btn:disabled { opacity: .45; cursor: default; }
+.formal-workspace { grid-template-columns: minmax(0, 1fr) clamp(240px, 28vw, 320px); }
+#formal-map { display: block; width: 100%; height: 100%; }
+#formal-map-shell { height: clamp(345px, calc(100dvh - 225px), 715px); }
+.formal-empty { position: absolute; inset: 15px; color: var(--soft); }
+#formal-sorties { max-height: 235px; overflow-y: auto; margin: 0; }
+#formal-sorties .sortie { width: 100%; display: flex; justify-content: space-between; }
+#formal-map-label, #formal-result p { overflow-wrap: anywhere; }
+#formal-result { flex-wrap: wrap; }
+#formal-result p { flex-basis: 100%; }
+#formal-form .check-label { display: flex; align-items: center; gap: 6px; }
+#formal-form .check-label input { width: auto; height: auto; }
+#formal-form summary { color: var(--soft); font-size: 12px; }
+@media (max-width: 840px) {
+  .formal-workspace { grid-template-columns: minmax(0, 1fr) minmax(197px, 35%); }
+  #formal-map-shell { height: 350px; }
+}
+@media (max-width: 580px) {
+  .formal-workspace { grid-template-columns: minmax(0, 1fr); }
+  #formal-map-shell { height: 290px; }
+  .setup-card { padding: 12px; }
+}

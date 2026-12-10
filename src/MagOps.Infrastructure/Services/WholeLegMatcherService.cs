@@ -50,7 +50,7 @@ public sealed record WholeLegMatchOptions(double MaximumTimeGapSeconds = 8d,
     public double TerminalTurnDegrees { get; init; } = 15;
     public double TerminalStableSeconds { get; init; } = 2;
     public double TerminalStationaryRadiusM { get; init; } = 2;
-    // Default confirmed by the regression cases: use a five-second
+    // Default confirmed by the luo frozen-coordinate cases: use a five-second
     // minimum before treating a terminal stationary cluster as evidence. The
     // radius remains independent from the 8 m survey corridor.
     public double TerminalStationarySeconds { get; init; } = 5;

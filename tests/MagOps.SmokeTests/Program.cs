@@ -117,7 +117,7 @@ internal static partial class Program
             ("Route v25 snake split", TestRouteV25Split),
             ("Route v25 KML/CSV export (KMZ frozen)", TestRouteV25Export),
             ("Pre-segmentation DEM height derivation, datum and delivery", TestDemHeightDerivation),
-            ("Route 020537 path does not force central meridian", TestRouteV25Calibrated020537),
+            ("Route demo-b path does not force central meridian", TestRouteV25CalibratedDemoArea),
             ("Route v25 BAT project JSON compatibility", TestRouteV25ProjectCompatibility),
             ("Overlong mother line execution segments stay protected", TestOverlongExecutionSegments),
             ("Route application workflow", TestRouteApplicationWorkflow),
@@ -330,6 +330,12 @@ internal static partial class Program
         Equal(6, pairs.Count);
         Equal("1", pairs[0].PointId ?? "");
         Equal("6", pairs[^1].PointId ?? "");
+
+        string horizontal = "111°15′00″,47°44′20″\n111°15′06″,47°44′20″\n111°15′06″,47°44′26″";
+        var horizontalBatch = CoordinateService.ConvertBatch(horizontal, CoordinateInputMode.Dms,
+            new ProjectionParameters(), autoCentralMeridian: true);
+        Equal(3, horizontalBatch.Results.Count);
+        Equal(111.25, horizontalBatch.Results[0].Longitude, 1e-12);
         Equal(
             111d + 14d / 60d + 1.93d / 3600d,
             CoordinateService.ParseDms(pairs[0].First, "lon"),
@@ -766,9 +772,9 @@ internal static partial class Program
                     new FieldOperationsSettingsRecord
                     {
                         WorkareaPath =
-                            "10_工区/020537工区",
+                            "10_工区/demo-b工区",
                         FieldDataFolder =
-                            "project:10_工区/020537工区/05_外业记录与采集成果",
+                            "project:10_工区/demo-b工区/05_外业记录与采集成果",
                         ExpectedDailySorties = 17,
                         AcceptedRelocations = 2
                     });
@@ -795,7 +801,7 @@ internal static partial class Program
             FieldOperationsSettingsRecord? loaded =
                 reopenedField.GetFieldOperationsSettings(
                     root,
-                    "10_工区/020537工区");
+                    "10_工区/demo-b工区");
             True(
                 loaded is not null,
                 "field operation settings not reloadable");
@@ -806,7 +812,7 @@ internal static partial class Program
                 2,
                 loaded.AcceptedRelocations);
             Equal(
-                "project:10_工区/020537工区/05_外业记录与采集成果",
+                "project:10_工区/demo-b工区/05_外业记录与采集成果",
                 loaded.FieldDataFolder);
         });
     }
@@ -2425,6 +2431,19 @@ internal static partial class Program
                 first.SourceSnapshotKey,
                 restored.SourceSnapshotKey);
 
+            FieldMagCachedAnalysisRestoreResult restoredAsync =
+                FieldMagDataService.RestoreIncrementalAnalysisAsync(folder, cache).GetAwaiter().GetResult()
+                ?? throw new InvalidOperationException("asynchronous cache restore failed");
+            Equal(restored.SourceSnapshotKey, restoredAsync.SourceSnapshotKey);
+            Equal(restored.Analysis.Fingerprint, restoredAsync.Analysis.Fingerprint);
+            True(restored.Analysis.UavSamples.Select(
+                    x => (x.SourceFile, x.SourceRecord, x.TimestampUtc, x.MagneticFieldNt))
+                .SequenceEqual(restoredAsync.Analysis.UavSamples.Select(
+                    x => (x.SourceFile, x.SourceRecord, x.TimestampUtc, x.MagneticFieldNt))),
+                "asynchronous restore changed UAV point identity, time or magnetic value");
+            Throws<OperationCanceledException>(() => FieldMagDataService.RestoreIncrementalAnalysisAsync(
+                folder, cache, new CancellationToken(canceled: true)).GetAwaiter().GetResult());
+
             FieldMagIncrementalAnalysisResult second =
                 service.AnalyzeFolderIncremental(
                     folder,
@@ -3799,7 +3818,7 @@ internal static partial class Program
 
             File.WriteAllText(
                 Path.Combine(folder, "14.txt"),
-                "/Gem Systems GSM-19T 00000001 v7.0 13 III 2025 M t-e2@v7b\r\n" +
+                "/Gem Systems GSM-19T 50610428 v7.0 13 III 2025 M t-e2@v7b\r\n" +
                 "/ID 1 file 14 survey.b   09 IX 26\r\n" +
                 "/BL50 17 IV 2024\r\n" +
                 "/time nT sq\r\n" +
@@ -3817,7 +3836,7 @@ internal static partial class Program
 
             File.WriteAllText(
                 Path.Combine(folder, "16.txt"),
-                "/Gem Systems GSM-19T 00000001 v7.0 13 III 2025 M t-e2@v7b\r\n" +
+                "/Gem Systems GSM-19T 50610428 v7.0 13 III 2025 M t-e2@v7b\r\n" +
                 "/ID 1 file 16 survey.b   10 IX 26\r\n" +
                 "/time nT sq\r\n" +
                 "080400.0  59085.38 99\r\n" +
@@ -7625,7 +7644,7 @@ internal static partial class Program
         });
     }
 
-    private static void TestRouteV25Calibrated020537()
+    private static void TestRouteV25CalibratedDemoArea()
     {
         var controls = new[]
         {
@@ -7649,15 +7668,15 @@ internal static partial class Program
             new RawRoutePoint(5010523.233, 515117.169, "0/L1", 1),
             new RawRoutePoint(5006726.088, 515126.223, "1/L1", 2)
         ],
-        Path.Combine("D:", "020537", "route.csv"));
-        True(!inferred.HasValue, "020537 project/folder identifier must not force 99E");
+        Path.Combine("D:", "demo-b", "route.csv"));
+        True(!inferred.HasValue, "demo-b project/folder identifier must not force 99E");
 
         double? explicitCm = RouteCoordinateMath.InferCentralMeridian(
         [
             new RawRoutePoint(5010523.233, 515117.169, "0/L1", 1),
             new RawRoutePoint(5006726.088, 515126.223, "1/L1", 2)
         ],
-        Path.Combine("D:", "020537", "route_CM108.csv"));
+        Path.Combine("D:", "demo-b", "route_CM108.csv"));
         Equal(108.0, explicitCm!.Value, 1e-12);
     }
 
@@ -7668,13 +7687,13 @@ internal static partial class Program
             string project = Path.Combine(root, "legacy_v25_project.json");
             string json = """
             {
-              "csv_path": "D:\\\\020537\\\\route.csv",
+              "csv_path": "D:\\\\demo-b\\\\route.csv",
               "coord_mode": "自动判断",
               "headerless_order": "Point,Y,X",
               "axis_order_text": "Point,Y,X",
               "central_meridian": "99",
               "max_sortie_km": 18,
-              "output_dir": "D:\\\\020537\\\\out",
+              "output_dir": "D:\\\\demo-b\\\\out",
               "start_direction": "西南",
               "selected_start_pid": "P001-0",
               "active_start_ep": 0,

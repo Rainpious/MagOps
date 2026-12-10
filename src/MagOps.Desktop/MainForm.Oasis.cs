@@ -5,7 +5,10 @@ namespace MagOps.Desktop;
 
 public sealed partial class MainForm
 {
-    private void BuildExperimentalToolsTab()
+    private void BuildExperimentalToolsTab() =>
+        RegisterFeaturePage(FeatureIds.ExperimentalTools, CreateExperimentalToolsPage());
+
+    private TabPage CreateExperimentalToolsPage()
     {
         _oasisGdbA.AccessibleName = "基准 GDB A 路径";
         _oasisGdbB.AccessibleName = "追加 GDB B 路径";
@@ -165,7 +168,7 @@ public sealed partial class MainForm
         page.Controls.Add(shell);
         _oasisGdbA.TextChanged += (_, _) => InvalidateOasisInspection();
         _oasisGdbB.TextChanged += (_, _) => InvalidateOasisInspection();
-        RegisterFeaturePage(FeatureIds.ExperimentalTools, page);
+        return page;
     }
 
     private static bool AcceptOasisGdb(string path) =>

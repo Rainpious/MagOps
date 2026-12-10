@@ -1,0 +1,273 @@
+<UserControl x:Class="MagOps.Desktop.WpfRouting.TieWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{DynamicResource TieFont}" FontSize="{DynamicResource TieBodySize}"
+             Background="{DynamicResource TieWorkspace}" Foreground="{DynamicResource TieText}"
+             UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <UserControl.Resources>
+    <Style x:Key="TieButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource TieText}"/>
+      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="4">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
+                <Setter TargetName="Surface" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Surface" Property="Opacity" Value=".72"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value=".43"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="TieQuiet" TargetType="Button" BasedOn="{StaticResource TieButton}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
+      <Setter Property="FontWeight" Value="Normal"/>
+    </Style>
+    <Style x:Key="TiePrimary" TargetType="Button" BasedOn="{StaticResource TieButton}">
+      <Setter Property="Foreground" Value="{DynamicResource TieOnAccent}"/>
+      <Setter Property="Background" Value="{DynamicResource TieAccent}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieAccent}"/>
+    </Style>
+    <Style x:Key="TieCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+    </Style>
+    <Style x:Key="TieSmall" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
+      <Setter Property="FontSize" Value="{DynamicResource TieCaptionSize}"/>
+    </Style>
+    <Style x:Key="TieField" TargetType="TextBox">
+      <Setter Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="5,0"/>
+      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
+      <Setter Property="Margin" Value="4,0,9,0"/>
+    </Style>
+    <Style x:Key="TieFlightRow" TargetType="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,0,3"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Surface" CornerRadius="6" Background="{DynamicResource TieMutedSurface}"
+                    BorderBrush="{DynamicResource TieRule}" BorderThickness="1" Padding="6,4">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource TieSelection}"/>
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <Grid x:Name="Page" Margin="12,8,12,8">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel LastChildFill="True" Margin="0,0,0,7">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="OpenBrowserButton" Style="{StaticResource TieQuiet}" Content="打开网页版"
+                Visibility="Collapsed" Margin="0,0,6,0" Click="OpenBrowserClick"
+                ToolTipService.ShowOnDisabled="True" ToolTip="用当前已保存的航线工程打开浏览器工作台"/>
+        <Button x:Name="BackButton" Style="{StaticResource TieQuiet}" Content="返回航线绘制" Click="ReturnClick"/>
+      </StackPanel>
+      <StackPanel VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="切割线设计" FontWeight="SemiBold" FontSize="{DynamicResource TieTitleSize}" Margin="0,0,9,0"/>
+          <TextBlock x:Name="WorkareaLabel" Foreground="{DynamicResource TieAccent}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock x:Name="ProjectStateLabel" Style="{StaticResource TieSmall}" Visibility="Collapsed"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      </StackPanel>
+    </DockPanel>
+    <Border Grid.Row="1" Style="{StaticResource TieCard}" Padding="8,4" Margin="0,0,0,7">
+      <Expander x:Name="LayoutSettings" Header="布设设置" AutomationProperties.Name="布设设置"
+                VerticalAlignment="Center" FontWeight="SemiBold">
+        <WrapPanel VerticalAlignment="Center" TextElement.FontWeight="Normal" Margin="0,4,0,2">
+          <TextBlock Text="组数" VerticalAlignment="Center" ToolTip="每组两条切割线"/>
+          <TextBox x:Name="GroupsInput" Style="{StaticResource TieField}" Width="39" AutomationProperties.Name="切割线组数，每组两条"/>
+          <TextBlock Text="组内间距（m）" VerticalAlignment="Center"/>
+          <TextBox x:Name="IntervalInput" Style="{StaticResource TieField}" Width="70" AutomationProperties.Name="组内线距，米"/>
+          <Button x:Name="CenterButton" Content="居中布设" Click="CenterClick" Margin="0,0,4,0"/>
+          <Button Content="点图布设" Click="ChooseMapClick" Style="{StaticResource TieButton}" Margin="0,0,4,0"/>
+          <Button Content="更多布设选项…" Click="AdvancedClick" Style="{StaticResource TieQuiet}"/>
+        </WrapPanel>
+      </Expander>
+    </Border>
+    <Grid Grid.Row="2">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="8"/>
+        <ColumnDefinition x:Name="SidebarWidth" Width="263"/>
+      </Grid.ColumnDefinitions>
+      <Border Style="{StaticResource TieCard}">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <DockPanel Margin="8,0">
+            <Button DockPanel.Dock="Right" Content="图例" Style="{StaticResource TieQuiet}" Margin="0,1"
+                    Padding="8,2" Click="LegendClick" x:Name="LegendButton"/>
+            <TextBlock x:Name="SpatialLabel" DockPanel.Dock="Right" Style="{StaticResource TieSmall}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Margin="6,0"/>
+            <TextBlock Text="航线地图" FontWeight="SemiBold" FontSize="{DynamicResource TieSectionSize}" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Border Grid.Row="1" BorderBrush="{DynamicResource TieRule}" BorderThickness="0,1,0,0"
+                  Background="{DynamicResource TieSurface}" CornerRadius="0,0,4,4" ClipToBounds="True">
+            <Grid x:Name="MapFrame" Background="{DynamicResource TieSurface}" Focusable="True" SizeChanged="MapSizeChanged"
+                  AutomationProperties.Name="切割线和当前架次地图"
+                  AutomationProperties.HelpText="点击切割线切换架次。拖动菱形移动整组切割线。"
+                  MouseLeftButtonDown="MapDown" MouseMove="MapMove" MouseLeftButtonUp="MapUp"
+                  LostMouseCapture="MapCaptureLost">
+              <Image x:Name="MapImage" Stretch="Fill" IsHitTestVisible="False"
+                     RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
+          </Border>
+          <Popup x:Name="LegendPopup" PlacementTarget="{Binding ElementName=LegendButton}" Placement="Bottom"
+                 AllowsTransparency="True" StaysOpen="False">
+            <Border Style="{StaticResource TieCard}" Width="205" Padding="9">
+              <StackPanel x:Name="LegendItems"/>
+            </Border>
+          </Popup>
+        </Grid>
+      </Border>
+      <Border Grid.Column="2" Style="{StaticResource TieCard}">
+        <Grid Margin="8,5,8,5">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <StackPanel Margin="0,1,0,4">
+            <DockPanel>
+              <TextBlock x:Name="DistanceUnit" DockPanel.Dock="Right" Text="km" Style="{StaticResource TieSmall}" VerticalAlignment="Center"/>
+              <TextBlock Text="架次" FontWeight="SemiBold" FontSize="{DynamicResource TieSectionSize}"/>
+            </DockPanel>
+            <Grid x:Name="DistanceHeaders" Margin="6,3,6,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="64"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="1" Text="飞行航程" Style="{StaticResource TieSmall}" TextAlignment="Right"
+                         ToolTip="包含起飞点接入、执行段、线间连接与返航。"/>
+              <TextBlock Grid.Column="2" Text="KML 航程" Style="{StaticResource TieSmall}" TextAlignment="Right"
+                         ToolTip="包含执行段与线间连接。"/>
+            </Grid>
+          </StackPanel>
+          <ListBox Grid.Row="1" x:Name="SortieList" MaxHeight="122" BorderThickness="0" Background="Transparent"
+                   ItemContainerStyle="{StaticResource TieFlightRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.Name="架次列表" SelectionChanged="FlightSelectionChanged">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="64"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Id}" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip="{Binding Pair}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Length}" FontWeight="SemiBold"
+                             TextAlignment="Right" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" Text="{Binding ExportLength}" Foreground="{DynamicResource TieMuted}"
+                             TextAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <DockPanel x:Name="FlightHeader" Margin="0,5,0,2">
+                <TextBlock DockPanel.Dock="Left" Text="飞行顺序" FontWeight="SemiBold" Margin="0,0,6,0"/>
+                <TextBlock x:Name="FlightId" Style="{StaticResource TieSmall}" TextAlignment="Right"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+              </DockPanel>
+              <ItemsControl x:Name="FlightSteps" Margin="0,0,0,2">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <DockPanel Margin="0,1">
+                      <Border DockPanel.Dock="Left" Width="15" Height="15" Margin="0,0,4,0"
+                              CornerRadius="7.5" Background="{DynamicResource TieSelection}" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Number}" FontSize="{DynamicResource TieCaptionSize}" Foreground="{DynamicResource TieAccent}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                      </Border>
+                      <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontSize="{DynamicResource TieCaptionSize}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Border x:Name="FlightDivider" Background="{DynamicResource TieRule}" Height="1" Margin="0,0,0,4"/>
+              <TextBlock x:Name="FlightEmpty" Text="布设后可查看架次。" Style="{StaticResource TieSmall}"
+                         TextWrapping="Wrap" Margin="0,0,0,4"/>
+              <TextBlock x:Name="CoverageLabel" Style="{StaticResource TieSmall}" TextWrapping="Wrap" Margin="0,0,0,3"/>
+              <Expander x:Name="LineDetails" Header="切割线长度" FontWeight="SemiBold" Padding="0,2">
+                <StackPanel>
+                  <TextBlock Text="区内 / 外延 / 总长（m）" Style="{StaticResource TieSmall}" Margin="2,0,0,2"/>
+                  <ListBox x:Name="LineList" MaxHeight="140" FontSize="{DynamicResource TieCaptionSize}" FontWeight="Normal"
+                           AutomationProperties.Name="切割线列表" SelectionChanged="LineSelectionChanged"/>
+                </StackPanel>
+              </Expander>
+              <Expander x:Name="CrossingDetails" Header="正式测线交会" FontWeight="SemiBold" Padding="0,2">
+                <ListBox x:Name="CoverageList" MaxHeight="152" FontSize="{DynamicResource TieCaptionSize}" FontWeight="Normal"
+                         AutomationProperties.Name="主测线交会列表" SelectionChanged="CoverageSelectionChanged"/>
+              </Expander>
+              <Expander x:Name="EditDetails" Header="高级编辑" FontWeight="SemiBold" Padding="0,2">
+                <WrapPanel Margin="0,4,0,2">
+                  <Button Content="架次与续航…" Click="FlightDetailClick" Style="{StaticResource TieButton}" Margin="0,0,4,2"/>
+                  <Button Content="母线切点…" Click="CutsDetailClick" Style="{StaticResource TieButton}" Margin="0,0,4,2"/>
+                </WrapPanel>
+              </Expander>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="3" Margin="0,6,0,0">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <WrapPanel HorizontalAlignment="Right">
+        <Button x:Name="OpenExportButton" Content="打开导出目录" Click="OpenExportClick" Style="{StaticResource TieButton}" Margin="0,0,4,0"/>
+        <Button x:Name="SaveButton" Content="确认到工程" Click="SaveClick" Margin="0,0,4,0"/>
+        <Button x:Name="ExportButton" Content="按架次导出 KML" Click="ExportClick"/>
+      </WrapPanel>
+      <TextBlock Grid.Row="1" x:Name="StatusLabel" Style="{StaticResource TieSmall}" AutomationProperties.Name="操作状态"
+                 Margin="1,4,0,0" TextTrimming="CharacterEllipsis"/>
+    </Grid>
+  </Grid>
+</UserControl>

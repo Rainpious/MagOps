@@ -39,7 +39,7 @@ internal sealed class RouteEditorDialog : Form
         buttons.Controls.Add(MakeButton("删除", (_, _) => Delete()));
         buttons.Controls.Add(MakeButton("添加端点", (_, _) => AddEndpoint()));
         buttons.Controls.Add(MakeButton("更换测线方向", (_, _) => Reverse()));
-        buttons.Controls.Add(MakeButton("关闭", (_, _) => Close()));
+        buttons.Controls.Add(MakeButton("关闭", (_, _) => NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK)));
 
         Controls.Add(_grid);
         Controls.Add(buttons);
@@ -102,8 +102,12 @@ internal sealed class RouteEditorDialog : Form
         if (i < 0) return;
         if (_sortie.Points.Count <= 2)
         {
-            MessageBox.Show(this, "航线至少需要 2 个点。", "不能删除",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (NativeWpf.NativeSpatialDialog.Owner(this) is { } owner)
+                System.Windows.MessageBox.Show(owner, "航线至少需要 2 个点。", "不能删除",
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            else
+                MessageBox.Show(this, "航线至少需要 2 个点。", "不能删除",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         _sortie.Points.RemoveAt(i);
@@ -173,8 +177,7 @@ internal sealed class RouteEditorDialog : Form
             int pos = CurrentIndex < 0 ? _sortie.Points.Count : CurrentIndex + 1;
             _sortie.Points.Insert(pos, p);
             MarkEdited();
-            dialog.DialogResult = DialogResult.OK;
-            dialog.Close();
+            NativeWpf.NativeSpatialDialog.Complete(dialog, DialogResult.OK);
         };
         actions.Controls.Add(cancel);
         actions.Controls.Add(ok);
@@ -186,7 +189,7 @@ internal sealed class RouteEditorDialog : Form
         dialog.Shown += (_, _) => UiLayout.Normalize(dialog);
         dialog.DpiChanged += (_, _) => dialog.BeginInvoke((Action)(() => UiLayout.Normalize(dialog)));
 
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        if (NativeWpf.NativeSpatialDialog.Show(dialog, this) == DialogResult.OK)
             RefreshGrid();
     }
 

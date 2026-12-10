@@ -5,10 +5,15 @@ namespace MagOps.Desktop;
 public sealed partial class MainForm
 {
     private TimeZoneInfo _projectTimeZone = ProjectTime.Beijing;
-    private readonly Button _projectTimeZoneButton = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "北京时间（UTC+08:00） · 设置…" };
+    private readonly ToolStripMenuItem _projectTimeZoneItem = new("项目时区 · 北京时间（UTC+08:00）…");
     private void EditProjectTimeZone()
     {
         if (!IsProjectInitialized()) throw new InvalidOperationException("请先选择已初始化项目。");
+        if (NativeOwner is { } owner)
+        {
+            EditNativeProjectTimeZone(owner);
+            return;
+        }
         using var dialog = new Form { Text = "项目时区", Size = new Size(620, 230), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false };
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -21,11 +26,22 @@ public sealed partial class MainForm
         root.Controls.Add(UiComponents.Button("保存项目时区", (_, _) =>
         {
             if (combo.SelectedItem is not TimeZoneInfo zone) return;
-            _workspace.SetProjectTimeZone(Root, zone.Id); _projectTimeZone = zone;
+            CommitProjectTimeZone(zone);
             dialog.DialogResult = DialogResult.OK; dialog.Close();
         }, UiButtonRole.Primary), 0, 2);
         dialog.Controls.Add(root); UiTheme.Apply(dialog);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ApplyProjectTimeZoneChange();
+    }
+
+    private void CommitProjectTimeZone(TimeZoneInfo zone)
+    {
+        _workspace.SetProjectTimeZone(Root, zone.Id);
+        _projectTimeZone = zone;
+    }
+
+    private void ApplyProjectTimeZoneChange()
+    {
         _fieldAutoAnalysisContextKey = ""; _fieldProjectTimelineContextKey = "";
         _fieldDailyAnalysis = null; _fieldDailyProgressRecord = null;
         if (_fieldMagRawAnalysis is not null) { ApplyFieldDataAnalysis(_fieldMagRawAnalysis); AnalyzeProjectFieldTimeline(force: true, quietNoRoute: true); }

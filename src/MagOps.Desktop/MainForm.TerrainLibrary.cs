@@ -10,7 +10,7 @@ public sealed partial class MainForm
         using var dialog = points.Count > 0
             ? new Aw3d30DownloadDialog(points.Min(p => p.Lon), points.Min(p => p.Lat), points.Max(p => p.Lon), points.Max(p => p.Lat))
             : new Aw3d30DownloadDialog();
-        dialog.ShowDialog(this);
+        dialog.ShowTerrainDialog(this);
     }
     private void PrepareRouteTerrain(RoutePlanResult candidate, Action finish)
     {
@@ -77,7 +77,7 @@ public sealed partial class MainForm
         using var dialog=new FolderBrowserDialog { Description="设置默认公共地形资料库；选择原库可重新连接，原文件不移动",SelectedPath=new TerrainLibraryService().Settings().DefaultDirectory,ShowNewFolderButton=true };
         var files = FileInteractions.For(this, "terrain-library", projectLevel: true, global: true);
         files.Prepare(dialog, current: new TerrainLibraryService().Settings().DefaultDirectory);
-        if(dialog.ShowDialog(this)!=DialogResult.OK)throw new OperationCanceledException();
+        if(NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this)!=DialogResult.OK)throw new OperationCanceledException();
         var library=new TerrainLibraryService();
         if(File.Exists(TerrainLibraryService.IndexPath(dialog.SelectedPath)))library.Reconnect(dialog.SelectedPath);
         else library.SetDefault(dialog.SelectedPath);
@@ -101,7 +101,7 @@ public sealed partial class MainForm
             if (missing > 0)
             {
                 using var download = new Aw3d30DownloadDialog(request.West, request.South, request.East, request.North) { StartDownloadOnShown = true };
-                download.ShowDialog(this);
+                download.ShowTerrainDialog(this);
                 if (!download.DownloadCompleted) throw new OperationCanceledException("补下载未完成，保留原工区地形选用。");
                 preferences = Aw3d30DownloadPreferences.Load();
             }
@@ -109,7 +109,7 @@ public sealed partial class MainForm
         var assets=library.Query(points.Min(p=>p.Lon),points.Min(p=>p.Lat),points.Max(p=>p.Lon),points.Max(p=>p.Lat));
         if(assets.Count==0)throw new InvalidOperationException("公共库没有覆盖当前范围的候选瓦片，请先导入所需GeoTIFF。");
         using var selectionDialog=new TerrainTileSelectionDialog(assets, preferences.DownloadSource);
-        if(selectionDialog.ShowDialog(this)!=DialogResult.OK)throw new OperationCanceledException();
+        if(NativeWpf.NativeSpatialDialog.Show(selectionDialog, this)!=DialogResult.OK)throw new OperationCanceledException();
         string manifest=new WorkareaTerrainService().Bind(Root,CurrentWorkareaRelativePath,library.Select(selectionDialog.SelectedAssets,true));
         ChooseRouteTerrainDem(manifest);
     }
@@ -119,7 +119,7 @@ public sealed partial class MainForm
         if(!path.EndsWith(".terrain.json",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("请先将旧地形导入公共库并绑定工区。");
         using var dialog=new FolderBrowserDialog{Description="选择空目录打包当前工区所需瓦片与引用（不会移动公共库文件）",ShowNewFolderButton=true};
         var files = FileInteractions.For(this, "terrain-package", "output"); files.Prepare(dialog);
-        if(dialog.ShowDialog(this)!=DialogResult.OK)throw new OperationCanceledException();
+        if(NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this)!=DialogResult.OK)throw new OperationCanceledException();
         string result = new TerrainLibraryService().ExportSelection(path,dialog.SelectedPath);
         files.OutputSucceeded(dialog.SelectedPath, directory: true);
         SetStatus("已打包地形：" + result);

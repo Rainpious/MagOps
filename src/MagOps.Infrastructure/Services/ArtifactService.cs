@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using MagOps.Core;
@@ -107,18 +107,21 @@ public sealed class ArtifactService
             }
             if (!File.Exists(path))
             {
+                const string missingReason = "成果文件缺失。";
+                if (row.SourceFreshnessStatus == "UNVERIFIED" && row.FreshnessReason == missingReason &&
+                    row.ChangeStatus == "MISSING") continue;
                 row.SourceFreshnessStatus = "UNVERIFIED";
-                row.FreshnessReason = "成果文件缺失。";
+                row.FreshnessReason = missingReason;
                 row.ChangeStatus = "MISSING";
                 changed.Add(row);
                 continue;
             }
-            if (row.ChangeStatus == "MISSING") row.ChangeStatus = "UNCHANGED";
-            string spatialStatus = GeneratedArtifactIdentity.InspectProjectSpatialReferenceStatus(path);
-            string sourceStatus = GeneratedArtifactIdentity.InspectSourceFreshnessStatus(path, sourceHashCache);
-            var evidence = GeneratedArtifactIdentity.InspectIndependentFreshness(path, sourceHashCache);
-            string reason = evidence.Reason;
-            if (row.FreshnessReason == reason && row.SpatialReferenceStatus.Equals(spatialStatus, StringComparison.OrdinalIgnoreCase) &&
+            bool restored = row.ChangeStatus == "MISSING";
+            if (restored) row.ChangeStatus = "UNCHANGED";
+            var (spatialStatus, sourceStatus, reason) = GeneratedArtifactIdentity.InspectRegistryFreshness(
+                path, GeneratedArtifactIdentity.Inspect(path), sourceHashCache);
+            if (!restored && row.FreshnessReason == reason &&
+                row.SpatialReferenceStatus.Equals(spatialStatus, StringComparison.OrdinalIgnoreCase) &&
                 row.SourceFreshnessStatus.Equals(sourceStatus, StringComparison.OrdinalIgnoreCase)) continue;
             row.SpatialReferenceStatus = spatialStatus;
             row.SourceFreshnessStatus = sourceStatus;
@@ -257,8 +260,9 @@ public sealed class ArtifactService
             if (parts.Length >= 2 && parts[0] == "00_项目管理" && parts[1] == "magops") continue;
             string identityTarget = file.EndsWith(GeneratedArtifactIdentity.Suffix, StringComparison.OrdinalIgnoreCase)
                 ? file[..^GeneratedArtifactIdentity.Suffix.Length] : file;
-            if (GeneratedArtifactIdentity.IsHistoricalBundlePath(file) ||
-                GeneratedArtifactIdentity.Inspect(identityTarget).IsHistoricalVersion) continue;
+            if (GeneratedArtifactIdentity.IsHistoricalBundlePath(file)) continue;
+            var identity = GeneratedArtifactIdentity.Inspect(identityTarget);
+            if (identity.IsHistoricalVersion) continue;
 
             if (maxFiles.HasValue && records.Count >= maxFiles.Value)
             {
@@ -267,7 +271,8 @@ public sealed class ArtifactService
             }
 
             old.TryGetValue(rel, out ArtifactRecord? previous);
-            records.Add(BuildRecord(root, file, rel, previous, withHash, workareas, sourceHashCache));
+            records.Add(BuildRecord(root, file, rel, previous, withHash, workareas, sourceHashCache,
+                identityTarget == file ? identity : GeneratedArtifactIdentity.Inspect(file)));
         }
 
         var seen = records.Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -705,7 +710,8 @@ public sealed class ArtifactService
         ArtifactRecord? previous,
         bool withHash,
         IReadOnlyList<WorkareaRecord> workareas,
-        IDictionary<string, string>? sourceHashCache = null)
+        IDictionary<string, string>? sourceHashCache = null,
+        ArtifactIdentityInspection? scannedIdentity = null)
     {
         var info = new FileInfo(fullPath);
         string modified = info.LastWriteTimeUtc.ToString("O");
@@ -727,7 +733,8 @@ public sealed class ArtifactService
                 ? "UNCHANGED" : "CHANGED_SINCE_LAST_SCAN";
 
         var (family, version) = VersionInfo(info.Name);
-        var identity = GeneratedArtifactIdentity.Inspect(fullPath);
+        var identity = scannedIdentity ?? GeneratedArtifactIdentity.Inspect(fullPath);
+        var (spatial, source, reason) = GeneratedArtifactIdentity.InspectRegistryFreshness(fullPath, identity, sourceHashCache);
 
         (string WorkareaRef, string Status) assignment =
             ResolveArtifactAssignment(identity, previous, relativePath, workareas);
@@ -760,9 +767,9 @@ public sealed class ArtifactService
             VersionLabel = previous?.VersionLabel ?? version,
             Selected = previous?.Selected,
             QualityStatus = identity.IsProductionStale ? "STALE" : previous?.QualityStatus ?? "UNREVIEWED",
-            SpatialReferenceStatus = GeneratedArtifactIdentity.InspectProjectSpatialReferenceStatus(fullPath),
-            SourceFreshnessStatus = GeneratedArtifactIdentity.InspectSourceFreshnessStatus(fullPath, sourceHashCache),
-            FreshnessReason = GeneratedArtifactIdentity.InspectIndependentFreshness(fullPath, sourceHashCache).Reason,
+            SpatialReferenceStatus = spatial,
+            SourceFreshnessStatus = source,
+            FreshnessReason = reason,
             DerivedFrom = previous?.DerivedFrom?.ToList() ?? [],
             SourceFileStableIds = previous?.SourceFileStableIds?.ToList() ?? [],
             GsmSessionStableIds = previous?.GsmSessionStableIds?.ToList() ?? [],

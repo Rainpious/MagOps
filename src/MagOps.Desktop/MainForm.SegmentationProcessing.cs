@@ -8,7 +8,11 @@ namespace MagOps.Desktop;
 public sealed partial class MainForm
 {
     private readonly Panel _processingReviewHost = new() { Dock = DockStyle.Fill, AutoScroll = true };
-    private readonly Label _processingContextStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 30 };
+    private readonly Label _processingContextStatus = new()
+    {
+        Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
+        Font = UiTheme.CaptionFont, ForeColor = UiTheme.TextSecondary, MinimumSize = new Size(0, 26)
+    };
     private AutomaticSegmentationReviewDialog? _processingReview;
     private string _processingReviewContext = "";
     private bool _preserveProcessingReview;
@@ -16,7 +20,16 @@ public sealed partial class MainForm
     private readonly List<Control> _rawProcessingActions = [];
     private Button? _processingCsvExport;
     private Button? _processingLoadRaw;
-    private readonly TableLayoutPanel _processingIdleActions = new() { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2 };
+    private Button? _processingRawExport;
+    private readonly CheckBox _processingShowOutputs = new()
+    {
+        Text = "处理参数与导出", AutoSize = true, Margin = new Padding(3, 7, 3, 2)
+    };
+    private readonly TableLayoutPanel _processingIdleActions = new()
+    {
+        Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Margin = Padding.Empty, ColumnCount = 1, RowCount = 3
+    };
     private FlowLayoutPanel? _processingSourceActions;
     private FlowLayoutPanel? _processingOutputActions;
 
@@ -35,28 +48,26 @@ public sealed partial class MainForm
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.Controls.Add(UiComponents.PageHeader("分线与处理",
-            "选择数据来源 → 航段核验与母线整理 → 导出；中间 CSV 仅进行空间筛选。"), 0, 0);
+        root.Controls.Add(UiComponents.PageHeader("分线与处理"), 0, 0);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         _processingSourceActions = actions;
         _processingLoadRaw = Button("载入原始数据核验", (_, _) => RunUi("载入分线核验", BeginProcessingReview), UiButtonRole.Primary);
         actions.Controls.Add(_processingLoadRaw);
-        var demHeight = Button("DEM 离地高度", (_, _) => RunUi("离地高度", ShowProcessingDemHeight));
-        actions.Controls.Add(demHeight); _rawProcessingActions.Add(demHeight);
         actions.Controls.Add(Button("从中间 CSV 分线…", (_, _) => RunUi("中间 CSV 空间分线", BeginIntermediateCsvReview)));
-        var scan = Button("扫描 / 核对数据", (_, _) => RunUiBusy("核对数据",
-            "正在核对当前工区数据，更新后重新载入分线核验…", () =>
-            {
-                AnalyzeSelectedFieldDataAndProgress();
-            }));
-        actions.Controls.Add(scan); _rawProcessingActions.Add(scan);
-        actions.Controls.Add(Button("外业数据与日变", (_, _) => NavigateFeature(FeatureIds.FieldOperations), UiButtonRole.Subtle));
-        var quality = Button("查看日变质量", (_, _) => ShowDiurnalQuality(), UiButtonRole.Subtle);
-        actions.Controls.Add(quality); _rawProcessingActions.Add(quality);
+        var dataTools = new ContextMenuStrip();
+        dataTools.Items.Add("扫描 / 核对数据", null, (_, _) => RunUiBusy("核对数据",
+            "正在核对当前工区数据，更新后重新载入分线核验…", AnalyzeSelectedFieldDataAndProgress));
+        dataTools.Items.Add("查看日变质量", null, (_, _) => ShowDiurnalQuality());
+        dataTools.Items.Add("打开外业数据与日变", null, (_, _) => NavigateFeature(FeatureIds.FieldOperations));
+        dataTools.Items.Add("DEM 离地高度", null, (_, _) => RunUi("离地高度", ShowProcessingDemHeight));
+        var moreData = Button("数据检查 ▾", (_, _) => { }, UiButtonRole.Subtle);
+        moreData.Click += (_, _) => dataTools.Show(moreData, new Point(0, moreData.Height));
+        moreData.ContextMenuStrip = dataTools;
+        moreData.Disposed += (_, _) => dataTools.Dispose();
+        actions.Controls.Add(moreData);
+        _rawProcessingActions.Add(moreData);
         var outputActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         _processingOutputActions = outputActions;
-        var report = Button("准备报告正式测线数据", (_, _) => RunUi("准备报告正式测线数据", PrepareReportFormalSource));
-        outputActions.Controls.Add(report); _rawProcessingActions.Add(report);
         _fieldProcessingT0Mode.DropDownStyle = ComboBoxStyle.DropDownList;
         _fieldProcessingT0Mode.Width = 154;
         _fieldProcessingT0Mode.Items.AddRange(new object[]
@@ -99,21 +110,29 @@ public sealed partial class MainForm
                 "配置重测段替换",
                 ConfigureMagneticRepeatReplacement),
             UiButtonRole.Subtle);
-        outputActions.Controls.Add(replacement); _rawProcessingActions.Add(replacement);
         var export = Button("生成处理用 CSV（IGRF + dTgz）", (_, _) => RunUiBusy(
             "生成处理用 CSV", "正在按右侧航段选择核对日变、IGRF、T0、dTgz 和投影坐标…",
-            ExportNativeDiurnalFieldData), UiButtonRole.Primary);
+            ExportNativeDiurnalFieldData));
+        _processingRawExport = export;
         outputActions.Controls.Add(export); _rawProcessingActions.Add(export);
-        outputActions.Controls.Add(Button("Oasis成图", (_, _) => NavigateFeature(FeatureIds.OasisProcessing)));
+        outputActions.Controls.SetChildIndex(export, 0);
+        outputActions.Controls.Add(replacement); _rawProcessingActions.Add(replacement);
+        var report = Button("准备报告正式测线数据", (_, _) => RunUi("准备报告正式测线数据", PrepareReportFormalSource), UiButtonRole.Subtle);
+        outputActions.Controls.Add(report); _rawProcessingActions.Add(report);
+        outputActions.Controls.Add(Button("前往 Oasis 成图", (_, _) =>
+            NavigateFeature(FeatureIds.OasisProcessing), UiButtonRole.Subtle));
         _processingCsvExport = Button("导出空间分线 CSV", (_, _) => RunUi("导出空间分线 CSV", () => ExportCurrentIntermediateCsv(true)), UiButtonRole.Primary);
         outputActions.Controls.Add(_processingCsvExport);
         _processingIdleActions.ColumnStyles.Add(new(SizeType.Percent, 100));
         _processingIdleActions.RowStyles.Add(new(SizeType.AutoSize));
         _processingIdleActions.RowStyles.Add(new(SizeType.AutoSize));
+        _processingIdleActions.RowStyles.Add(new(SizeType.AutoSize));
         _processingIdleActions.Controls.Add(actions, 0, 0);
-        _processingIdleActions.Controls.Add(outputActions, 0, 1);
-        root.Controls.Add(_processingIdleActions, 0, 1);
-        root.Controls.Add(_processingContextStatus, 0, 2);
+        _processingIdleActions.Controls.Add(_processingShowOutputs, 0, 1);
+        _processingIdleActions.Controls.Add(outputActions, 0, 2);
+        _processingShowOutputs.CheckedChanged += (_, _) => outputActions.Visible = _processingShowOutputs.Checked;
+        root.Controls.Add(_processingContextStatus, 0, 1);
+        root.Controls.Add(_processingIdleActions, 0, 2);
         root.Controls.Add(_processingReviewHost, 0, 3);
         page.Controls.Add(root);
         _dirtyStateCoordinator.Register(new DirtyFeatureRegistration(
@@ -147,29 +166,49 @@ public sealed partial class MainForm
     private void UpdateProcessingContextStatus()
     {
         bool spatial = _processingCsvInput is not null;
-        if (_processingLoadRaw is not null) UiComponents.SetButtonRole(_processingLoadRaw, spatial ? UiButtonRole.Neutral : UiButtonRole.Primary);
+        bool reviewing = _processingReview is not null;
+        if (_processingLoadRaw is not null)
+            UiComponents.SetButtonRole(_processingLoadRaw, reviewing ? UiButtonRole.Neutral : UiButtonRole.Primary);
+        if (_processingRawExport is not null)
+            UiComponents.SetButtonRole(_processingRawExport, reviewing ? UiButtonRole.Primary : UiButtonRole.Neutral);
         foreach (var action in _rawProcessingActions)
         { action.Enabled = !spatial; action.Visible = !spatial; }
         if (_processingCsvExport is not null)
         { _processingCsvExport.Visible = spatial; _processingCsvExport.Enabled = spatial; }
         _fieldProcessingT0Nt.Enabled = !spatial && _fieldProcessingT0Mode.SelectedIndex == 2;
-        _processingContextStatus.Text = _processingCsvInput is { } input
-            ? $"工区：{CurrentWorkareaRelativePath}；中间 CSV：{Path.GetFileName(input.Path)}；有效点 {input.Analysis.UavSamples.Count:N0}。仅按空间与时间关系筛选，其他字段原样保留。"
-            : $"工区：{CurrentWorkareaRelativePath}；" +
-                (_fieldMagDataAnalysis is { } data ? $"UAV {data.UavSamples.Count:N0} 点 / Base {data.BaseSamples.Count:N0} 点。" : "尚未扫描数据。") +
-                " 日变使用当前数据重新核对；仅右侧纳入航段参与处理。";
+        string rawSource = _fieldMagDataAnalysis is { } data
+            ? $"已载入机载 {data.UavSamples.Count:N0} 点 · 日变站 {data.BaseSamples.Count:N0} 点"
+            : _fieldScanSummary is { } summary
+                ? $"上次扫描 · 机载 {summary.UavRecordCount:N0} 点 · 日变站 {summary.BaseRecordCount:N0} 点" +
+                    (_fieldCacheRestore is not null ? " · 正在恢复数据" : "")
+                : "尚未载入数据 · 可核验工区原始数据，或选用已有分线 CSV。";
+        string source = _processingCsvInput is { } input
+            ? $"{Path.GetFileName(input.Path)} · {input.Analysis.UavSamples.Count:N0} 个有效点"
+            : rawSource;
         string step = _processingReview?.WorkspaceStage ?? "选择数据来源";
-        string state = _processingReview?.WorkspaceState ?? "尚未载入核验";
-        _processingContextStatus.Text = $"步骤：{step}；{state}。" + _processingContextStatus.Text;
-        _toolTip.SetToolTip(_processingContextStatus, _processingCsvInput is { } csv
-            ? csv.Path + Environment.NewLine + _processingContextStatus.Text : _processingContextStatus.Text);
+        string date = _fieldDateSelector.SelectedItem is FieldDateChoice selected
+            ? $" · 作业日 {selected.Display}"
+            : "";
+        string? state = _processingReview?.WorkspaceState;
+        _processingContextStatus.Text = string.IsNullOrWhiteSpace(state)
+            ? $"{step} · {source}{date}"
+            : $"{step} · {state} · {source}{date}";
+        string detail = _processingCsvInput is { } csv
+            ? csv.Path + Environment.NewLine + "按空间和时间筛选，保留原字段。"
+            : "日变使用当前数据复核，处理范围取已纳入航段。";
+        _toolTip.SetToolTip(_processingContextStatus, _processingContextStatus.Text + Environment.NewLine + detail);
     }
 
     private void ResetProcessingReview()
     {
         // Shared action controls belong to the main workspace, never to a disposable review session.
         if (_processingSourceActions is not null) _processingIdleActions.Controls.Add(_processingSourceActions, 0, 0);
-        if (_processingOutputActions is not null) _processingIdleActions.Controls.Add(_processingOutputActions, 0, 1);
+        if (_processingOutputActions is not null)
+        {
+            _processingIdleActions.Controls.Add(_processingOutputActions, 0, 2);
+            _processingOutputActions.Visible = _processingShowOutputs.Checked;
+        }
+        _processingIdleActions.Visible = true;
         if (_processingReview is not null)
         {
             _processingReview.WorkspaceStateChanged -= UpdateProcessingContextStatus;
@@ -179,8 +218,6 @@ public sealed partial class MainForm
         _processingReviewContext = "";
         _processingCsvInput = null;
         _processingReviewHost.Controls.Clear();
-        _processingReviewHost.Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-            Text = "点击“载入原始数据核验”或“从中间 CSV 分线…”打开航段。\r\n核验结果随项目、工区与数据批次变化重新加载。" });
         UpdateProcessingContextStatus();
     }
 
@@ -255,7 +292,17 @@ public sealed partial class MainForm
         _processingCsvInput = csvInput;
         review.WorkspaceStateChanged += UpdateProcessingContextStatus;
         review.ConfigureProcessingStages(_processingSourceActions!, _processingOutputActions!);
+        _processingIdleActions.Visible = false;
+        _processingOutputActions!.Visible = true;
         review.Show();
+        if (NativeOwner is { } nativeOwner)
+        {
+            nativeOwner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                if (ReferenceEquals(review, _processingReview) && !review.IsDisposed)
+                    RunUi("初始化分线核验", review.InitializePresentedReview);
+            }));
+        }
         UpdateProcessingContextStatus();
     }
 

@@ -96,112 +96,122 @@ public sealed partial class MainForm
         IReadOnlyList<WorkareaChoice> choices,
         bool initialized)
     {
-        selector.SuspendLayout();
-        selector.Controls.Clear();
-
-        if (!initialized)
+        if (selector.Controls.OfType<RadioButton>().Select(radio => new WorkareaChoice(
+                radio.Tag?.ToString() ?? "", radio.Text)).SequenceEqual(choices))
         {
-            selector.Controls.Add(WorkareaRadio(
-                "项目尚未初始化",
-                "",
-                isChecked: true,
-                enabled: false));
-            selector.ResumeLayout(true);
+            foreach (RadioButton radio in selector.Controls.OfType<RadioButton>())
+                radio.Checked = !initialized || string.Equals(radio.Tag as string, CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase);
             return;
         }
 
-        foreach (WorkareaChoice choice in choices)
+        selector.SuspendLayout();
+        try
         {
-            var radio = WorkareaRadio(
-                choice.Label,
-                choice.Path,
-                choice.Path.Equals(
-                    CurrentWorkareaRelativePath,
-                    StringComparison.OrdinalIgnoreCase));
+            foreach (Control child in selector.Controls.Cast<Control>().ToArray())
+                child.Dispose();
 
-            _toolTip.SetToolTip(
-                radio,
-                string.IsNullOrWhiteSpace(choice.Path)
-                    ? "不固定当前工区；纯工具输出会手动选择位置，项目管理型写入仍会要求目标工区。该选择会随当前 Windows 用户记住。"
-                    : $"当前工区：{choice.Path}；下次打开该项目会为当前 Windows 用户自动恢复。");
-
-            radio.CheckedChanged += (_, _) =>
+            foreach (WorkareaChoice choice in choices)
             {
-                if (!radio.Checked || _syncingWorkareaContexts)
-                    return;
+                var radio = WorkareaRadio(
+                    choice.Label,
+                    choice.Path,
+                    !initialized || choice.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase),
+                    enabled: initialized);
 
-                SetCurrentWorkareaRelativePath(
-                    radio.Tag?.ToString() ?? "",
-                    refreshSelectors: false);
-                SynchronizeWorkareaSelectors(selector);
-            };
-            selector.Controls.Add(radio);
+                if (initialized)
+                {
+                    _toolTip.SetToolTip(
+                        radio,
+                        string.IsNullOrWhiteSpace(choice.Path)
+                            ? "不固定当前工区；纯工具输出会手动选择位置，项目管理型写入仍会要求目标工区。该选择会随当前 Windows 用户记住。"
+                            : $"当前工区：{choice.Path}；下次打开该项目会为当前 Windows 用户自动恢复。");
+
+                    radio.CheckedChanged += (_, _) =>
+                    {
+                        if (!radio.Checked || _syncingWorkareaContexts)
+                            return;
+
+                        SetCurrentWorkareaRelativePath(radio.Tag?.ToString() ?? "", refreshSelectors: false);
+                        SynchronizeWorkareaSelectors(selector);
+                    };
+                }
+                selector.Controls.Add(radio);
+            }
         }
-
-        selector.ResumeLayout(true);
+        finally
+        {
+            selector.ResumeLayout(true);
+        }
     }
 
     private void RefreshHeaderWorkareaSelector()
     {
+        List<WorkareaRecord>? rows = LoadWorkareasForSelector();
+        UpdateHeaderWorkareaSelector(rows, BuildWorkareaChoices(rows));
+    }
+
+    private List<WorkareaRecord>? LoadWorkareasForSelector()
+    {
+        if (string.IsNullOrWhiteSpace(Root) || !Directory.Exists(Root) ||
+            !MagOps.Infrastructure.Storage.ProjectPaths.HasProject(Root))
+        {
+            return null;
+        }
+
+        EnsureRememberedWorkareaContextLoaded();
+        return _workspace.GetWorkareas(Root);
+    }
+
+    private List<WorkareaChoice> BuildWorkareaChoices(IReadOnlyList<WorkareaRecord>? rows)
+    {
+        if (rows is null)
+            return [new("", "项目尚未初始化")];
+
+        var choices = new List<WorkareaChoice> { new("", "未选择工区") };
+        choices.AddRange(rows.Select(workarea => new WorkareaChoice(workarea.Path, workarea.DisplayName)));
+        if (!string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath) &&
+            choices.All(choice => !choice.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            string label = Path.GetFileName(CurrentWorkareaRelativePath.TrimEnd('/', '\\'));
+            choices.Add(new WorkareaChoice(CurrentWorkareaRelativePath,
+                $"待创建：{(string.IsNullOrWhiteSpace(label) ? "待创建工区" : label)}"));
+        }
+        return choices;
+    }
+
+    private void UpdateHeaderWorkareaSelector(IReadOnlyList<WorkareaRecord>? rows, List<WorkareaChoice> choices)
+    {
         _syncingHeaderWorkareaSelector = true;
         try
         {
-            _headerWorkareaSelector.Items.Clear();
-
-            bool initialized =
-                !string.IsNullOrWhiteSpace(Root) &&
-                Directory.Exists(Root) &&
-                MagOps.Infrastructure.Storage.ProjectPaths.HasProject(Root);
-
-            if (!initialized)
+            _headerWorkareaSelector.Enabled = rows is not null;
+            if (!_headerWorkareaSelector.Items.Cast<WorkareaChoice>().SequenceEqual(choices))
             {
-                _headerWorkareaSelector.Enabled = false;
-                _headerWorkareaSelector.Items.Add(new WorkareaChoice("", "项目尚未初始化"));
-                _headerWorkareaSelector.SelectedIndex = 0;
-                _toolTip.SetToolTip(_headerWorkareaSelector, "请先选择并初始化项目。");
-                RefreshCurrentWorkareaDirectoryButton();
-                return;
-            }
-
-            _headerWorkareaSelector.Enabled = true;
-            EnsureRememberedWorkareaContextLoaded();
-            List<WorkareaRecord> rows = _workspace.GetWorkareas(Root);
-            var choices = new List<WorkareaChoice>
-            {
-                new("", "未选择工区")
-            };
-            choices.AddRange(rows.Select(x => new WorkareaChoice(x.Path, x.DisplayName)));
-
-            if (!string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath) &&
-                choices.All(x => !x.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase)))
-            {
-                string label = Path.GetFileName(CurrentWorkareaRelativePath.TrimEnd('/', '\\'));
-                if (string.IsNullOrWhiteSpace(label))
-                    label = "待创建工区";
-                choices.Add(new WorkareaChoice(CurrentWorkareaRelativePath, $"待创建：{label}"));
-            }
-
-            foreach (WorkareaChoice choice in choices)
-                _headerWorkareaSelector.Items.Add(choice);
-
-            int selected = 0;
-            for (int i = 0; i < _headerWorkareaSelector.Items.Count; i++)
-            {
-                if (_headerWorkareaSelector.Items[i] is WorkareaChoice choice &&
-                    choice.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase))
+                _headerWorkareaSelector.BeginUpdate();
+                try
                 {
-                    selected = i;
-                    break;
+                    _headerWorkareaSelector.Items.Clear();
+                    _headerWorkareaSelector.Items.AddRange(choices.ToArray());
+                }
+                finally
+                {
+                    _headerWorkareaSelector.EndUpdate();
                 }
             }
-            _headerWorkareaSelector.SelectedIndex = selected;
 
-            string tooltip = _headerWorkareaSelector.SelectedItem is WorkareaChoice selectedChoice &&
-                             !string.IsNullOrWhiteSpace(selectedChoice.Path)
+            int selected = Math.Max(0, choices.FindIndex(choice =>
+                choice.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase)));
+            if (_headerWorkareaSelector.SelectedIndex != selected)
+                _headerWorkareaSelector.SelectedIndex = selected;
+
+            WorkareaChoice selectedChoice = choices[selected];
+            string tooltip = rows is null
+                ? "请先选择并初始化项目。"
+                : !string.IsNullOrWhiteSpace(selectedChoice.Path)
                 ? $"当前工区：{selectedChoice.Path}。切换本身不会创建目录。"
                 : "当前未选择工区；纯工具输出会手动选择位置，项目管理型写入仍会要求目标工区。";
             _toolTip.SetToolTip(_headerWorkareaSelector, tooltip);
-            RefreshCurrentWorkareaDirectoryButton();
+            UpdateCurrentWorkareaDirectoryButton(rows);
         }
         finally
         {
@@ -209,13 +219,16 @@ public sealed partial class MainForm
         }
     }
 
-    private void RefreshCurrentWorkareaDirectoryButton()
+    private void RefreshCurrentWorkareaDirectoryButton() =>
+        UpdateCurrentWorkareaDirectoryButton();
+
+    private void UpdateCurrentWorkareaDirectoryButton(IReadOnlyList<WorkareaRecord>? rows = null)
     {
         if (!string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath) &&
             Directory.Exists(Root) &&
             MagOps.Infrastructure.Storage.ProjectPaths.HasProject(Root))
         {
-            bool registered = _workspace.GetWorkareas(Root).Any(workarea =>
+            bool registered = (rows ?? _workspace.GetWorkareas(Root)).Any(workarea =>
                 workarea.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase) &&
                 (string.IsNullOrWhiteSpace(CurrentWorkareaId) ||
                  workarea.WorkareaId.Equals(CurrentWorkareaId, StringComparison.OrdinalIgnoreCase)));
@@ -258,66 +271,21 @@ public sealed partial class MainForm
 
     private void RefreshWorkareaContextSelectors()
     {
-        bool initialized =
-            !string.IsNullOrWhiteSpace(Root) &&
-            Directory.Exists(Root) &&
-            MagOps.Infrastructure.Storage.ProjectPaths.HasProject(Root);
+        List<WorkareaRecord>? rows = LoadWorkareasForSelector();
+        List<WorkareaChoice> choices = BuildWorkareaChoices(rows);
 
-        if (_workareaContextSelectors.Count > 0)
+        _syncingWorkareaContexts = true;
+        try
         {
-            if (!initialized)
-            {
-                _syncingWorkareaContexts = true;
-                try
-                {
-                    foreach (FlowLayoutPanel selector in _workareaContextSelectors)
-                        PopulateWorkareaSelector(selector, [], initialized: false);
-                }
-                finally
-                {
-                    _syncingWorkareaContexts = false;
-                }
-            }
-            else
-            {
-                EnsureRememberedWorkareaContextLoaded();
-
-                List<WorkareaRecord> rows = _workspace.GetWorkareas(Root);
-                var choices = new List<WorkareaChoice>
-                {
-                    new("", "未选择工区")
-                };
-                choices.AddRange(rows.Select(x =>
-                    new WorkareaChoice(x.Path, x.DisplayName)));
-
-                if (!string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath) &&
-                    choices.All(x => !x.Path.Equals(
-                        CurrentWorkareaRelativePath,
-                        StringComparison.OrdinalIgnoreCase)))
-                {
-                    string label = Path.GetFileName(
-                        CurrentWorkareaRelativePath.TrimEnd('/', '\\'));
-                    if (string.IsNullOrWhiteSpace(label))
-                        label = "待创建工区";
-                    choices.Add(new WorkareaChoice(
-                        CurrentWorkareaRelativePath,
-                        $"待创建：{label}"));
-                }
-
-                _syncingWorkareaContexts = true;
-                try
-                {
-                    foreach (FlowLayoutPanel selector in _workareaContextSelectors)
-                        PopulateWorkareaSelector(selector, choices, initialized: true);
-                }
-                finally
-                {
-                    _syncingWorkareaContexts = false;
-                }
-            }
+            foreach (FlowLayoutPanel selector in _workareaContextSelectors)
+                PopulateWorkareaSelector(selector, choices, initialized: rows is not null);
+        }
+        finally
+        {
+            _syncingWorkareaContexts = false;
         }
 
-        RefreshHeaderWorkareaSelector();
+        UpdateHeaderWorkareaSelector(rows, choices);
     }
 
     private void SynchronizeWorkareaSelectors(FlowLayoutPanel source)
@@ -433,6 +401,7 @@ public sealed partial class MainForm
 
         if (workareaChanged)
         {
+            CloseTieLineDesigner();
             ResetCoordinateWorkbenchForContextChange();
             ResetFieldOperationsContext();
 
@@ -969,6 +938,7 @@ public sealed partial class MainForm
         _lastGeneratedBusinessFile = "";
         _lastGeneratedIsDirectory = false;
         _openLatestGeneratedArtifact.Enabled = false;
+        _openLatestGeneratedArtifact.Visible = false;
         _toolTip.SetToolTip(_openLatestGeneratedArtifact,
             "生成或保存成果后，可从此处直接定位最近生成的文件。");
     }

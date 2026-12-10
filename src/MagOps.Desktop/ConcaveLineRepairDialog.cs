@@ -134,14 +134,12 @@ internal sealed class ConcaveLineRepairDialog : Form
         var ok = MakeButton("保存规则并生成", (_, _) =>
         {
             if (!ValidateBeforeApply()) return;
-            DialogResult = DialogResult.OK;
-            Close();
+            NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK);
         });
         ok.MinimumSize = new Size(126, 36);
         var cancel = MakeButton("取消", (_, _) =>
         {
-            DialogResult = DialogResult.Cancel;
-            Close();
+            NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);
         });
         cancel.MinimumSize = new Size(88, 36);
         confirm.Controls.Add(ok);
@@ -239,7 +237,7 @@ internal sealed class ConcaveLineRepairDialog : Form
     {
         if (_grid.SelectedRows.Count == 0)
         {
-            MessageBox.Show(this, "请先选择一条或多条断开测线。", "凹形边界断线处理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NativeWpf.NativeSpatialDialog.Message(this, "请先选择一条或多条断开测线。", "凹形边界断线处理", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         foreach (DataGridViewRow gridRow in _grid.SelectedRows)
@@ -336,12 +334,12 @@ internal sealed class ConcaveLineRepairDialog : Form
     {
         if (_grid.SelectedRows.Count != 1 || _grid.SelectedRows[0].DataBoundItem is not DecisionRow row)
         {
-            MessageBox.Show(this, "请只选择一条需要分割的测线。", "编辑首个追加编号", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NativeWpf.NativeSpatialDialog.Message(this, "请只选择一条需要分割的测线。", "编辑首个追加编号", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (!row.Action.Equals(ConcaveLineActions.Split, StringComparison.OrdinalIgnoreCase))
         {
-            MessageBox.Show(this, "只有‘按断段分割’的测线需要首个追加编号。", "编辑首个追加编号", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NativeWpf.NativeSpatialDialog.Message(this, "只有‘按断段分割’的测线需要首个追加编号。", "编辑首个追加编号", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
@@ -356,7 +354,7 @@ internal sealed class ConcaveLineRepairDialog : Form
         string candidate = values["line"].Trim();
         if (!IsUsableSecondLine(row, candidate, allowSameRow: true))
         {
-            MessageBox.Show(this, $"首个追加线号 {candidate} 不可用。", "线号不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            NativeWpf.NativeSpatialDialog.Message(this, $"首个追加线号 {candidate} 不可用。", "线号不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         row.SecondOutputLine = ConcaveBoundaryLineService.CanonicalLine(
@@ -372,7 +370,7 @@ internal sealed class ConcaveLineRepairDialog : Form
             !row.Action.Equals(ConcaveLineActions.Split, StringComparison.OrdinalIgnoreCase)).ToList();
         if (unset.Count > 0)
         {
-            MessageBox.Show(
+            NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"仍有 {unset.Count} 条断开测线未指定处理方式。\r\n例如：{string.Join("、", unset.Take(10).Select(x => x.SourceLine))}",
                 "请完成断线规则",
@@ -387,7 +385,7 @@ internal sealed class ConcaveLineRepairDialog : Form
             if (!row.Action.Equals(ConcaveLineActions.Split, StringComparison.OrdinalIgnoreCase)) continue;
             if (!TryExactLine(row.SecondOutputLine, out int target) || !reserved.Add(target))
             {
-                MessageBox.Show(
+                NativeWpf.NativeSpatialDialog.Message(
                     this,
                     $"{row.SourceLine} 的首个追加线号‘{row.SecondOutputLine}’不可用。请重新分配或指定唯一 L 整数编号。",
                     "分割编号冲突",
@@ -397,7 +395,7 @@ internal sealed class ConcaveLineRepairDialog : Form
             }
         }
         if (_rows.Any(row => row.Action.Equals(ConcaveLineActions.Connect, StringComparison.OrdinalIgnoreCase)) &&
-            MessageBox.Show(this,
+            NativeWpf.NativeSpatialDialog.Message(this,
                 "临时版：连接会以最外侧端点直连，可能穿出工区或跨越孔洞。连接部分不代表有效测区覆盖，请核对地形、障碍与飞行许可。是否按本次选择生成？",
                 "确认人工连接范围", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return false;

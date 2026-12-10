@@ -28,7 +28,7 @@ public sealed partial class MainForm
         using (var settings = new TrackSegmentationOptionsDialog(input.Analysis,
             seed.TrackSegmentation ?? new() { Enabled = true, AxisDegrees = 135 }, null, true))
         {
-            if (settings.ShowDialog(this) != DialogResult.OK || settings.Result is null) return;
+            if (NativeWpf.WorkbenchDialogs.ShowProjected(settings, this) != DialogResult.OK || settings.Result is null) return;
             seed = seed with { TrackSegmentation = settings.Result };
         }
         if (OpenIntermediateCsvReview(input, seed, parent) && saved is not null)

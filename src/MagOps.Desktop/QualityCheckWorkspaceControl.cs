@@ -1,8 +1,9 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Xml;
 using MagOps.Core.Analysis;
 using MagOps.Reporting;
+using MagOps.Desktop.NativeWpf;
 
 namespace MagOps.Desktop;
 
@@ -29,37 +30,88 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         _last = Numeric(0, 0, int.MaxValue), _limit = Numeric(600, 1, 1000000), _tolerance = Numeric(100, .01m, 100000, 2);
     private readonly DataGridView _routes = new() { Dock = DockStyle.Fill, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill },
         _summary = Grid(), _details = Grid();
-    private readonly Label _status = new() { Dock = DockStyle.Fill, AutoSize = true, MaximumSize = new Size(1000, 0), Text = "先选择文件并核对字段。数据记录从1开始，不含表头。" };
+    private readonly Label _status = new()
+    {
+        Dock = DockStyle.Fill, AutoEllipsis = true, Text = "先选择文件并核对字段。数据记录从 1 开始。",
+        AccessibleName = "验算状态"
+    };
     private readonly Button _export, _open, _openLineTable;
+    private readonly TabControl _customViews = new SectionTabs { Dock = DockStyle.Fill, AccessibleName = "字段配置工作区" };
+    private readonly TabPage _calculationPage = new("计算结果");
     private string _lineTablePath = "";
     private QualityCheckResult? _result;
     private string _sourceHash = "", _output = "";
     private bool _loading;
     private QualityHeaderSuggestion[] _headerSuggestions = [];
+    internal Func<System.Windows.Window?>? ResolveNativeOwner;
+    internal Func<FlightHeightDefaults>? ResolveFlightHeightDefaults;
+
+    private T RunQualityOperation<T>(string title, string message, Func<T> work)
+    {
+        if (ResolveNativeOwner?.Invoke() is { } owner)
+            return NativeOwnedUi.Run(owner, title, message, work);
+        var form = FindForm() ?? throw new InvalidOperationException("验算工作区尚未挂载窗口。");
+        return BusyOperationDialog.Run(form, title, message, work);
+    }
 
     public QualityCheckWorkspaceControl()
     {
         Dock = DockStyle.Fill;
         AccessibleName = "独立质量验算工作区";
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = UiTheme.PagePadding };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = UiTheme.PagePadding };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.Controls.Add(UiComponents.PageHeader("质量验算", "独立读取其他航磁成果，无需项目或前序处理。逐项检查输入，查看参考数值与计算明细；不自动判定合格。"), 0, 0);
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(UiComponents.PageHeader("质量验算"), 0, 0);
+
+        var modes = new SectionTabs(underline: true) { Dock = DockStyle.Fill, AccessibleName = "验算方式" };
+        var quickPage = new TabPage("已分线验算");
+        var customPage = new TabPage("按字段配置");
+        modes.TabPages.AddRange([quickPage, customPage]);
+        root.Controls.Add(modes, 0, 1);
+        quickPage.Controls.Add(BuildSegmentedQualityEntry());
+
+        var custom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
+        custom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        custom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        custom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        customPage.Controls.Add(custom);
         var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
-        var chooseSource = UiComponents.Button("选择表格（可拖入）…", (_, _) => Safe(ChooseSource));
+        var chooseSource = UiComponents.Button("选择表格（可拖入）…", (_, _) => Safe(ChooseSource), UiButtonRole.Primary);
         FileDropSupport.EnableSingle(chooseSource, LoadSource, p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv"),
             canImport: () => !_loading && Enabled, onError: message => _status.Text = "未导入：" + message);
         actions.Controls.Add(chooseSource);
-        actions.Controls.Add(UiComponents.Button("计算所选指标", (_, _) => Safe(Calculate), UiButtonRole.Primary));
-        _export = UiComponents.Button("导出本次验算…", (_, _) => Safe(Export)); _export.Enabled = false; actions.Controls.Add(_export);
+        var calculate = UiComponents.Button("计算所选指标", (_, _) => Safe(CalculateFromWorkspace));
+        actions.Controls.Add(calculate);
+        _export = UiComponents.Button("导出本次验算…", (_, _) => Safe(Export));
+        _export.Visible = _export.Enabled = false;
+        actions.Controls.Add(_export);
+        void UpdateActionPriority()
+        {
+            bool sourceSelected = _source.TextLength > 0;
+            calculate.Visible = sourceSelected;
+            _export.Visible = _export.Enabled;
+            UiComponents.SetButtonRole(chooseSource, sourceSelected ? UiButtonRole.Neutral : UiButtonRole.Primary);
+            UiComponents.SetButtonRole(calculate, sourceSelected && !_export.Enabled ? UiButtonRole.Primary : UiButtonRole.Neutral);
+            UiComponents.SetButtonRole(_export, _export.Enabled ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        }
+        _source.TextChanged += (_, _) => UpdateActionPriority();
+        _export.EnabledChanged += (_, _) => UpdateActionPriority();
         _openLineTable = UiComponents.Button("打开逐线成果表", (_, _) => Safe(() =>
         { if (File.Exists(_lineTablePath)) Process.Start(new ProcessStartInfo(_lineTablePath) { UseShellExecute = true });
-          else _status.Text = "逐线表尚未导出；先点击“导出本次验算…”，完成后可从这里直接打开。"; }));
-        _openLineTable.Enabled = false; actions.Controls.Add(_openLineTable);
-        _open = UiComponents.Button("打开结果目录", (_, _) => Safe(() => Process.Start(new ProcessStartInfo(_output) { UseShellExecute = true }))); _open.Enabled = false; actions.Controls.Add(_open);
-        root.Controls.Add(actions, 0, 1);
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47)); body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53)); body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+          else _status.Text = "逐线表尚未导出；先点击“导出本次验算…”，完成后可从这里直接打开。"; }), UiButtonRole.Subtle);
+        _openLineTable.Visible = _openLineTable.Enabled = false;
+        _openLineTable.EnabledChanged += (_, _) => _openLineTable.Visible = _openLineTable.Enabled;
+        actions.Controls.Add(_openLineTable);
+        _open = UiComponents.Button("打开结果目录", (_, _) => Safe(() => Process.Start(new ProcessStartInfo(_output) { UseShellExecute = true })),
+            UiButtonRole.Subtle);
+        _open.Visible = _open.Enabled = false;
+        _open.EnabledChanged += (_, _) => _open.Visible = _open.Enabled;
+        actions.Controls.Add(_open);
+        UpdateActionPriority();
+        custom.Controls.Add(actions, 0, 0);
+        var settingsPage = new TabPage("输入与字段");
+        _customViews.TabPages.AddRange([settingsPage, _calculationPage]);
         var scroll = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(4) };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122)); form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -77,13 +129,13 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
             _fields.Add((control.Text, control, control));
         }
         Add("来源文件（可拖入）", _source);
-        _source.AccessibleDescription = "可拖入一个CSV、TXT或TSV文件，与选择表格使用同一读取流程。";
+        _source.AccessibleDescription = "可拖入一份观测表格，也可与设计航线 ZIP 一同拖入。";
         var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         foreach (var item in new[] { ("STATIC", "静态磁噪声"), ("DYNAMIC", "动态磁噪声"), ("OFFSET", "偏航距"), ("HEIGHT", "飞高偏差") })
         {
             bool frozen = item.Item1 is "STATIC" or "HEIGHT";
             var box = Check(item.Item2 + (frozen ? "（正在开发）" : ""));
-            box.Enabled = !frozen;
+            box.Enabled = box.Visible = !frozen;
             _metrics.Add(item.Item1, box); choices.Controls.Add(box);
             box.CheckedChanged += (_, _) =>
             {
@@ -105,20 +157,20 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         Wide(_autoInterval); Wide(_timeEvidence); Add("采样间隔（秒）", _interval); Wide(_cadence); Wide(_segments);
         Add("通道角色/处理阶段", _channel); Wide(_nt); Add("静态设备/运行条件", _conditions);
         Wide(_gradient); Add("梯度限值 nT/km", _limit); Wide(_wgs);
-        Wide(UiComponents.HelpLabel("偏航距：可使用设计KML或明确对应的分线参考；无设计时选择实测拟合偏离。只需已分线点表、经纬度及分组，时间、磁值和海拔不必填写。"));
         _offsetMode.Items.AddRange(["设计KML偏航距", "复用分线参考", "实测拟合偏离（无需KML）"]);
         _offsetMode.SelectedIndex = 0;
         _offsetMode.SelectedIndexChanged += (_, _) => { ResetOffsetMappings(); InvalidateResult(); UpdateFields(); RefreshPreflight(); };
         Add("偏航参考方式", _offsetMode);
+        Wide(UiComponents.HelpLabel("拟合偏离：按母线/线号拟合，无法衡量整条线相对设计的平移。"));
         Wide(UiComponents.Button("复用当前分线参考", (_, _) => Safe(() => SetOffsetReferences(ResolveOffsetReview?.Invoke()
             ?? throw new InvalidOperationException("尚无当前分线核验；可载入已保存核验JSON，或选择实测拟合模式。")))));
         var loadReview = UiComponents.Button("载入已保存分线参考（可拖入）…", (_, _) => Safe(LoadOffsetReview));
         FileDropSupport.EnableSingle(loadReview, LoadOffsetReviewFile, p => FileDropSupport.HasExtension(p, ".json"),
             canImport: () => !_loading && Enabled, onError: message => _status.Text = message); Wide(loadReview);
         _routes.CellDoubleClick += (_, e) => Safe(() => ChooseOffsetReference(e.RowIndex));
-        Wide(UiComponents.HelpLabel("分线参考模式：双击下方对应行选择明确参考；无设计时选择实测拟合偏离。拟合按母线/线号分组，不能衡量整条线相对设计的平移。"));
-        var chooseKml = UiComponents.Button("选择设计测线 KML（可拖入）…", (_, _) => Safe(ChooseKml));
-        FileDropSupport.EnableSingle(chooseKml, SetKmlSource, p => FileDropSupport.HasExtension(p, ".kml"),
+        Wide(UiComponents.HelpLabel("分线参考模式：双击对应行设置参考线。"));
+        var chooseKml = UiComponents.Button("选择设计测线 KML 或航线 ZIP…", (_, _) => Safe(ChooseKml));
+        FileDropSupport.EnableSingle(chooseKml, LoadDesignFile, p => FileDropSupport.HasExtension(p, ".kml", ".zip"),
             canImport: () => !_loading && Enabled, onError: message => _status.Text = message); Wide(chooseKml);
         var chooseKmlDirectory = UiComponents.Button("选择 KML 文件夹（可拖入）…", (_, _) => Safe(ChooseKmlDirectory));
         FileDropSupport.EnableDirectory(chooseKmlDirectory, SetKmlSource, () => !_loading && Enabled,
@@ -131,12 +183,14 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         var routeHost = new Panel { Height = 130, Dock = DockStyle.Fill }; routeHost.Controls.Add(_routes); Wide(routeHost);
         Add("空间匹配容差（米）", _tolerance); Wide(_height); Add("高程依据（待核实）", _datum); Add("设计离地高m（可空）", _agl);
         Wide(UiComponents.Button("查找空间候选", (_, _) => Safe(FindSpatialCandidates)));
-        Wide(UiComponents.HelpLabel("偏航距大偏差仍参与统计；设计端点外的点单列。静态磁噪声、飞高偏差正在开发。"));
-        scroll.Controls.Add(form); body.Controls.Add(scroll, 0, 0);
+        Wide(UiComponents.HelpLabel("偏航距：大偏差参与统计，设计端点外的点单列。"));
+        scroll.Controls.Add(form);
+        settingsPage.Controls.Add(scroll);
         var output = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6, 0, 0, 0) };
         output.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); output.RowStyles.Add(new RowStyle(SizeType.AutoSize)); output.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _status.Height = Font.Height * 2 + 8;
         output.Controls.Add(_status, 0, 0);
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new SectionTabs { Dock = DockStyle.Fill, Multiline = true, Tag = "AllowMultilineTabs" };
         var summary = new TabPage("参考数值"); summary.Controls.Add(_summary); tabs.TabPages.Add(summary);
         var details = new TabPage("逐点/窗口明细"); details.Controls.Add(_details); tabs.TabPages.Add(details); output.Controls.Add(tabs, 0, 1);
         var groups = new TabPage("逐段/母线统计"); groups.Controls.Add(_groups); tabs.TabPages.Add(groups);
@@ -144,6 +198,15 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         var dynamicLines = new TabPage("动态噪声逐线成果"); dynamicLines.Controls.Add(_dynamicLines); tabs.TabPages.Add(dynamicLines);
         var dynamicChart = new TabPage("报告式直方图"); dynamicChart.Controls.Add(_noisePicture); dynamicChart.Controls.Add(_noisePage); tabs.TabPages.Add(dynamicChart);
         AddOffsetViews(tabs);
+        var calculationNotes = new TabPage("计算说明");
+        var notes = new TextBox
+        {
+            AccessibleName = "完整的验算状态和计算提示", ReadOnly = true,
+            Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, Text = _status.Text
+        };
+        _status.TextChanged += (_, _) => notes.Text = _status.Text;
+        calculationNotes.Controls.Add(notes);
+        tabs.TabPages.Add(calculationNotes);
         _noisePage.SelectedIndexChanged += (_, _) =>
         {
             _noisePicture.Image?.Dispose(); _noisePicture.Image = null;
@@ -151,8 +214,9 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
             { using var stream = new MemoryStream(bytes); using var image = Image.FromStream(stream); _noisePicture.Image = new Bitmap(image); }
         };
         Disposed += (_, _) => _noisePicture.Image?.Dispose();
-        body.Controls.Add(output, 1, 0); root.Controls.Add(body, 0, 2); Controls.Add(root);
-        output.SizeChanged += (_, _) => _status.MaximumSize = new Size(Math.Max(120, output.ClientSize.Width - output.Padding.Horizontal - 8), 0);
+        _calculationPage.Controls.Add(output);
+        custom.Controls.Add(_customViews, 0, 1);
+        Controls.Add(root);
         form.SizeChanged += (_, _) =>
         {
         foreach (var box in new[] { _cadence, _segments, _nt, _wgs, _height, _gradient })
@@ -172,11 +236,129 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         }; _routes.RowsRemoved += (_, _) => InvalidateResult();
         _routes.SelectionChanged += (_, _) => RefreshOffsetPreview();
         _routes.CurrentCellDirtyStateChanged += (_, _) => { if (_routes.IsCurrentCellDirty) _routes.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-        FileDropSupport.EnableSingle(_source, path => LoadSource(path),
-            path => FileDropSupport.HasExtension(path, ".csv", ".txt", ".tsv"),
-            canImport: () => !_loading && Enabled,
-            onError: message => _status.Text = "未导入：" + message);
+        FileDropSupport.EnableMultiple(_source, paths =>
+        {
+            if (paths.Any(path => FileDropSupport.HasExtension(path, ".zip")))
+                ImportSegmentedFiles(paths);
+            else if (paths.Count == 1)
+                LoadSource(paths[0]);
+            else
+                throw new InvalidDataException("请选择一份观测表格，或一起拖入实飞 CSV 和航线 ZIP。");
+        }, path => FileDropSupport.HasExtension(path, ".csv", ".txt", ".tsv", ".zip"),
+            canImport: () => !_loading && Enabled, onError: message => _status.Text = "未导入：" + message);
         UpdateFields();
+    }
+
+    private Control BuildSegmentedQualityEntry()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(12) };
+        var entry = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 2, Margin = Padding.Empty
+        };
+        entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var metrics = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 3, Margin = Padding.Empty
+        };
+        for (int i = 0; i < 3; i++)
+        {
+            metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            metrics.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        }
+
+        var dropHint = UiComponents.HelpLabel("可一起拖入 CSV 与 ZIP。只有实飞 CSV 时，可直接进入动态噪声。");
+        void AttachDrop(Control target, Action<IReadOnlyList<string>> import, Predicate<string> accepts)
+        {
+            FileDropSupport.EnableMultiple(target, import, path => accepts(path),
+                canImport: () => !_loading && Enabled, onError: message => dropHint.Text = message);
+            foreach (Control child in target.Controls)
+                AttachDrop(child, import, accepts);
+        }
+
+        Panel Metric(string title, string input, string command, Action open,
+            Action<IReadOnlyList<string>> import, Predicate<string> accepts)
+        {
+            var options = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty
+            };
+            var requirements = UiComponents.HelpLabel(input);
+            requirements.Margin = new Padding(0, 2, 0, 11);
+            options.Controls.Add(requirements);
+            var action = UiComponents.Button(command, (_, _) => Safe(open), UiButtonRole.Primary);
+            action.AccessibleDescription = input;
+            action.Margin = Padding.Empty;
+            options.Controls.Add(action);
+            var card = UiComponents.WorkspaceSection(title, options);
+            AttachDrop(card, import, accepts);
+            return card;
+        }
+
+        var cards = new[]
+        {
+            Metric("设计偏航距", "实飞 CSV 和设计航线 ZIP", "计算偏航距…",
+                () => OpenSegmentedQuality(true), paths => ImportSegmentedFiles(paths, true), SegmentedQualityDialog.IsSegmentedInputFile),
+            Metric("动态噪声", "含磁场列的实飞 CSV", "计算动态噪声…",
+                () => OpenSegmentedQuality(), paths => ImportSegmentedFiles(paths, false), path => FileDropSupport.HasExtension(path, ".csv")),
+            Metric("离地飞高", "实飞 CSV 和 DEM", "计算飞高…",
+                () => OpenFlightHeight(), paths => BeginInvoke((Action)(() => Safe(() => OpenFlightHeight(paths)))),
+                FlightHeightQualityDialog.IsHeightInput)
+        };
+        for (int i = 0; i < cards.Length; i++) metrics.Controls.Add(cards[i], i, 0);
+        entry.Controls.Add(metrics, 0, 0);
+
+        var dropZone = UiComponents.WorkspaceSection("拖入验算文件", dropHint);
+        dropZone.Margin = new Padding(0, 12, 0, 0);
+        AttachDrop(dropZone, paths => ImportSegmentedFiles(paths), SegmentedQualityDialog.IsSegmentedInputFile);
+        entry.Controls.Add(dropZone, 0, 1);
+
+        void FitCards()
+        {
+            int available = panel.ClientSize.Width - panel.Padding.Horizontal;
+            if (available <= 0) return;
+            int columns = available < panel.LogicalToDeviceUnits(440) ? 1 :
+                available < panel.LogicalToDeviceUnits(880) ? 2 : 3;
+            var width = new Size(Math.Min(available, panel.LogicalToDeviceUnits(960)), 0);
+            var lastPosition = new TableLayoutPanelCellPosition(2 % columns, 2 / columns);
+            if (entry.MaximumSize == width && metrics.GetCellPosition(cards[^1]).Equals(lastPosition))
+                return;
+
+            entry.SuspendLayout();
+            metrics.SuspendLayout();
+            entry.MaximumSize = width;
+            for (int i = 0; i < cards.Length; i++)
+            {
+                int column = i % columns;
+                metrics.SetCellPosition(cards[i], new TableLayoutPanelCellPosition(column, i / columns));
+                metrics.ColumnStyles[i].Width = i < columns ? 100f / columns : 0;
+                cards[i].Margin = new Padding(0, 0, column < columns - 1 ? 9 : 0, i + columns < cards.Length ? 9 : 0);
+            }
+            dropHint.MaximumSize = new Size(Math.Max(60, width.Width - panel.LogicalToDeviceUnits(36)), 0);
+            metrics.ResumeLayout(true);
+            entry.ResumeLayout(true);
+        }
+
+        panel.Controls.Add(entry);
+        panel.SizeChanged += (_, _) => FitCards();
+        panel.DpiChangedAfterParent += (_, _) => FitCards();
+        FitCards();
+        return panel;
+    }
+
+    private void OpenFlightHeight(IReadOnlyList<string>? paths = null)
+    {
+        var defaults = ResolveFlightHeightDefaults?.Invoke() ?? new FlightHeightDefaults("", "", "");
+        string csv = paths?.FirstOrDefault(path => FileDropSupport.HasExtension(path, ".csv")) ??
+            (File.Exists(defaults.Csv) ? defaults.Csv : FileDropSupport.HasExtension(_source.Text, ".csv") ? _source.Text : "");
+        string dem = paths?.FirstOrDefault(FlightHeightQualityDialog.IsTerrainInput) ?? defaults.Dem;
+        using var dialog = new FlightHeightQualityDialog(defaults with { Csv = csv, Dem = dem });
+        dialog.ShowDialog((IWin32Window?)FindForm() ?? this);
     }
 
     private static TextBox Box(bool readOnly = false) => new() { ReadOnly = readOnly, Dock = DockStyle.Fill };
@@ -211,7 +393,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
     }
     internal void LoadSource(string path)
     {
-        var loaded = BusyOperationDialog.Run(FindForm() ?? throw new InvalidOperationException("验算工作区尚未挂载窗口。"), "载入验算表格", "正在读取表头并计算来源指纹…", () =>
+        var loaded = RunQualityOperation("载入验算表格", "正在读取表头并计算来源指纹…", () =>
         {
             string hash = QualityCheckService.Hash(path); var table = new TextTableAnalysisService().Read(path);
             if (QualityCheckService.Hash(path) != hash) throw new IOException("读取过程中来源变化。");
@@ -254,10 +436,55 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
     }
     private void ChooseKml()
     {
-        using var dialog = new OpenFileDialog { Filter = "设计测线KML|*.kml", CheckFileExists = true };
+        using var dialog = new OpenFileDialog { Filter = "设计航线（KML 或 ZIP）|*.kml;*.zip", CheckFileExists = true };
         FileInteractions.For(this, "quality-kml").Prepare(dialog, current: _kml.Text);
-        if (dialog.ShowDialog(this) == DialogResult.OK) SetKmlSource(dialog.FileName);
+        if (dialog.ShowDialog(this) == DialogResult.OK) LoadDesignFile(dialog.FileName);
     }
+    private void LoadDesignFile(string path)
+    {
+        if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            OpenSegmentedQuality(offset: true, zip: path);
+        else
+            SetKmlSource(path);
+    }
+
+    private void ImportSegmentedFiles(IReadOnlyList<string> files, bool? offset = null)
+    {
+        var (csv, zip) = SegmentedQualityDialog.IdentifyDroppedFiles(files);
+        BeginInvoke((Action)(() => Safe(() => OpenSegmentedQuality(offset: offset ?? (zip is not null), zip: zip, csv: csv))));
+    }
+
+    private void OpenSegmentedQuality(bool offset = false, string? zip = null, string? csv = null)
+    {
+        int? suggestedMagneticColumn = _headerSuggestions.FirstOrDefault(s => s.Field == "mag")?.Column;
+        bool sameMagneticColumn = suggestedMagneticColumn is { } column && _columns["mag"].SelectedIndex == column + 1;
+        using var dialog = new SegmentedQualityDialog(csv ?? _source.Text, offset, zip,
+            filter: _gradient.Checked, confirmNt: (csv is null || csv.Equals(_source.Text, StringComparison.OrdinalIgnoreCase)) &&
+            _nt.Checked && sameMagneticColumn);
+        dialog.ShowDialog((IWin32Window?)FindForm() ?? this);
+    }
+
+    private bool HasProjectedCsv()
+    {
+        if (_table is null || !Path.GetExtension(_source.Text).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var headers = _table.Headers.Select(h => h.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return headers.Overlaps(["X", "Easting", "东坐标"]) && headers.Overlaps(["Y", "Northing", "北坐标"]) &&
+            _columns["lon"].SelectedIndex == 0 && _columns["lat"].SelectedIndex == 0;
+    }
+
+    private void CalculateFromWorkspace()
+    {
+        bool archiveOffset = _metrics["OFFSET"].Checked && OffsetMode == "DESIGN_KML" &&
+            string.IsNullOrWhiteSpace(_kml.Text);
+        if (HasProjectedCsv() && (archiveOffset || _metrics["DYNAMIC"].Checked && _gradient.Checked))
+        {
+            OpenSegmentedQuality(offset: archiveOffset);
+            return;
+        }
+        Calculate();
+    }
+
     private void ChooseKmlDirectory()
     {
         using var dialog = new FolderBrowserDialog { Description = "选择实际使用的设计航线目录（递归读取KML，跳过目录链接）" };
@@ -281,7 +508,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         if (_table is null) throw new InvalidOperationException("请先选择观测表格。");
         if (OffsetMode != "DESIGN_KML") throw new InvalidOperationException("更新KML对应建议前，请选择设计KML参考方式。");
         var request = ReadRequest();
-        var catalog = loaded ?? BusyOperationDialog.Run(FindForm()!, "读取设计测线", "正在递归读取KML并检查唯一对应…", () => QualityRouteCatalog.Read(_kml.Text));
+        var catalog = loaded ?? RunQualityOperation("读取设计测线", "正在递归读取KML并检查唯一对应…", () => QualityRouteCatalog.Read(_kml.Text));
         var segments = _table.Rows.Select(r => SpatialKey(r, request));
         ApplyRouteCatalog(catalog, QualityRouteCatalog.Suggest(catalog, segments.ToArray()));
     }
@@ -337,12 +564,12 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
             }
             if (selected.Contains("STATIC") && _conditions.Text.Trim().Length == 0) blockers.Add("静态噪声须说明静态试验设备与运行条件。");
             if (selected.Contains("DYNAMIC") && _gradient.Checked && (Column("lon") is null || Column("lat") is null || !_wgs.Checked))
-                blockers.Add("梯度筛选需要经纬度字段并确认WGS84坐标。");
+                blockers.Add(HasProjectedCsv() ? "检测到平面 X/Y。可在“已分线 CSV 验算”选择坐标系做梯度筛选。" : "梯度筛选需要经纬度字段并确认WGS84坐标。");
         }
         if (spatial)
         {
             if (_table is null) blockers.Add("先选择CSV/TXT/TSV观测表格。");
-            if (Column("lon") is null || Column("lat") is null || !_wgs.Checked) blockers.Add("空间指标需要映射经纬度并确认WGS84（度）。");
+            if (Column("lon") is null || Column("lat") is null || !_wgs.Checked) blockers.Add(HasProjectedCsv() ? "检测到平面 X/Y。使用设计端点 ZIP 时，请打开“已分线 CSV 验算”。" : "空间指标需要映射经纬度并确认WGS84（度）。");
             if ((selected.Contains("HEIGHT") || OffsetMode == "DESIGN_KML") && _kml.Text.Trim().Length == 0) blockers.Add("选择实际使用的设计KML文件或文件夹。");
             else if (selected.Contains("HEIGHT") || OffsetMode == "DESIGN_KML")
             {
@@ -386,7 +613,10 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         {
             var c = f.Value; string title = f.Title;
             if (c == _recognition || c == _source || c == _advanced) return true;
-            if (c == _offsetPreflight || c == _offsetMode || title.StartsWith("复用当前") || title.StartsWith("载入已保存") || title.StartsWith("分线参考模式")) return Selected("OFFSET");
+            if (c == _offsetPreflight || c == _offsetMode) return Selected("OFFSET");
+            if (title.StartsWith("复用当前") || title.StartsWith("载入已保存") || title.StartsWith("分线参考模式"))
+                return Selected("OFFSET") && OffsetMode == "SEGMENTATION_REFERENCE";
+            if (title.StartsWith("拟合偏离：")) return Selected("OFFSET") && OffsetMode == "ACTUAL_FIT";
             if (c.Controls.Contains(_routes)) return height || Selected("OFFSET") && OffsetMode != "ACTUAL_FIT";
             if (title.StartsWith("采集段") || title.StartsWith("采集任务")) return noise || _advanced.Checked;
             if (c == _interval) return Selected("STATIC") && !_autoInterval.Checked;
@@ -465,10 +695,10 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
     internal void Calculate()
     {
         QualityCheckRequest request = ReadRequest(); InvalidateResult();
-        _result = BusyOperationDialog.Run(FindForm() ?? throw new InvalidOperationException("验算工作区尚未挂载窗口。"), "质量验算", "正在逐项检查输入并计算，缺项只阻断对应指标…", () => new QualityCheckService().Compute(request));
+        _result = RunQualityOperation("质量验算", "正在逐项检查输入并计算，缺项只阻断对应指标…", () => new QualityCheckService().Compute(request));
         _summary.DataSource = _result.Metrics.Select(m => new { 指标 = m.Metric == "OFFSET" ? QualityCheckService.OffsetBasis(_result.Request) : NameOf(m.Metric), 统计口径 = m.Metric == "DYNAMIC" ? "全表有效窗口合算Sv（另见逐母线统计）" : "选定记录参考值", 状态 = StatusOf(m.Status), 参考值 = m.Value, 单位 = m.Unit, 有效数量 = m.ValidCount, 剔除数量 = m.RejectedCount, 公式 = m.Formula, 说明 = m.Note }).ToArray();
         _details.DataSource = _result.Details.Take(2000).Select(d => new { 指标 = d.Metric == "OFFSET" ? QualityCheckService.OffsetBasis(_result.Request) : NameOf(d.Metric), 起始记录 = d.FirstRecord, 结束记录 = d.LastRecord, 采集段 = d.Segment, 数值 = d.Value, 原因 = d.Reason.Length == 0 ? "采用" : d.Reason }).ToArray();
-        _groups.DataSource = _result.Groups.Select(g => new { 指标 = g.Metric == "OFFSET" ? QualityCheckService.OffsetBasis(_result.Request) : NameOf(g.Metric), 分组 = g.GroupKind == "MOTHER" ? "母测线" : "采集段", 线号 = g.Group, 状态 = StatusOf(g.Status), 参考值 = g.Value, 最小值 = g.Minimum, 最大值 = g.Maximum, 有效数量 = g.ValidCount, 剔除数量 = g.RejectedCount, 说明 = g.Method }).ToArray();
+        _groups.DataSource = QualityCheckService.GroupsInDisplayOrder(_result.Groups).Select(g => new { 指标 = g.Metric == "OFFSET" ? QualityCheckService.OffsetBasis(_result.Request) : NameOf(g.Metric), 分组 = g.GroupKind == "MOTHER" ? "母测线" : "采集段", 线号 = g.Group, 状态 = StatusOf(g.Status), 参考值 = g.Value, 最小值 = g.Minimum, 最大值 = g.Maximum, 有效数量 = g.ValidCount, 剔除数量 = g.RejectedCount, 说明 = g.Method }).ToArray();
         _parameters.DataSource = QualityCheckService.ReportParameters(_result).Select(p => new { 指标 = p.Metric == "OFFSET" ? QualityCheckService.OffsetBasis(_result.Request) : NameOf(p.Metric), 范围 = p.Scope, 统计口径 = StatisticOf(p.Statistic), 数值 = p.Value, 单位 = p.Unit, 状态 = StatusOf(p.Status), 依据 = p.Evidence }).ToArray();
         _dynamicLines.DataSource = _result.DynamicLines.Select(l => new { 顺序 = l.LineOrder, 母测线号 = l.MotherId, 动态噪声Sv_nT = l.SvNt,
             有效窗口 = l.ValidWindows, 剔除窗口 = l.RejectedWindows, 原始点数 = l.SourceRows, 连续片段数 = l.RunCount,
@@ -488,6 +718,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
             _status.Text = "未映射有效母测线号，尚不能生成逐线报告成果；请映射母测线号后重新计算。" + Environment.NewLine + _status.Text;
         if (_result.Details.Length > 2000) _status.Text += Environment.NewLine + $"明细共{_result.Details.Length}条，界面预览前2000条；导出保留全部。可调整记录范围查看其他位置。";
         _export.Enabled = true;
+        _customViews.SelectedTab = _calculationPage;
     }
     private void Export()
     {
@@ -497,7 +728,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var result = _result;
         string parent = dialog.SelectedPath;
-        _output = BusyOperationDialog.Run(FindForm() ?? throw new InvalidOperationException("验算工作区尚未挂载窗口。"), "导出质量验算", "正在复核来源并写入新目录…", () => QualityCheckService.Export(result, parent, RenderQualityFigures(result)));
+        _output = RunQualityOperation("导出质量验算", "正在复核来源并写入新目录…", () => QualityCheckService.Export(result, parent, RenderQualityFigures(result)));
         fileHistory.OutputSucceeded(_output, directory: true);
         _open.Enabled = true; _lineTablePath = Path.Combine(_output, result.Request.Metrics.Contains("OFFSET") ? (result.Request.OffsetReferenceMode == "ACTUAL_FIT" ? "实测拟合偏离逐母线统计.csv" : "偏航距逐母线统计.csv") : "动态噪声逐线统计.csv"); _openLineTable.Enabled = File.Exists(_lineTablePath);
         _openLineTable.Text = "打开逐线成果表";

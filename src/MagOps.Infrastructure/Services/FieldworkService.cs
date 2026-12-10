@@ -63,7 +63,8 @@ public sealed class FieldworkService
         string equipmentType = "",
         string serialNo = "",
         string notes = "",
-        string category = "")
+        string category = "",
+        string? workareaRef = null)
     {
         using var writeLock = WorkspaceFileLock.AcquireForRoot(root);
         model = (model ?? "").Trim();
@@ -74,11 +75,14 @@ public sealed class FieldworkService
         if (equipmentId.Trim().Length > 0 && rows.Any(x => x.EquipmentId == equipmentId.Trim()))
             throw new InvalidOperationException($"设备编号已存在: {equipmentId}");
 
+        if (workareaRef is not null && !_workspace.GetWorkareas(root).Any(area => area.WorkareaId == workareaRef))
+            throw new ArgumentException("设备归属须为当前项目内已登记的工区。");
         var template = EquipmentTemplates.Find(model);
         string now = WorkspaceService.Now();
         var record = new EquipmentRecord
         {
             RecordId = NextId(rows.Select(x => x.RecordId), "EQUIPMENT"),
+            WorkareaRef = workareaRef,
             EquipmentId = equipmentId.Trim(),
             Name = model,
             Model = model,
@@ -438,7 +442,7 @@ public sealed class FieldworkService
         string root, string date, string workarea = "", string aircraft = "", string magnetometer = "",
         string baseStation = "", string routeVersion = "", string operatorName = "", string start = "", string end = "",
         IEnumerable<string>? rawArtifacts = null, string result = "", IEnumerable<string>? issues = null,
-        string status = "PLANNED", string notes = "")
+        string status = "PLANNED", string notes = "", string? workareaRef = null, FlightDesignLink? designLink = null)
     {
         using var writeLock = WorkspaceFileLock.AcquireForRoot(root);
         if (!AppConstants.FlightStatuses.Contains(status)) throw new ArgumentException($"无效飞行批次状态: {status}");
@@ -448,6 +452,8 @@ public sealed class FieldworkService
         var row = new FlightBatchRecord
         {
             BatchId = NextId(rows.Select(x => x.BatchId), "FLIGHT"),
+            WorkareaRef = workareaRef,
+            DesignLink = designLink,
             Date = date.Trim(),
             Workarea = workarea,
             Subarea = workarea,
@@ -478,7 +484,8 @@ public sealed class FieldworkService
     public FlightBatchRecord UpdateFlight(
         string root, string batchId, string? status = null, string? start = null, string? end = null,
         string? routeVersion = null, IEnumerable<string>? rawArtifacts = null, string? result = null,
-        IEnumerable<string>? issues = null, string? notes = null)
+        IEnumerable<string>? issues = null, string? notes = null, FlightDesignLink? designLink = null,
+        string? aircraft = null, string? magnetometer = null, string? baseStation = null, string? operatorName = null)
     {
         using var writeLock = WorkspaceFileLock.AcquireForRoot(root);
         var rows = ListFlights(root);
@@ -491,7 +498,16 @@ public sealed class FieldworkService
         }
         if (start is not null) row.Start = start;
         if (end is not null) row.End = end;
-        if (routeVersion is not null) row.RouteVersion = routeVersion;
+        if (routeVersion is not null)
+        {
+            if (row.RouteVersion != routeVersion && designLink is null) row.DesignLink = null;
+            row.RouteVersion = routeVersion;
+        }
+        if (designLink is not null) row.DesignLink = designLink;
+        if (aircraft is not null) row.Aircraft = aircraft;
+        if (magnetometer is not null) row.Magnetometer = magnetometer;
+        if (baseStation is not null) row.BaseStation = baseStation;
+        if (operatorName is not null) row.Operator = operatorName;
         if (rawArtifacts is not null) row.RawArtifacts = rawArtifacts.ToList();
         if (result is not null) row.Result = result;
         if (issues is not null) row.Issues = issues.ToList();
@@ -510,7 +526,7 @@ public sealed class FieldworkService
         string root, string date, string stationId = "", string site = "", string longitude = "",
         string latitude = "", string elevation = "", string crs = "", string timeBasis = "UTC",
         string samplingIntervalS = "", string start = "", string end = "",
-        IEnumerable<string>? artifacts = null, string status = "RECORDED", string notes = "")
+        IEnumerable<string>? artifacts = null, string status = "RECORDED", string notes = "", string? workareaRef = null)
     {
         using var writeLock = WorkspaceFileLock.AcquireForRoot(root);
         if (string.IsNullOrWhiteSpace(date)) throw new ArgumentException("日变站记录日期不能为空");
@@ -519,6 +535,7 @@ public sealed class FieldworkService
         var row = new BaseStationLogRecord
         {
             RecordId = NextId(rows.Select(x => x.RecordId), "BASE"),
+            WorkareaRef = workareaRef,
             Date = date.Trim(),
             StationId = stationId,
             Site = site,
@@ -619,7 +636,7 @@ public sealed class FieldworkService
     public DailyLogRecord SaveDailyLog(
         string root, string date, string weather = "", string site = "", string completed = "",
         string newFiles = "", string anomalies = "", string nextActions = "", string handoffStatus = "DRAFT",
-        string notes = "")
+        string notes = "", string? workareaRef = null)
     {
         using var writeLock = WorkspaceFileLock.AcquireForRoot(root);
         if (string.IsNullOrWhiteSpace(date)) throw new ArgumentException("日志日期不能为空");
@@ -627,11 +644,11 @@ public sealed class FieldworkService
             throw new ArgumentException($"无效交接状态: {handoffStatus}");
 
         var rows = ListDailyLogs(root);
-        var row = rows.FirstOrDefault(x => x.Date == date);
+        var row = rows.FirstOrDefault(x => x.Date == date && string.Equals(x.WorkareaRef ?? "", workareaRef ?? "", StringComparison.OrdinalIgnoreCase));
         string now = WorkspaceService.Now();
         if (row is null)
         {
-            row = new DailyLogRecord { LogId = NextId(rows.Select(x => x.LogId), "DAILY"), Date = date, CreatedAt = now };
+            row = new DailyLogRecord { LogId = NextId(rows.Select(x => x.LogId), "DAILY"), Date = date, WorkareaRef = workareaRef, CreatedAt = now };
             rows.Add(row);
         }
         row.Weather = weather;

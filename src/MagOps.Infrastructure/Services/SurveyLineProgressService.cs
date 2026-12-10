@@ -1,3 +1,5 @@
+using MagOps.Core.Domain;
+
 namespace MagOps.Infrastructure.Services;
 
 public sealed record PlannedSurveyLineTask(
@@ -69,19 +71,31 @@ public sealed class SurveyLineProgressService
         ISet<string> completedBefore, IReadOnlyList<MissionTimeWindow>? missionWindows = null)
     {
         var execution = new WholeLegMatcherService().Match(tasks, trackSource, missionWindows ?? []);
+        return Evaluate(tasks, execution.Passes, completedBefore, missionWindows is { Count: > 0 }, "AUDIT_ONLY; QC/生产准入另行确认");
+    }
+
+    public IReadOnlyList<FieldSurveyLineProgressEstimate> FromReviewedPasses(
+        IReadOnlyList<PlannedSurveyLineTask> tasks, IReadOnlyList<SurveyLinePass> passes, ISet<string> completedBefore) =>
+        Evaluate(tasks, passes.Where(p => p.ReviewConfirmed && p.QualityStatus == "PASS" && !p.IsQualityRepeat),
+            completedBefore, true, "已核验 Pass 按设计覆盖合并");
+
+    private static IReadOnlyList<FieldSurveyLineProgressEstimate> Evaluate(IReadOnlyList<PlannedSurveyLineTask> tasks,
+        IEnumerable<SurveyLinePass> source, ISet<string> completedBefore, bool hasScope, string evidence)
+    {
+        var byTask = source.ToLookup(pass => pass.SurveyTaskStableId);
         return tasks.Select(task =>
         {
             string id = string.IsNullOrEmpty(task.SurveyTaskStableId) ? task.TaskId : task.SurveyTaskStableId;
-            var passes = execution.Passes.Where(p => p.SurveyTaskStableId == id).ToArray();
+            var passes = byTask[id].ToArray();
             var completion = MagOps.Core.Domain.SurveyCoverage.Calculate(id, task.LengthM,
                 passes.SelectMany(p => p.Coverage));
             bool before = completedBefore.Contains(task.TaskId);
             return new FieldSurveyLineProgressEstimate(task.Order, task.TaskId, task.SortieName, task.LineName,
-                missionWindows is null || missionWindows.Count == 0 ? "REVIEW_REQUIRED" : completion.Status,
+                hasScope ? completion.Status : "REVIEW_REQUIRED",
                 task.LengthM, task.LengthM * completion.CoverageRatio, completion.CoverageRatio,
                 passes.Length == 0 ? 0 : passes.Max(p => p.P95CrossTrackM), 0,
                 completion.LargestUncoveredGapM, passes.Sum(p => p.Samples.Count), before,
-                !before && completion.Status == "COMPLETE", "AUDIT_ONLY; QC/生产准入另行确认");
+                !before && completion.Status == "COMPLETE", evidence);
         }).ToArray();
     }
 

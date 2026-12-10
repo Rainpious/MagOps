@@ -94,7 +94,8 @@ public sealed class FieldDataImportService
         string root,
         string workareaPath,
         string destinationRoot,
-        IEnumerable<string> sourceFiles)
+        IEnumerable<string> sourceFiles,
+        Func<string, string>? sourceReference = null)
     {
         string projectRoot = Path.GetFullPath(root);
         string workarea = (workareaPath ?? "")
@@ -139,6 +140,7 @@ public sealed class FieldDataImportService
         {
             foreach (string source in sources)
             {
+                string original = sourceReference?.Invoke(source) ?? source;
                 string sourceSha = Sha256(source);
                 FileInfo sourceInfo = new(source);
 
@@ -156,7 +158,7 @@ public sealed class FieldDataImportService
                 if (duplicate is not null)
                 {
                     results.Add(new FieldDataImportItemResult(
-                        source,
+                        original,
                         ResolveCatalogPath(projectRoot, duplicate.RelativePath),
                         sourceSha,
                         Imported: false,
@@ -201,7 +203,7 @@ public sealed class FieldDataImportService
                         projectRoot,
                         finalPath),
                     OriginalFileName = Path.GetFileName(source),
-                    SourcePathHint = source,
+                    SourcePathHint = original,
                     Sha256 = finalSha,
                     SizeBytes = sourceInfo.Length,
                     SourceLastWriteUtc =
@@ -217,7 +219,7 @@ public sealed class FieldDataImportService
                 catalog.Add(row);
 
                 results.Add(new FieldDataImportItemResult(
-                    source,
+                    original,
                     finalPath,
                     finalSha,
                     Imported: true,

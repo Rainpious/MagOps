@@ -50,7 +50,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
     private void EditRecognitionMode()
     {
         using var dialog = new TrackSegmentationOptionsDialog(_displayAnalysis, _seedRequest.TrackSegmentation ?? new(), _referenceCentralMeridian, _spatialOnly);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Result is null) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK || dialog.Result is null) return;
         if (TrackSegmentationReferenceService.Fingerprint(dialog.Result) == TrackSegmentationReferenceService.Fingerprint(_seedRequest.TrackSegmentation)) return;
         ClearReviewDecisions();
         _seedRequest = _seedRequest with { TrackSegmentation = dialog.Result,
@@ -173,7 +173,7 @@ internal sealed class TrackSegmentationOptionsDialog : Form
                 ParameterProfile = (_input.RecognitionOptions ?? new()).AxisToleranceDegrees == (double)_axisTolerance.Value ? _input.ParameterProfile : "自定义",
                 RecognitionOptions = (_input.RecognitionOptions ?? new()) with { AxisToleranceDegrees = (double)_axisTolerance.Value } };
             using var thresholds = new TrackRecognitionThresholdDialog(_input);
-            if (thresholds.ShowDialog(this) == DialogResult.OK && thresholds.Result is { } result)
+            if (NativeWpf.WorkbenchDialogs.ShowProjected(thresholds, this) == DialogResult.OK && thresholds.Result is { } result)
             { _input = result; _axisTolerance.Value = (decimal)result.RecognitionOptions.AxisToleranceDegrees; }
         }));
         root.Controls.Add(options, 0, 0);

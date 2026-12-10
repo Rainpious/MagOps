@@ -7,6 +7,8 @@ using P = MagOps.Core.SurveyPlanning.SurveyBoundaryPoint;
 
 namespace MagOps.Infrastructure.Services;
 
+public sealed record TieFlightStep(string Label, double DistanceM, bool IsConnector);
+
 public sealed class TieLineWorkspace
 {
     public SurveyRegionGeometry Region { get; }
@@ -77,6 +79,37 @@ public sealed class TieLineWorkspace
         }
         return route;
     }
+
+    private static readonly string[] CompassDirections = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+
+    public static string FlightDirection(P from, P to)
+    {
+        double angle = Math.Atan2(to.X - from.X, to.Y - from.Y) * 180 / Math.PI;
+        return CompassDirections[(int)Math.Floor((angle + 382.5) / 45) % CompassDirections.Length];
+    }
+
+    public static IEnumerable<TieFlightStep> DescribeFlightSteps(TieSortie flight)
+    {
+        P? previous = null;
+        foreach (var leg in flight.Legs)
+        {
+            if (previous is { } end && end != leg.Start)
+                yield return new("向" + FlightDirection(end, leg.Start) + "直连",
+                    new MagOps.Core.SurveyPlanning.SurveyLineSegment(end, leg.Start).Length, true);
+            string segment = leg.Pieces > 1 ? $"{leg.MotherName}（{leg.Sequence}/{leg.Pieces}）" : leg.MotherName;
+            yield return new(segment + " " + FlightDirection(leg.Start, leg.End), leg.FlightM, false);
+            previous = leg.End;
+        }
+    }
+
+    public RoutePlanResult CreateWorkPlan(IReadOnlyList<TieSortie> flights) => new()
+    {
+        Mode = "geographic",
+        SourcePath = BoundaryPath,
+        CentralMeridian = Meridian,
+        Options = new() { MaxSortieKm = MaxSortieM / 1000 },
+        Sorties = flights.Select(ToWorkRoute).ToList()
+    };
 
     public (double WorkM, double FlightM) MeasureWorkFlight(TieSortie flight)
     {

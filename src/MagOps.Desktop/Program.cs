@@ -1,3 +1,4 @@
+using MagOps.Infrastructure.Services;
 using System.Text;
 using System.Threading;
 
@@ -11,13 +12,14 @@ internal static class Program
         Path.Combine(Environment.CurrentDirectory, "MagOps_startup_crash.log");
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         _fatalReported = 0;
 
         try
         {
             ApplicationConfiguration.Initialize();
+            System.Windows.Forms.Application.SetDefaultFont(UiTheme.BodyFont);
             System.Windows.Forms.Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
 
             System.Windows.Forms.Application.ThreadException += (_, e) =>
@@ -38,6 +40,32 @@ internal static class Program
 
             using var appearance = UiTheme.TrackApplication();
             using var parameterWheel = new ParameterWheelFilter();
+            bool classicRequested = args.Contains("--winforms-workbench", StringComparer.OrdinalIgnoreCase);
+            bool nativeRequested = args.Contains("--wpf-workbench", StringComparer.OrdinalIgnoreCase) ||
+                args.Contains(TieLineFrontend.DesktopRouteOption, StringComparer.OrdinalIgnoreCase) ||
+                args.Contains(TieLineFrontend.DesktopOasisOption, StringComparer.OrdinalIgnoreCase);
+            if (!classicRequested && nativeRequested)
+            {
+                var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                string? route = ReadOption(args, TieLineFrontend.DesktopRouteOption);
+                string? boundary = ReadOption(args, "--tie-boundary");
+                string? oasisProject = ReadOption(args, TieLineFrontend.DesktopOasisOption);
+                var oasis = oasisProject is null ? null : new NativeWpf.NativeOasisLaunch(oasisProject,
+                    ReadOption(args, "--oasis-area") ?? throw new ArgumentException("请选择成图工区。"),
+                    ReadOption(args, "--oasis-csv") ?? throw new ArgumentException("请选择处理用文件。"),
+                    ReadOption(args, "--oasis-sha256") ?? throw new ArgumentException("缺少成图文件指纹。"));
+                if (route is null && oasis is null && new GlobalWorkspaceService().Load().Root.Length == 0 &&
+                    !NativeWpf.WorkbenchDialogs.Settings(null))
+                    return;
+
+                using var controller = new MainForm();
+                app.ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose;
+                var window = new NativeWpf.WorkbenchWindow(controller, route, boundary) { StartupOasis = oasis };
+                app.MainWindow = window;
+                app.Run(window);
+                return;
+            }
+
             if (new MagOps.Infrastructure.Services.GlobalWorkspaceService().Load().Root.Length == 0)
             {
                 using var setup = new WorkspaceSettingsDialog();
@@ -50,6 +78,15 @@ internal static class Program
             ReportFatal("Application startup", ex, showDialog: true);
             Environment.ExitCode = 1;
         }
+    }
+
+    private static string? ReadOption(string[] args, string name)
+    {
+        int index = Array.FindIndex(args, arg => arg.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return null;
+        if (index + 1 == args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+            throw new ArgumentException($"参数 {name} 需要文件路径。");
+        return args[index + 1];
     }
 
     private static void ReportFatal(string context, Exception exception, bool showDialog)

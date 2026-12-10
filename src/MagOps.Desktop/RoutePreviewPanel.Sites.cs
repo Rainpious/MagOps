@@ -21,7 +21,7 @@ internal sealed partial class RoutePreviewPanel
     {
         if (!TryCreateTransform(out var screen,out _)) return;
         _siteDown = _sitePointer = mouse;
-        Capture = true;
+        if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(this)) Capture = true;
         SelectedSite = SiteDraft!.Sites.Select(s => (s.Id, pos:screen(AccessPhysical(new(s.Longitude,s.Latitude)))))
             .Select(s => (s.Id, d: Math.Pow(s.pos.X-mouse.X,2)+Math.Pow(s.pos.Y-mouse.Y,2)))
             .Where(s => s.d <= 144).OrderBy(s=>s.d).FirstOrDefault().Id;

@@ -104,10 +104,16 @@ public static class CopernicusDem
                 {
                     byte[] buffer = new byte[131072];
                     int count;
+                    long reported = 0;
                     while ((count = await input.ReadAsync(buffer, deadline.Token)) > 0)
                     {
                         if (output.Position + count > MaxBytes) throw new InvalidDataException("瓦片下载超出大小限制。");
                         await output.WriteAsync(buffer.AsMemory(0, count), deadline.Token);
+                        if (output.Position - reported >= 4 * 1024 * 1024)
+                        {
+                            reported = output.Position;
+                            progress?.Report($"{tile.Id} · {reported / 1048576d:F1} / {expected.Value / 1048576d:F1} MiB");
+                        }
                     }
                     if (expected.HasValue && output.Length != expected) throw new EndOfStreamException("瓦片下载不完整。");
                 }

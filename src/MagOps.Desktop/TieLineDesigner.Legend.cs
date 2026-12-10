@@ -10,7 +10,7 @@ internal sealed partial class TieLineDesigner
     private readonly Canvas legendBody = new() { AutoScroll = true, Dock = DockStyle.Fill, BackColor = Color.White };
     private MapInk[] legendItems = [];
     private bool legendExpanded = true;
-    private float Unit => map.DeviceDpi / 96f;
+    private float Unit => wpfMapUnit ?? map.DeviceDpi / 96f;
 
     private static (string Label, Color Color, float Width, DashStyle Dash) Style(MapInk key) => key switch
     {

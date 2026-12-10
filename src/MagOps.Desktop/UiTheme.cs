@@ -1,4 +1,4 @@
-﻿
+
 namespace MagOps.Desktop;
 
 internal enum UiButtonRole
@@ -15,25 +15,41 @@ internal enum UiButtonRole
 /// </summary>
 internal static class UiTheme
 {
-    public static readonly Color Workspace = Color.FromArgb(246, 248, 250);
+    private static readonly string InterfaceFont = ResolveInterfaceFont();
+    public static readonly Font BodyFont = new(InterfaceFont, 10f, FontStyle.Regular);
+    public static readonly Font BodyBoldFont = new(InterfaceFont, 10f, FontStyle.Bold);
+    public static readonly Font CaptionFont = new(InterfaceFont, 9f, FontStyle.Regular);
+    public static readonly Font SectionFont = new(InterfaceFont, 11f, FontStyle.Bold);
+    public static readonly Font TitleFont = new(InterfaceFont, 14.5f, FontStyle.Bold);
+    public static readonly Font BrandFont = new(InterfaceFont, 12f, FontStyle.Bold);
+    public const int ButtonHeight = 33;
+
+    private static string ResolveInterfaceFont()
+    {
+        const string preferred = "Microsoft YaHei UI";
+        using var font = new Font(preferred, 9f);
+        return font.Name == preferred ? preferred : SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
+    }
+
+    public static readonly Color Workspace = Color.FromArgb(244, 246, 248);
     public static readonly Color Surface = Color.FromArgb(255, 255, 255);
-    public static readonly Color SurfaceMuted = Color.FromArgb(241, 245, 249);
-    public static readonly Color Border = Color.FromArgb(214, 222, 230);
-    public static readonly Color BorderStrong = Color.FromArgb(184, 196, 208);
+    public static readonly Color SurfaceMuted = Color.FromArgb(239, 243, 246);
+    public static readonly Color Border = Color.FromArgb(217, 225, 232);
+    public static readonly Color BorderStrong = Color.FromArgb(181, 194, 205);
 
     public static readonly Color TextPrimary = Color.FromArgb(31, 41, 55);
-    public static readonly Color TextSecondary = Color.FromArgb(91, 103, 116);
-    public static readonly Color Accent = Color.FromArgb(15, 118, 138);
-    public static readonly Color AccentHover = Color.FromArgb(14, 104, 122);
-    public static readonly Color AccentSoft = Color.FromArgb(224, 242, 246);
-    public static readonly Color Success = Color.FromArgb(34, 120, 78);
+    public static readonly Color TextSecondary = Color.FromArgb(74, 89, 104);
+    public static readonly Color Accent = Color.FromArgb(11, 100, 117);
+    public static readonly Color AccentHover = Color.FromArgb(9, 82, 96);
+    public static readonly Color AccentSoft = Color.FromArgb(225, 240, 243);
+    public static readonly Color Success = Color.FromArgb(32, 112, 75);
     public static readonly Color SuccessSoft = Color.FromArgb(229, 246, 237);
-    public static readonly Color Warning = Color.FromArgb(158, 97, 7);
+    public static readonly Color Warning = Color.FromArgb(146, 85, 5);
     public static readonly Color WarningSoft = Color.FromArgb(255, 246, 219);
     public static readonly Color RepeatedMeasurement = Color.FromArgb(112, 77, 170);
-    public static readonly Color Danger = Color.FromArgb(180, 52, 52);
+    public static readonly Color Danger = Color.FromArgb(157, 48, 59);
     public static readonly Color DangerSoft = Color.FromArgb(252, 235, 235);
-    public static readonly Color Disabled = Color.FromArgb(148, 163, 184);
+    public static readonly Color Disabled = Color.FromArgb(109, 125, 142);
 
     public static readonly Padding PagePadding = new(12);
     public static readonly Padding SectionPadding = new(12, 10, 12, 10);
@@ -154,6 +170,7 @@ internal static class UiTheme
 
     public static void ApplyButton(Button button, UiButtonRole role)
     {
+        UiComponents.FitButtonHeight(button);
         if (SystemInformation.HighContrast)
         {
             button.FlatStyle = FlatStyle.Standard;
@@ -163,7 +180,7 @@ internal static class UiTheme
             return;
         }
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderSize = role == UiButtonRole.Subtle ? 0 : 1;
         button.UseVisualStyleBackColor = false;
         button.Cursor = button.Enabled ? Cursors.Hand : Cursors.Default;
 
@@ -178,10 +195,9 @@ internal static class UiTheme
                 break;
 
             case UiButtonRole.Subtle:
-                button.BackColor = SurfaceMuted;
+                button.BackColor = Color.Transparent;
                 button.ForeColor = TextSecondary;
-                button.FlatAppearance.BorderColor = Border;
-                button.FlatAppearance.MouseOverBackColor = AccentSoft;
+                button.FlatAppearance.MouseOverBackColor = SurfaceMuted;
                 button.FlatAppearance.MouseDownBackColor = AccentSoft;
                 break;
 
@@ -214,10 +230,12 @@ internal static class UiTheme
     public static void ApplyGrid(DataGridView grid)
     {
         grid.BackgroundColor = Surface;
-        grid.BorderStyle = BorderStyle.FixedSingle;
+        grid.BorderStyle = BorderStyle.None;
+        grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
         grid.GridColor = Border;
         grid.EnableHeadersVisualStyles = false;
-        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+        grid.ColumnHeadersDefaultCellStyle.Font = BodyBoldFont;
         grid.ColumnHeadersDefaultCellStyle.BackColor = SurfaceMuted;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = TextPrimary;
         grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = SurfaceMuted;
@@ -229,11 +247,16 @@ internal static class UiTheme
         grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 251, 252);
         grid.RowHeadersDefaultCellStyle.BackColor = SurfaceMuted;
         grid.RowHeadersDefaultCellStyle.ForeColor = TextSecondary;
-        grid.ColumnHeadersHeight = Math.Max(grid.ColumnHeadersHeight, 34);
-        grid.RowTemplate.Height = Math.Max(grid.RowTemplate.Height, 30);
+        grid.ColumnHeadersHeight = Math.Max(grid.ColumnHeadersHeight, Math.Max(32, grid.Font.Height + 10));
+        grid.RowTemplate.Height = Math.Max(grid.RowTemplate.Height, Math.Max(28, grid.Font.Height + 8));
         if (SystemInformation.HighContrast)
         {
             grid.EnableHeadersVisualStyles = true;
+            grid.BorderStyle = BorderStyle.FixedSingle;
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.Single;
+            grid.GridColor = SystemColors.WindowText;
+            grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            grid.ColumnHeadersDefaultCellStyle.Font = SystemFonts.MessageBoxFont;
             grid.BackgroundColor = SystemColors.Window;
             grid.DefaultCellStyle.BackColor = SystemColors.Window;
             grid.DefaultCellStyle.ForeColor = SystemColors.WindowText;

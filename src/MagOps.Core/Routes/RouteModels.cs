@@ -212,6 +212,7 @@ public sealed class RoutePlanResult
 
 public sealed class RouteProjectFile
 {
+    [JsonExtensionData] public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; set; }
     public AccessPlanningData? AccessPlanning { get; set; }
     public List<RouteCheckLine> CheckLines { get; set; } = [];
     public RouteDesignBasis? DesignBasis { get; set; }

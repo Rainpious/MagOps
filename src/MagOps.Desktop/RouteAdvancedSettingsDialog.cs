@@ -259,9 +259,7 @@ internal sealed class RouteAdvancedSettingsDialog : Form
                 "应用",
                 (_, _) =>
                 {
-                    DialogResult =
-                        DialogResult.OK;
-                    Close();
+                    NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK);
                 },
                 UiButtonRole.Primary,
                 minimumHeight: 36);
@@ -274,9 +272,7 @@ internal sealed class RouteAdvancedSettingsDialog : Form
                 "取消",
                 (_, _) =>
                 {
-                    DialogResult =
-                        DialogResult.Cancel;
-                    Close();
+                    NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);
                 },
                 UiButtonRole.Subtle,
                 minimumHeight: 36);

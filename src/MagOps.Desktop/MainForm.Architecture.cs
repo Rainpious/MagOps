@@ -10,10 +10,13 @@ public sealed partial class MainForm
         {
             PreviewNavigation.WorkspaceKey = e.Current.ProjectRoot + "|" + e.Current.WorkareaRelativePath;
             if (!string.Equals(e.Previous.ProjectRoot, e.Current.ProjectRoot, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(e.Previous.WorkareaRelativePath, e.Current.WorkareaRelativePath, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(e.Previous.WorkareaRelativePath, e.Current.WorkareaRelativePath, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(e.Previous.WorkareaId, e.Current.WorkareaId, StringComparison.OrdinalIgnoreCase))
             {
+                CloseTieLineDesigner();
                 _routeDesignBasis = null;
                 _routeWorkspace.SetTerrainDemPath("");
+                _routeWorkspace.ClearExportReceipt();
                 _routeTerrainLoadedProjectRoot = "";
             }
             _featureHost.NotifyContextChanged(e.Current);
@@ -26,11 +29,12 @@ public sealed partial class MainForm
             new DirtyFeatureRegistration(
                 FeatureIds.RouteDesign,
                 "航线设计",
-                () => RouteWorkspaceHasUnsavedChanges,
+                () => RouteWorkspaceHasUnsavedChanges || HasTieLineDraft,
                 DescribeRouteWorkspaceDirtyState,
                 TrySaveRouteWorkspaceForContextSwitch,
                 () =>
                 {
+                    CloseTieLineDesigner();
                     foreach (var context in _routePartitionContexts.Values) context.Dirty = false;
                     SetRouteWorkspaceDirty(false);
                 }));
@@ -148,10 +152,9 @@ public sealed partial class MainForm
         if (dirtyStates.Count == 0)
             return true;
 
-        DirtyStateDecision decision = DirtyStateDialog.Ask(
-            this,
-            dirtyStates,
-            targetDescription);
+        DirtyStateDecision decision = NativeOwner is { } owner
+            ? NativeWpf.WorkbenchDialogs.AskDirty(owner, dirtyStates, targetDescription)
+            : DirtyStateDialog.Ask(this, dirtyStates, targetDescription);
 
         switch (decision)
         {
@@ -212,6 +215,8 @@ public sealed partial class MainForm
     private string DescribeRouteWorkspaceDirtyState()
     {
         var reasons = new List<string>();
+        if (HasTieLineDraft)
+            reasons.Add("当前切割线有未应用的修改");
 
         if (_routeEditedSorties.Count > 0)
             reasons.Add($"{_routeEditedSorties.Count} 个架次已编辑");
@@ -237,8 +242,9 @@ public sealed partial class MainForm
     {
         try
         {
-            SaveRouteProject();
-            return !RouteWorkspaceHasUnsavedChanges;
+            _tieLineDesigner?.SaveChanges();
+            if (RouteWorkspaceHasUnsavedChanges) SaveRouteProject();
+            return !RouteWorkspaceHasUnsavedChanges && !HasTieLineDraft;
         }
         catch (OperationCanceledException)
         {

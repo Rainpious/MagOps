@@ -11,7 +11,9 @@ public sealed partial class MainForm
         RequireBoundaryWorkarea();
         var projection = RequireCurrentCoordinateProjection();
         var points = _lastCoordinateBatch!.Results.Select(p => new GeoCoordinate(p.Longitude, p.Latitude));
+        if (HasTieLineDraft && !ConfirmContextSwitch("更换切割线所用工区边界")) return;
         BindBoundaryPoints(points, projection, "坐标拐点.kml");
+        CloseTieLineDesigner();
         SetStatus("当前点序已保存为工区边界。");
     }
 
@@ -37,6 +39,7 @@ public sealed partial class MainForm
     {
         RequireBoundaryWorkarea();
         if (!File.Exists(path)) throw new InvalidOperationException("请先载入工区边界文件。");
+        if (HasTieLineDraft && !ConfirmContextSwitch("更换切割线所用工区边界")) return;
         double? cm = _workspace.ReadWorkareaSpatialContext(Root, CurrentWorkareaRelativePath).CentralMeridian;
         if (Path.GetExtension(path).Equals(".kml", StringComparison.OrdinalIgnoreCase))
         {
@@ -65,6 +68,7 @@ public sealed partial class MainForm
             BindBoundaryPoints(points, new("WGS84", cm), Path.GetFileName(path));
         }
         else throw new InvalidDataException("请选择工区面 KML 或高斯三度带 PLY。");
+        CloseTieLineDesigner();
         RefreshProject();
         SetStatus("已保存当前工区边界：" + Path.GetFileName(path));
     }

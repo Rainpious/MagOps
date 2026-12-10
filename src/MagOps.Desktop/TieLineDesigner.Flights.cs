@@ -14,12 +14,14 @@ internal sealed partial class TieLineDesigner
         double dx = b.X - a.X, dy = b.Y - a.Y, length = Math.Sqrt(dx * dx + dy * dy);
         double along = (((double)east.Value - a.X) * dx + ((double)north.Value - a.Y) * dy) / length;
         if (length < 2) throw new InvalidOperationException("母线长度不足以切成两个有效执行段。");
-        using var dialog = new Form { Text = lines[index].Name + " · 母线切点", ClientSize = new(540, 325), StartPosition = FormStartPosition.CenterParent };
+        var detail = CreateDetails(lines[index].Name + " · 母线切点", out var back);
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, Padding = new(8) };
         layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var input = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         input.Controls.Add(new Label { Text = "自起端外延端点量起 m", AutoSize = true });
         var distance = Number(0, (decimal)length, (decimal)Math.Clamp(along, 0, length));
+        distance.AccessibleName = "自起端外延端点量起的切点距离，米";
+        var summary = new Label { AutoSize = true };
         var add = new Button { Text = "添加切点", AutoSize = true }; input.Controls.Add(distance); input.Controls.Add(add);
         var listCuts = new ListBox { Dock = DockStyle.Fill };
         var fractions = new SortedSet<double>(design.CutFractions);
@@ -28,43 +30,53 @@ internal sealed partial class TieLineDesigner
         {
             double f = (double)distance.Value / length;
             if (fractions.Append(0).Append(1).Any(c => Math.Abs(c - f) * length < RouteExecutionSegmentPlanner.MinimumSegmentLengthM))
-            { MessageBox.Show(dialog, "切点距端点及相邻切点至少 1 m。"); return; }
-            fractions.Add(f); RefreshCuts();
+            { summary.Text = "切点距端点及相邻切点至少 1 m。"; return; }
+            summary.Text = "";
+            fractions.Add(f);
+            SetDetailsChanged(!fractions.SequenceEqual(design.CutFractions));
+            RefreshCuts();
         };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var remove = new Button { Text = "移除选中切点", AutoSize = true };
-        remove.Click += (_, _) => { if (listCuts.SelectedIndex >= 0) { fractions.Remove(fractions.ElementAt(listCuts.SelectedIndex)); RefreshCuts(); } };
-        var ok = new Button { Text = "采用切点", DialogResult = DialogResult.OK, AutoSize = true };
-        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true };
-        actions.Controls.AddRange([remove, ok, cancel]); layout.Controls.Add(input, 0, 0); layout.Controls.Add(listCuts, 0, 1); layout.Controls.Add(actions, 0, 2);
-        dialog.Controls.Add(layout); dialog.CancelButton = cancel; RefreshCuts();
-        if (dialog.ShowDialog(this) != DialogResult.OK || fractions.SequenceEqual(design.CutFractions)) return;
-        var changed = lines[index] with { Design = design with { CutFractions = fractions.ToArray() } };
-        TieFlightPlanner.Build(lines.Select((l, i) => i == index ? changed : l), context.Version, context.MaxSortieM, context.Bearing);
-        lines[index] = changed; Changed = true; RefreshLists(); list.SelectedIndex = index;
+        remove.Click += (_, _) =>
+        {
+            if (listCuts.SelectedIndex < 0) return;
+            fractions.Remove(fractions.ElementAt(listCuts.SelectedIndex));
+            SetDetailsChanged(!fractions.SequenceEqual(design.CutFractions));
+            RefreshCuts();
+        };
+        var accept = UiComponents.Button("采用切点", (_, _) =>
+        {
+            try
+            {
+                if (!fractions.SequenceEqual(design.CutFractions))
+                {
+                    var next = lines[index] with { Design = design with { CutFractions = fractions.ToArray() } };
+                    TieFlightPlanner.Build(lines.Select((l, i) => i == index ? next : l), context.Version, context.MaxSortieM, context.Bearing);
+                    lines[index] = next; Changed = true; RefreshLists(); list.SelectedIndex = index;
+                }
+                CloseDetails();
+            }
+            catch (InvalidDataException ex) { summary.Text = ex.Message; }
+        }, UiButtonRole.Primary);
+        actions.Controls.AddRange([remove, accept, back, summary]);
+        layout.Controls.Add(input, 0, 0); layout.Controls.Add(listCuts, 0, 1); layout.Controls.Add(actions, 0, 2);
+        detail.Controls.Add(layout, 0, 1);
+        RefreshCuts();
+        ShowDetails(detail, distance);
     }
 
     private void FlightDetails()
     {
         var active = lines.Where(l => l.Design?.Version == context.Version).ToList();
         if (active.Count == 0) throw new InvalidOperationException("请先绘制切割线。");
-        using var dialog = new Form
-        {
-            Text = "架次与续航",
-            ClientSize = new(870, 510),
-            MinimumSize = new(740, 400),
-            StartPosition = FormStartPosition.CenterParent
-        };
+        var detail = CreateDetails("架次与续航", out var back);
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new(8) };
         panel.RowStyles.Add(new(SizeType.AutoSize)); panel.RowStyles.Add(new(SizeType.AutoSize));
         panel.RowStyles.Add(new(SizeType.Percent, 100)); panel.RowStyles.Add(new(SizeType.AutoSize));
         var inputs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         panel.Controls.Add(inputs, 0, 0);
-        void Input(string label, Control field)
-        {
-            inputs.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new(3, 8, 0, 2) });
-            inputs.Controls.Add(field);
-        }
+        void Input(string label, Control field) => AddField(inputs, label, field);
         var prior = active.LastOrDefault()?.Design;
         var budget = prior?.FlightBudget ?? new();
         var pair = list.SelectedIndex >= 0 ? context.PairMembers(lines, lines[list.SelectedIndex]) : [];
@@ -102,15 +114,16 @@ internal sealed partial class TieLineDesigner
             ReadOnly = true,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,
+            RowHeadersVisible = false,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells
         };
-        foreach (string col in new[] { "架次", "母线 / 执行段", "飞行方向", "配对状态", "建议起降点", "接入 m", "线间连接 m", "直返回程 m", "含预留航程 m", "上限 m", "估算 min" }) table.Columns.Add(col, col);
+        foreach (string col in new[] { "架次", "母线 / 执行段", "飞行方向", "含预留航程 m", "上限 m", "估算 min", "配对状态", "建议起降点", "接入 m", "线间连接 m", "直返回程 m" }) table.Columns.Add(col, col);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var calculate = new Button { Text = "计算预览", AutoSize = true };
         var accept = new Button { Text = "应用编排", AutoSize = true };
-        var cancel = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.Cancel };
-        actions.Controls.AddRange([calculate, accept, cancel]); panel.Controls.Add(summary, 0, 1);
-        panel.Controls.Add(table, 0, 2); panel.Controls.Add(actions, 0, 3); dialog.Controls.Add(panel); dialog.CancelButton = cancel;
+        actions.Controls.AddRange([calculate, accept, back]); panel.Controls.Add(summary, 0, 1);
+        panel.Controls.Add(table, 0, 2); panel.Controls.Add(actions, 0, 3);
+        detail.Controls.Add(panel, 0, 1);
         List<RouteCheckLine>? candidate = null;
         bool budgetEdited = false;
         void InvalidateResult()
@@ -145,7 +158,8 @@ internal sealed partial class TieLineDesigner
                 {
                     table.Rows.Add(flight.Name, string.Join("、", flight.Legs.Select(l => l.Pieces == 1 ? l.MotherName : $"{l.MotherName}.S{l.Sequence}/{l.Pieces}")),
                         string.Join(" / ", flight.Legs.Select(l => l.FromFraction < l.ToFraction ? "正向" : "反向")),
-                        flight.Pairing, flight.LaunchBasis, flight.OutboundM.ToString("F1"), flight.ConnectionM.ToString("F1"), flight.ReturnM.ToString("F1"), flight.TotalM.ToString("F1"), flight.LimitM.ToString("F1"), flight.Minutes.ToString("F1"));
+                        flight.TotalM.ToString("F1"), flight.LimitM.ToString("F1"), flight.Minutes.ToString("F1"),
+                        flight.Pairing, flight.LaunchBasis, flight.OutboundM.ToString("F1"), flight.ConnectionM.ToString("F1"), flight.ReturnM.ToString("F1"));
                 }
                 summary.Text = $"工程上限 {context.MaxSortieM / 1000:0.###} km · {flights.Count} 架次 · 主测线交会不足 {coverage.Values.Count(v => v < 2)}/{coverage.Count} 条" +
                     " · 含起降接入和返航";
@@ -154,13 +168,31 @@ internal sealed partial class TieLineDesigner
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException)
             { summary.Text = ex.Message; }
         }
-        foreach (var field in new[] { speed, minutes, access }) field.ValueChanged += (_, _) => { budgetEdited = true; InvalidateResult(); };
-        direction.SelectedIndexChanged += (_, _) => { pairingEdited = true; InvalidateResult(); };
-        calculate.Click += (_, _) => Calculate(); accept.Click += (_, _) => dialog.DialogResult = DialogResult.OK;
+        foreach (var field in new[] { speed, minutes, access })
+        {
+            field.ValueChanged += (_, _) =>
+            {
+                budgetEdited = true;
+                SetDetailsChanged(true);
+                InvalidateResult();
+            };
+        }
+        direction.SelectedIndexChanged += (_, _) =>
+        {
+            pairingEdited = true;
+            SetDetailsChanged(true);
+            InvalidateResult();
+        };
+        calculate.Click += (_, _) => Calculate();
+        accept.Click += (_, _) =>
+        {
+            if (candidate == null) return;
+            int selected = list.SelectedIndex;
+            lines.Clear(); lines.AddRange(candidate); Changed = true; RefreshLists();
+            if (selected >= 0 && selected < lines.Count) list.SelectedIndex = selected;
+            CloseDetails();
+        };
         Calculate();
-        if (dialog.ShowDialog(this) != DialogResult.OK || candidate == null) return;
-        int selected = list.SelectedIndex;
-        lines.Clear(); lines.AddRange(candidate); Changed = true; RefreshLists();
-        if (selected >= 0 && selected < lines.Count) list.SelectedIndex = selected;
+        ShowDetails(detail, speed);
     }
 }

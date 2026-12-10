@@ -734,6 +734,10 @@ public static class CoordinateBatchParser
         for (int offset = 0; offset < lines.Length; offset += 3)
         {
             string pointId = lines[offset];
+            var inline = SplitInlinePair(pointId, CoordinateInputMode.Dms, dmsSeparators);
+            if (inline is not null && LooksLikeExplicitDms(inline.First, dmsSeparators) &&
+                LooksLikeExplicitDms(inline.Second, dmsSeparators))
+                return null; // A complete horizontal row cannot also be a vertically pasted point ID.
             string longitude = lines[offset + 1];
             string latitude = lines[offset + 2];
 

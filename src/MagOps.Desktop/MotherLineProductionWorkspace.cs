@@ -170,7 +170,7 @@ internal sealed class MotherLineProductionWorkspace : UserControl
         }, result => { input = result.Input; catalog = result.Catalog; });
         if (input is null || catalog is null || IsDisposed || version != _contextVersion) return;
         using var binding = new MotherLineCsvBindingDialog(input, catalog);
-        if (binding.ShowDialog(this) != DialogResult.OK || version != _contextVersion) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(binding, this) != DialogResult.OK || version != _contextVersion) return;
         await ImportProcessingCsvAsync(context.Item1, context.Item2, catalog, input, binding.ReadBindings());
     }
 

@@ -267,7 +267,8 @@ public sealed class FieldOperationsAnalysisService
         IEnumerable<string>? manualGsm19TFiles = null,
         IEnumerable<string>? manualUavFiles = null,
         FieldMagFolderAnalysis? preparedData = null,
-        double trackToleranceM = DefaultTrackMatchToleranceM)
+        double trackToleranceM = DefaultTrackMatchToleranceM,
+        IReadOnlyList<SurveyLinePass>? reviewedPasses = null)
     {
         if (!Directory.Exists(workareaRoot))
             throw new DirectoryNotFoundException($"当前工区目录不存在：{workareaRoot}");
@@ -368,15 +369,9 @@ public sealed class FieldOperationsAnalysisService
                     .ToHashSet(
                         StringComparer.OrdinalIgnoreCase);
 
-            IReadOnlyList<SurveyTrackPoint> trackPoints =
-                BuildSurveyTrackPoints(
-                    preparedData,
-                    uav);
-            lineProgress =
-                _surveyLineProgress.Analyze(
-                    route.SurveyLines,
-                    trackPoints,
-                    completedBeforeLineIds);
+            lineProgress = reviewedPasses is null
+                ? _surveyLineProgress.Analyze(route.SurveyLines, BuildSurveyTrackPoints(preparedData, uav), completedBeforeLineIds)
+                : _surveyLineProgress.FromReviewedPasses(route.SurveyLines, reviewedPasses, completedBeforeLineIds);
 
             todayCompletedLineIds =
                 lineProgress
@@ -949,53 +944,52 @@ public sealed class FieldOperationsAnalysisService
             .EnumerateFiles("*.json", SearchOption.TopDirectoryOnly)
             .OrderByDescending(x => x.LastWriteTimeUtc)
             .FirstOrDefault();
-        if (latest is null)
-            return null;
-
-        try
-        {
-            RouteProjectFile project = new RouteProjectService().Load(latest.FullName);
-            if (project.SubdivisionWorkspace is { } full)
-                return FromSubdivisionWorkspace(full, latest.FullName);
-            string mode = ResolveProjectMode(project);
-            var sorties = new List<PlannedFieldSortie>();
-            for (int i = 0; i < project.Sorties.Count; i++)
-            {
-                RouteSortie sortie = project.Sorties[i];
-                var coords = sortie.Points.Select(point =>
-                {
-                    var ll = RouteCoordinateMath.ToLonLat(
-                        point,
-                        mode,
-                        project.CentralMeridian);
-                    return new GeoCoordinate(ll.Lon, ll.Lat);
-                }).ToList();
-                if (coords.Count < 2)
-                    continue;
-                sorties.Add(new PlannedFieldSortie(
-                    i + 1,
-                    string.IsNullOrWhiteSpace(sortie.Name) ? $"A{i + 1:D2}" : sortie.Name,
-                    coords));
-            }
-            IReadOnlyList<PlannedSurveyLineTask> surveyLines =
-                BuildSurveyLineTasks(
-                    project.Sorties,
-                    mode,
-                    project.CentralMeridian,
-                    project.PartitionCode);
-            return sorties.Count == 0
-                ? null
-                : BuildSnapshot(
-                    latest.FullName,
-                    "最新航线编辑工程",
-                    latest.LastWriteTime,
-                    sorties,
-                    surveyLines);
-        }
+        if (latest is null) return null;
+        try { return ReadRouteProjectSnapshot(latest.FullName); }
         catch
+        { return null; }
+    }
+
+    public FieldRouteSnapshot? ReadRouteProjectSnapshot(string path)
+    {
+        var latest = new FileInfo(path);
+        RouteProjectFile project = new RouteProjectService().Load(latest.FullName);
+        if (project.SubdivisionWorkspace is { } full)
+            return FromSubdivisionWorkspace(full, latest.FullName);
+        string mode = ResolveProjectMode(project);
+        var sorties = new List<PlannedFieldSortie>();
+        for (int i = 0; i < project.Sorties.Count; i++)
         {
-            return null;
+            RouteSortie sortie = project.Sorties[i];
+            var coords = sortie.Points.Select(point =>
+            {
+                var ll = RouteCoordinateMath.ToLonLat(
+                    point,
+                    mode,
+                    project.CentralMeridian);
+                return new GeoCoordinate(ll.Lon, ll.Lat);
+            }).ToList();
+            if (coords.Count < 2)
+                continue;
+            sorties.Add(new PlannedFieldSortie(
+                i + 1,
+                string.IsNullOrWhiteSpace(sortie.Name) ? $"A{i + 1:D2}" : sortie.Name,
+                coords));
         }
+        IReadOnlyList<PlannedSurveyLineTask> surveyLines =
+            BuildSurveyLineTasks(
+                project.Sorties,
+                mode,
+                project.CentralMeridian,
+                project.PartitionCode);
+        return sorties.Count == 0
+            ? null
+            : BuildSnapshot(
+                latest.FullName,
+                "最新航线编辑工程",
+                latest.LastWriteTime,
+                sorties,
+                surveyLines);
     }
 
     public FieldRouteSnapshot? TryLoadImportedRouteKmlSnapshot(string batchDirectory)

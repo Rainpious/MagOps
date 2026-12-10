@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MagOps.Reporting;
+using MagOps.Desktop.NativeWpf.Reports;
 
 namespace MagOps.Desktop;
 
@@ -7,26 +8,34 @@ public sealed partial class MainForm
 {
     private void ManagePingquanReport(string action)
     {
-        if (_reportWorkspace == null || _reportLoadFailed) throw new InvalidOperationException("请先打开有效的工区报告资料。");
+        if (ReportState == null || _reportLoadFailed) throw new InvalidOperationException("请先打开有效的工区报告资料。");
         var report = new PingquanReport(Root, CurrentWorkareaRelativePath, CurrentWorkareaId);
-        var inputs = _reportWorkspace.ReadInputs();
+        var inputs = ReportState.ReadInputs();
         Directory.CreateDirectory(report.DirectoryPath);
         const string filter = "Word 文档 (*.docx)|*.docx";
         if (action == "新建平泉工作稿")
         {
-            using var save = NewWorkfileDialog(report.DirectoryPath, "平泉航磁工作稿.docx", "新建平泉工作稿");
-            if (save.ShowDialog(this) != DialogResult.OK) return;
+            string? destination = ChooseReportWorkfile(report.DirectoryPath, "平泉航磁工作稿.docx", "新建平泉工作稿");
+            if (destination is null) return;
             var selection = SelectPingquanEquipment(report, new());
             if (selection == null) return;
-            report.Create(save.FileName, selection, inputs.ProjectName);
-            SetStatus("已建稿：" + save.FileName);
-            Process.Start(new ProcessStartInfo(save.FileName) { UseShellExecute = true });
+            report.Create(destination, selection, inputs.ProjectName);
+            RememberReportWorkfile("平泉", destination);
+            SetStatus("已建稿：" + destination);
+            Process.Start(new ProcessStartInfo(destination) { UseShellExecute = true });
             return;
         }
-        using var open = new OpenFileDialog { Filter = filter, InitialDirectory = report.DirectoryPath, Title = "选择本工区的平泉工作稿" };
-        if (open.ShowDialog(this) != DialogResult.OK) return;
-        string path = open.FileName;
+        bool selecting = action == "选择平泉工作稿";
+        string? path = (selecting ? null : CurrentReportWorkfile("平泉")) ??
+            ChooseReportInput("选择本工区的平泉工作稿", filter, report.DirectoryPath);
+        if (path is null) return;
         var saved = report.Selection(path);
+        RememberReportWorkfile("平泉", path);
+        if (selecting)
+        {
+            SetStatus("已选用当前工作稿：" + Path.GetFileName(path));
+            return;
+        }
         if (action == "打开平泉工作稿")
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -34,10 +43,11 @@ public sealed partial class MainForm
         }
         if (action == "导出平泉交付稿")
         {
-            using var save = NewWorkfileDialog(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "_交付稿.docx", "导出已保存的工作稿");
-            if (save.ShowDialog(this) != DialogResult.OK) return;
-            report.Export(path, save.FileName);
-            SetStatus("已导出：" + save.FileName);
+            string? destination = ChooseReportWorkfile(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "_交付稿.docx", "导出已保存的工作稿");
+            if (destination is null) return;
+            report.Export(path, destination);
+            FileInteractions.For(this, "report_workfile_delivery", "output").OutputSucceeded(destination);
+            SetStatus("已导出：" + destination);
             return;
         }
         var chosen = SelectPingquanEquipment(report, saved);
@@ -55,6 +65,11 @@ public sealed partial class MainForm
 
     private string[]? ConfirmWorkfileChanges(string title, IEnumerable<WorkfileChangeRow> changes, string? sourceNote = null)
     {
+        if (_nativeReportWorkspace is { } native)
+            return NativeReportDialogs.ConfirmChanges(native, title, changes.Select(change => new NativeWorkfileChange(
+                change.Key, change.Label, change.Previous, change.Current, change.Source,
+                change.Suggested, change.CanWrite, change.Reason)), sourceNote);
+
         using var dialog = new Form { Text = title, StartPosition = FormStartPosition.CenterParent, Size = new Size(970, 435) };
         var grid = new DataGridView
         {
@@ -110,6 +125,7 @@ public sealed partial class MainForm
 
     private Dictionary<string, string>? SelectPingquanEquipment(PingquanReport report, Dictionary<string, string> saved)
     {
+        if (_nativeReportWorkspace is { } native) return SelectNativePingquanEquipment(native, report, saved);
         using var dialog = new Form { Text = "选择本报告采用的台账设备", StartPosition = FormStartPosition.CenterParent, Size = new Size(620, 240) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(12), AutoSize = true };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

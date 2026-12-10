@@ -18,14 +18,17 @@ internal static class UiComponents
         public UiButtonRole Role { get; }
     }
 
+    private sealed record ButtonHeight(int LogicalHeight);
+
     private static readonly ConditionalWeakTable<Button, RoleHolder> ButtonRoles = new();
+    private static readonly ConditionalWeakTable<Button, ButtonHeight> ButtonHeights = new();
 
     public static Button Button(
         string text,
         EventHandler click,
         UiButtonRole role = UiButtonRole.Neutral,
         int minimumWidth = 0,
-        int minimumHeight = 34)
+        int minimumHeight = UiTheme.ButtonHeight)
     {
         var button = new Button
         {
@@ -33,12 +36,22 @@ internal static class UiComponents
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(minimumWidth, minimumHeight),
-            Padding = new Padding(10, 2, 10, 2),
-            Margin = new Padding(4, 2, 4, 2)
+            Padding = new Padding(10, 1, 10, 1),
+            Margin = new Padding(3, 2, 3, 2)
         };
+        ButtonHeights.Add(button, new ButtonHeight(minimumHeight));
+        button.DpiChangedAfterParent += (_, _) => FitButtonHeight(button);
         button.Click += click;
         SetButtonRole(button, role);
         return button;
+    }
+
+    internal static void FitButtonHeight(Button button)
+    {
+        if (!ButtonHeights.TryGetValue(button, out var height)) return;
+        int minimum = button.LogicalToDeviceUnits(height.LogicalHeight);
+        if (button.MinimumSize.Height < minimum)
+            button.MinimumSize = new Size(button.MinimumSize.Width, minimum);
     }
 
     public static void SetButtonRole(Button button, UiButtonRole role)
@@ -58,129 +71,81 @@ internal static class UiComponents
     {
         Dock = DockStyle.Fill,
         BackColor = UiTheme.Surface,
-        BorderStyle = BorderStyle.FixedSingle,
+        BorderStyle = SystemInformation.HighContrast ? BorderStyle.FixedSingle : BorderStyle.None,
         Padding = padding ?? new Padding(12),
         Margin = Padding.Empty
     };
 
+    public static Panel WorkspaceSection(string title, Control content)
+    {
+        var surface = new WorkspaceSurface
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(14, 11, 14, 10), Margin = Padding.Empty,
+            AccessibleName = title
+        };
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 2, Margin = Padding.Empty
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Controls.Add(SectionLabel("", title), 0, 0);
+        content.Dock = DockStyle.Fill;
+        body.Controls.Add(content, 0, 1);
+        surface.Controls.Add(body);
+        return surface;
+    }
+
     public static Control StatTile(string caption, Label value, string hint = "")
     {
-        var tile = new Panel
+        bool detailed = !string.IsNullOrWhiteSpace(hint);
+        var tile = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            AutoSize = false,
-            AutoScroll = false,
-            MinimumSize = new Size(0, 70),
-            BackColor = UiTheme.SurfaceMuted,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(10, 7, 10, 7),
-            Margin = Padding.Empty
-        };
-
-        bool hasHint =
-            !string.IsNullOrWhiteSpace(
-                hint);
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = false,
-            AutoScroll = false,
-            ColumnCount = 1,
-            RowCount = 3,
+            ColumnCount = detailed ? 1 : 2,
+            RowCount = detailed ? 3 : 1,
             Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = UiTheme.SurfaceMuted
+            Padding = new Padding(8, 4, 8, 4),
+            BackColor = SystemInformation.HighContrast ? SystemColors.Control : detailed ? UiTheme.SurfaceMuted : UiTheme.Surface
         };
-        layout.ColumnStyles.Add(
-            new ColumnStyle(
-                SizeType.Percent,
-                100));
-        if (hasHint)
+        var title = new Label
         {
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Percent,
-                    24));
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Percent,
-                    50));
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Percent,
-                    26));
-        }
-        else
-        {
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Percent,
-                    34));
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Percent,
-                    66));
-            layout.RowStyles.Add(
-                new RowStyle(
-                    SizeType.Absolute,
-                    0));
-        }
-
-        var captionLabel = new Label
-        {
-            Text = caption,
-            Dock = DockStyle.Fill,
-            AutoSize = false,
-            AutoEllipsis = true,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = UiTheme.TextSecondary,
-            Margin = Padding.Empty
+            Text = caption, Dock = DockStyle.Fill, AutoEllipsis = true, Margin = Padding.Empty,
+            Font = UiTheme.CaptionFont, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : UiTheme.TextSecondary
         };
-        layout.Controls.Add(
-            captionLabel,
-            0,
-            0);
-
         value.Dock = DockStyle.Fill;
         value.AutoSize = false;
         value.AutoEllipsis = true;
         value.MinimumSize = Size.Empty;
-        value.TextAlign =
-            ContentAlignment.MiddleLeft;
-        value.Font = new Font(
-            SystemFonts.MessageBoxFont?.FontFamily ??
-                FontFamily.GenericSansSerif,
-            15F,
-            FontStyle.Bold);
-        value.ForeColor =
-            UiTheme.TextPrimary;
-        value.Margin =
-            Padding.Empty;
-        layout.Controls.Add(
-            value,
-            0,
-            1);
-
-        if (hasHint)
+        value.TextAlign = detailed ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight;
+        value.Font = UiTheme.TitleFont;
+        value.Margin = Padding.Empty;
+        if (detailed)
         {
-            var hintLabel = new Label
+            tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            tile.RowStyles.Add(new RowStyle(SizeType.Percent, 26));
+            tile.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
+            tile.RowStyles.Add(new RowStyle(SizeType.Percent, 26));
+            tile.Controls.Add(value, 0, 1);
+            tile.Controls.Add(new Label
             {
-                Text = hint,
-                Dock = DockStyle.Fill,
-                AutoSize = false,
-                AutoEllipsis = true,
-                TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = UiTheme.TextSecondary,
-                Margin = Padding.Empty
-            };
-            layout.Controls.Add(
-                hintLabel,
-                0,
-                2);
+                Text = hint, Dock = DockStyle.Fill, AutoEllipsis = true, Margin = Padding.Empty,
+                Font = UiTheme.CaptionFont, TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = title.ForeColor
+            }, 0, 2);
         }
-
-        tile.Controls.Add(layout);
+        else
+        {
+            tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+            tile.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tile.Controls.Add(value, 1, 0);
+        }
+        tile.Controls.Add(title, 0, 0);
         return tile;
     }
 
@@ -193,19 +158,30 @@ internal static class UiComponents
                 => (UiTheme.SuccessSoft, UiTheme.Success),
             "BLOCKED" or "FAILED"
                 => (UiTheme.DangerSoft, UiTheme.Danger),
-            "REVIEW_REQUIRED" or "PAUSED" or "DEFERRED" or "IN_PROGRESS"
+            "REVIEW_REQUIRED" or "PAUSED" or "DEFERRED"
                 => (UiTheme.WarningSoft, UiTheme.Warning),
             _ => (UiTheme.SurfaceMuted, UiTheme.TextSecondary)
         };
 
-        label.BackColor = background;
-        label.ForeColor = foreground;
+        label.BackColor = SystemInformation.HighContrast ? SystemColors.Control : background;
+        label.ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : foreground;
         label.Padding = new Padding(8, 3, 8, 3);
         label.Margin = Padding.Empty;
         label.TextAlign = ContentAlignment.MiddleCenter;
     }
 
-    public static Control PageHeader(string title, string description)
+    public static Button ActionMenu(string caption, params (string Text, Action Run)[] actions)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var action in actions) menu.Items.Add(action.Text, null, (_, _) => action.Run());
+        var button = Button(caption, (_, _) => { }, UiButtonRole.Subtle);
+        button.ContextMenuStrip = menu;
+        button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
+        button.Disposed += (_, _) => menu.Dispose();
+        return button;
+    }
+
+    public static Control PageHeader(string title, string description = "")
     {
         var layout = new TableLayoutPanel
         {
@@ -215,7 +191,7 @@ internal static class UiComponents
             ColumnCount = 1,
             RowCount = 2,
             Margin = Padding.Empty,
-            Padding = new Padding(2, 2, 2, 8),
+            Padding = new Padding(2, 1, 2, 7),
             BackColor = UiTheme.Workspace
         };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -225,27 +201,38 @@ internal static class UiComponents
         {
             Text = title,
             AutoSize = true,
-            Font = new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif, 16F, FontStyle.Bold),
+            Font = UiTheme.TitleFont,
             ForeColor = UiTheme.TextPrimary,
             Margin = Padding.Empty
         }, 0, 0);
 
-        layout.Controls.Add(new Label
+        if (!string.IsNullOrWhiteSpace(description))
         {
-            Text = description,
-            AutoSize = true,
-            ForeColor = UiTheme.TextSecondary,
-            Margin = new Padding(0, 3, 0, 0)
-        }, 0, 1);
+            var detail = new Label
+            {
+                Text = description,
+                AutoSize = true,
+                Font = UiTheme.CaptionFont,
+                ForeColor = UiTheme.TextSecondary,
+                Margin = new Padding(0, 3, 0, 0)
+            };
+            layout.Controls.Add(detail, 0, 1);
+            layout.SizeChanged += (_, _) =>
+            {
+                int available = layout.ClientSize.Width - layout.Padding.Horizontal;
+                if (available > 40 && detail.MaximumSize.Width != available)
+                    detail.MaximumSize = new Size(available, 0);
+            };
+        }
 
         return layout;
     }
 
     public static Label SectionLabel(string step, string title) => new()
     {
-        Text = $"{step}  {title}",
+        Text = string.IsNullOrWhiteSpace(step) ? title : $"{step}  {title}",
         AutoSize = true,
-        Font = new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif, 10F, FontStyle.Bold),
+        Font = UiTheme.SectionFont,
         ForeColor = UiTheme.TextPrimary,
         Margin = new Padding(0, 0, 0, 6)
     };
@@ -254,6 +241,7 @@ internal static class UiComponents
     {
         Text = text,
         AutoSize = true,
+        Font = UiTheme.CaptionFont,
         ForeColor = UiTheme.TextSecondary,
         Margin = new Padding(4, 4, 4, 4)
     };

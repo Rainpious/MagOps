@@ -369,6 +369,7 @@ public sealed class WorkareaDirectoryRenameService
 
     private static IEnumerable<string> EnumerateProjectFiles(string root, List<string> blockers, List<string>? directories = null)
     {
+        string management = ProjectPaths.DataDirectory(root);
         var pending = new Stack<string>(); pending.Push(root);
         while (pending.TryPop(out string? directory))
         {
@@ -379,9 +380,9 @@ public sealed class WorkareaDirectoryRenameService
                 { blockers.Add($"目录中存在链接，需先人工确认：{Path.GetRelativePath(root, entry)}"); continue; }
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
-                    if (IsWithin(ProjectPaths.DataDirectory(root), entry) &&
+                    if (IsWithin(management, entry) &&
                         Path.GetFileName(entry) is "snapshots" or "directory-renames") continue;
-                    if (entry != root && ProjectPaths.HasProject(entry))
+                    if (!SamePath(entry, management) && ProjectPaths.HasProject(entry))
                     { blockers.Add($"存在嵌套项目：{Path.GetRelativePath(root, entry)}"); continue; }
                     directories?.Add(entry);
                     pending.Push(entry);

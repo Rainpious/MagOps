@@ -1,0 +1,24 @@
+.stage3-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,365px),1fr)); align-items: start; gap: 13px; }
+.stage3-card, .terrain-request + .formal-workspace { margin-top: 13px; }
+.stage3-grid .field-grid { margin: 0; }
+.stage3-grid .field-grid textarea { width: 100%; min-width: 0; border: 1px solid #b9ccc0; border-radius: 6px; padding: 7px; font: inherit; resize: vertical; }
+.equipment-rows { display: grid; gap: 6px; }
+.equipment-row { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
+.equipment-row span { display: block; }
+.calibration-row { display: grid; grid-template-columns: minmax(0, 1fr) 135px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.calibration-row label { color: var(--ink); }
+.calibration-row small { display: block; padding-left: 20px; color: var(--soft); }
+.calibration-row input[type=number] { width: 64px; min-height: 30px; }
+.field-grid .check-label { display: flex; align-items: center; gap: 6px; }
+.field-grid .check-label input { width: auto; height: auto; }
+#formal-endpoints { height: auto; font-size: 12px; }
+#profile-section { min-height: 32px; }
+#spatial-points { max-height: 220px; }
+@media (max-width:580px) {
+  .calibration-row { grid-template-columns: minmax(0,1fr) 91px; }
+  .equipment-row { align-items: start; flex-direction: column; gap: 4px; }
+}
+
+#spatial-outline { width: 100%; height: 152px; border: 1px solid var(--line); background: #f0f5ec; border-radius: 8px; }
+#formal-gap-request { margin-bottom: 12px; }
+#formal-gap-lines { max-height: 244px; width: 100%; }

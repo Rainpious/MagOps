@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 
 namespace MagOps.Reporting;
@@ -19,7 +19,7 @@ internal static class ReportDeliveryTables
         {
             if (!result.Metrics.Any(m => m.Metric == item.Item1)) continue;
             var metric = result.Metrics.Single(m => m.Metric == item.Item1);
-            var groups = result.Groups.Where(g => g.Metric == item.Item1).ToArray();
+            var groups = QualityCheckService.GroupsInDisplayOrder(result.Groups.Where(g => g.Metric == item.Item1));
             var rows = new List<object?[]> { new object?[] { "本次选中记录", "全部", metric.Value, null, null, metric.Unit, metric.ValidCount, metric.RejectedCount, metric.Status, metric.Formula + "；" + metric.Note, result.Request.SourcePath, result.Request.SourceSha256 } };
             rows.AddRange(groups.Select(g => new object?[] { g.GroupKind == "MOTHER" ? "母测线" : "采集段", g.Group, g.Value, g.Minimum, g.Maximum, g.Unit, g.ValidCount, g.RejectedCount, g.Status, g.Method, result.Request.SourcePath, result.Request.SourceSha256 }));
             Csv(directory, item.Item1 == "OFFSET" && result.Request.OffsetReferenceMode == "ACTUAL_FIT" ? item.Item2.Replace("偏航距", "实测拟合偏离") : item.Item2, "统计范围,分组名称,计算参考值,最小值,最大值,单位,有效数量,剔除数量,计算状态,计算说明,来源文件,来源SHA256", rows);

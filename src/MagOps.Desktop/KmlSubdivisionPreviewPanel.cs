@@ -310,7 +310,7 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
             _selectedCutIndex = selected;
             _dragging = true;
             _lastDragWorld = world(e.Location);
-            Capture = true;
+            if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(this)) Capture = true;
             Invalidate();
             return;
         }
@@ -322,7 +322,7 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
         _drawing = true;
         _draftStart = world(e.Location);
         _draftEnd = _draftStart;
-        Capture = true;
+        if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(this)) Capture = true;
         Invalidate();
     }
 

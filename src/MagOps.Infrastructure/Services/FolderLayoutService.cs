@@ -81,7 +81,7 @@ public sealed class FolderLayoutService
         return document;
     }
 
-    private FolderLayoutDocument LoadForProject(string root)
+    public FolderLayoutDocument LoadForProject(string root)
     {
         string local = Path.Combine(Path.GetFullPath(root), ".magops", "folder-layout.json");
         return _explicitConfigPath is null && File.Exists(local)

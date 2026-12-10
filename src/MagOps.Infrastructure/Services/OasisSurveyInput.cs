@@ -38,14 +38,20 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
         return "";
     }
 
-    public static OasisSurveyInput Read(string path) => Read(path, null, CancellationToken.None);
+    public static OasisSurveyInput Read(string path) => Read(path, CancellationToken.None);
+    public static OasisSurveyInput Read(string path, CancellationToken token) => Read(path, null, token);
 
-    private static OasisSurveyInput Read(string path, GeneratedArtifactContext? expected, CancellationToken token)
+    public static OasisSurveyInput ReadCheckLines(string path, GeneratedArtifactContext expected) =>
+        Read(path, expected, CancellationToken.None, requireMapChannels: false);
+
+    private static OasisSurveyInput Read(string path, GeneratedArtifactContext? expected, CancellationToken token, bool requireMapChannels = true)
     {
+        token.ThrowIfCancellationRequested();
         if (File.Exists(path + GeneratedArtifactIdentity.Suffix) ||
             (expected is not null && Path.GetFileName(path).Contains("__MagOps_", StringComparison.OrdinalIgnoreCase)))
         {
             var identity = GeneratedArtifactIdentity.Inspect(path);
+            token.ThrowIfCancellationRequested();
             if (identity.Status != "VERIFIED" || identity.IsHistoricalVersion || identity.IsProductionStale || identity.IsProjectSpatialReferenceStale)
                 throw new InvalidDataException(identity.Warning ?? "源成果为历史版本或身份校验未通过。");
             var meta = identity.Metadata!;
@@ -77,7 +83,9 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
         int[] alternateLineColumns = Enumerable.Range(0, header.Length).Where(i => i != line &&
             header[i].Trim().Equals(header[line].Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
         int x = Required("X"), y = Required("Y"), lon = Required("Longitude"), lat = Required("Latitude");
-        int inc = Required("Inc"), dec = Required("Dec"), tof = Required("Tof");
+        int inc = requireMapChannels ? Required("Inc") : -1;
+        int dec = requireMapChannels ? Required("Dec") : -1;
+        int tof = requireMapChannels ? Required("Tof") : -1;
         int field = Col("dT");
         bool levelled = field >= 0;
         if (!levelled) field = Required("dTgz");
@@ -111,22 +119,27 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
                 var en = CoordinateService.GaussKrugerForward(longitude, latitude, candidate);
                 return double.Hypot(en.Easting - point.X, en.Northing - point.Y);
             }
-            maxError = Math.Max(maxError, Error(cm));
-            if (maxError > 5) throw new InvalidDataException($"第 {rowNumber} 行经纬度与米制高斯投影不符，无法配准 KMZ（误差 {maxError:F1} m）。");
             var en = CoordinateService.GaussKrugerForward(longitude, latitude, cm);
-            var north = CoordinateService.GaussKrugerForward(longitude, latitude + 0.00001, cm);
-            double az = Number(dec) * Math.PI / 180 + Math.Atan2(north.Easting - en.Easting, north.Northing - en.Northing);
-            sumSin += Math.Sin(az); sumCos += Math.Cos(az);
-            double inclination = Number(inc), total = Number(tof);
-            if (Math.Abs(inclination) > 90 || total <= 0) throw new InvalidDataException($"第 {rowNumber} 行地磁方向或总场超出范围。");
-            sumInc += inclination;
-            sumField += total;
+            maxError = Math.Max(maxError, double.Hypot(en.Easting - point.X, en.Northing - point.Y));
+            if (maxError > 5) throw new InvalidDataException($"第 {rowNumber} 行经纬度与米制高斯投影不符，无法配准 KMZ（误差 {maxError:F1} m）。");
+            if (requireMapChannels)
+            {
+                var north = CoordinateService.GaussKrugerForward(longitude, latitude + 0.00001, cm);
+                double az = Number(dec) * Math.PI / 180 + Math.Atan2(north.Easting - en.Easting, north.Northing - en.Northing);
+                sumSin += Math.Sin(az); sumCos += Math.Cos(az);
+                double inclination = Number(inc), total = Number(tof);
+                if (Math.Abs(inclination) > 90 || total <= 0) throw new InvalidDataException($"第 {rowNumber} 行地磁方向或总场超出范围。");
+                sumInc += inclination;
+                sumField += total;
+            }
             if (lines.Count == 0 || lines[^1].Name != name || lines[^1].Pass != flight || lines[^1].TaskId != taskId)
                 lines.Add(new(name, flight, taskId, []));
             lines[^1].Points.Add(point);
             count++;
         }
-        if (lines.Select(l => l.Name).Distinct().Count() < 2) throw new InvalidDataException("至少需要两条相邻实测线判断线间空隙。");
+        if (count == 0) throw new InvalidDataException("CSV 没有有效测点。");
+        if (requireMapChannels && lines.Select(l => l.Name).Distinct().Count() < 2)
+            throw new InvalidDataException("至少需要两条相邻实测线判断线间空隙。");
         return new(lines, levelled, cm, sumInc / count, Math.Atan2(sumSin, sumCos) * 180 / Math.PI, sumField / count, maxError);
     }
 }

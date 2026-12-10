@@ -11,8 +11,14 @@ internal sealed partial class RouteWorkspaceControl
     {
         _dismissTerrain?.Invoke();
         var previous = Controls.Cast<Control>().Where(c => c.Enabled).ToArray();
-        var panel = new FlowLayoutPanel { Name = "RouteTerrainCompletion", Dock = DockStyle.Top, AutoSize = true,
-            Padding = new Padding(12), BackColor = SystemColors.ControlLightLight, WrapContents = true };
+        var controls = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = Padding.Empty
+        };
+        var panel = UiComponents.WorkspaceSection("补齐工区地形", controls);
+        panel.Name = "RouteTerrainCompletion";
+        panel.Dock = DockStyle.Top;
+        panel.Margin = new Padding(0, 0, 0, 8);
         var model = new ComboBox { Name = "TerrainModel", DropDownStyle = ComboBoxStyle.DropDownList, Width = 168 };
         model.Items.AddRange([CopernicusDem.Glo30, CopernicusDem.Glo90]);
         model.SelectedIndex = 0;
@@ -20,11 +26,13 @@ internal sealed partial class RouteWorkspaceControl
         var status = new Label { AutoSize = true, MaximumSize = new Size(600, 0) };
         var start = UiComponents.Button("补齐并继续生成", (_, _) => { }, UiButtonRole.Primary);
         var cancel = UiComponents.Button("取消", (_, _) => _dismissTerrain?.Invoke());
-        panel.Controls.AddRange([new Label { AutoSize = true, Text = $"工区 {areaName} · 地形覆盖不足" },
+        controls.Controls.AddRange([UiComponents.HelpLabel($"工区 {Path.GetFileName(areaName)} · 沿线地形覆盖不足"),
             model, start, cancel, status]);
         foreach (var control in previous) control.Enabled = false;
         Controls.Add(panel);
         panel.BringToFront();
+        if (_nativeRouteActive)
+            _nativeRouteScreen?.ShowTerrainRequest(panel);
         CancellationTokenSource? running = null;
         panel.Disposed += (_, _) => running?.Cancel();
         _dismissTerrain = () =>
@@ -46,6 +54,7 @@ internal sealed partial class RouteWorkspaceControl
         }
         model.SelectedIndexChanged += (_, _) => ShowEstimate();
         ShowEstimate();
+        if (!_nativeRouteActive) model.Focus();
         start.Click += async (_, _) =>
         {
             if (running is not null) return;

@@ -16,14 +16,20 @@ public static class QualityRouteCatalog
     /// <summary>Whole-line geometric suggestions only. Never applies production identity or mapping.</summary>
     public static QualitySpatialCandidate[] SuggestSpatial(QualityRouteCatalogResult catalog, TextTable table, QualityColumns columns)
     {
-        if (columns.Longitude is not { } lon || columns.Latitude is not { } lat || lon < 0 || lat < 0 ||
-            lon >= table.Headers.Length || lat >= table.Headers.Length) return [];
         var routes = new List<(QualityRouteEntry Entry, ReportRouteGeometry Geometry)>();
         foreach (var entry in catalog.Entries)
         {
             try { routes.Add((entry, ReportRouteGeometry.Read(entry.Path, entry.Placemark))); }
             catch (Exception ex) when (ex is InvalidDataException or FormatException or XmlException) { }
         }
+        return SuggestSpatial(routes, table, columns);
+    }
+
+    internal static QualitySpatialCandidate[] SuggestSpatial(
+        IReadOnlyList<(QualityRouteEntry Entry, ReportRouteGeometry Geometry)> routes, TextTable table, QualityColumns columns)
+    {
+        if (columns.Longitude is not { } lon || columns.Latitude is not { } lat || lon < 0 || lat < 0 ||
+            lon >= table.Headers.Length || lat >= table.Headers.Length) return [];
         var result = new List<QualitySpatialCandidate>();
         foreach (var line in table.Rows.GroupBy(r => QualitySpatialIdentity.Key(r, table.Headers.Length, columns)).Where(g => g.Key.Length > 0))
         {

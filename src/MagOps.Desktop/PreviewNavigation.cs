@@ -68,7 +68,7 @@ internal sealed class PreviewNavigation : IDisposable
         owner.AccessibleDescription = horizontalOnly
             ? "时间轴预览，滚轮或加减键缩放时间范围，中键或左右方向键平移，Home 恢复全图；视图操作不改变数据。"
             : "滚轮缩放，中键平移；Home 或右键菜单恢复全图；视图操作不改变数据。";
-        owner.MouseDown += (_, _) => owner.Focus();
+        owner.MouseDown += (_, _) => { if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(owner)) owner.Focus(); };
         owner.Resize += (_, _) =>
         {
             Size next = owner.ClientSize;
@@ -99,7 +99,7 @@ internal sealed class PreviewNavigation : IDisposable
             _previousCursor = owner.Cursor;
             owner.Cursor = Cursors.SizeAll;
             _dragStart = e.Location;
-            owner.Capture = true;
+            if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(owner)) owner.Capture = true;
         };
         owner.MouseMove += (_, e) =>
         {
@@ -115,7 +115,7 @@ internal sealed class PreviewNavigation : IDisposable
         {
             if (e.Button != _dragButton) return;
             EndDrag();
-            owner.Capture = false;
+            if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(owner)) owner.Capture = false;
         };
         owner.MouseCaptureChanged += (_, _) => { if (!owner.Capture) EndDrag(); };
         owner.KeyDown += (_, e) =>

@@ -1,0 +1,77 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="MagOpsText" Color="#1A302A"/>
+    <SolidColorBrush x:Key="MagOpsMuted" Color="#51665C"/>
+    <SolidColorBrush x:Key="MagOpsBorder" Color="#DCE7DF"/>
+    <SolidColorBrush x:Key="MagOpsAccent" Color="#155E4C"/>
+    <Style x:Key="MagOpsCard" TargetType="Border">
+        <Setter Property="Background" Value="#FDFEFD"/>
+        <Setter Property="BorderBrush" Value="{StaticResource MagOpsBorder}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="12"/>
+    </Style>
+    <Style TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource MagOpsText}"/>
+        <Setter Property="Background" Value="White"/>
+        <Setter Property="BorderBrush" Value="{StaticResource MagOpsBorder}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="10,5"/>
+        <Setter Property="Margin" Value="0,2,5,2"/>
+        <Setter Property="MinHeight" Value="29"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="ButtonBody" CornerRadius="6" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ButtonBody" Property="BorderBrush" Value="#62917D"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="ButtonBody" Property="BorderBrush" Value="#20694F"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="ButtonBody" Property="Opacity" Value=".72"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonBody" Property="Opacity" Value=".45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="MagOpsPrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="{StaticResource MagOpsAccent}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource MagOpsAccent}"/>
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="TextBox">
+        <Setter Property="Padding" Value="6,4"/>
+        <Setter Property="BorderBrush" Value="#C6D5CC"/>
+        <Setter Property="MinHeight" Value="27"/>
+    </Style>
+    <Style TargetType="ComboBox">
+        <Setter Property="MinHeight" Value="27"/>
+        <Setter Property="Padding" Value="5,3"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style TargetType="DataGrid">
+        <Setter Property="Background" Value="#FDFEFD"/>
+        <Setter Property="AlternatingRowBackground" Value="#F3F7F3"/>
+        <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+        <Setter Property="HorizontalGridLinesBrush" Value="#E4ECE6"/>
+        <Setter Property="BorderBrush" Value="{StaticResource MagOpsBorder}"/>
+        <Setter Property="RowHeaderWidth" Value="0"/>
+        <Setter Property="EnableRowVirtualization" Value="True"/>
+        <Setter Property="EnableColumnVirtualization" Value="True"/>
+        <Setter Property="RowHeight" Value="27"/>
+    </Style>
+</ResourceDictionary>

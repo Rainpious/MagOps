@@ -100,45 +100,81 @@ public static class CoordinateProjectionService
     }
     private static double Ecc(double rf) { double f = 1 / rf; return Math.Sqrt(f * (2 - f)); }
     private static readonly double EccRso = Ecc(300.8017);
-    private static double T(double phi) => Math.Tan(Math.PI / 4 - phi / 2) / Math.Pow((1 - EccRso * Math.Sin(phi)) / (1 + EccRso * Math.Sin(phi)), EccRso / 2);
-    private static readonly (double B, double A, double H, double Gamma0, double Lambda0) Rso = SetupRso();
-    private static (double, double, double, double, double) SetupRso()
-    {
-        double phi = 4 * Rad, es = EccRso * EccRso;
-        double b = Math.Sqrt(1 + es * Math.Pow(Math.Cos(phi), 4) / (1 - es));
-        double a = 6377295.664 * b * .99984 * Math.Sqrt(1 - es) / (1 - es * Math.Pow(Math.Sin(phi), 2));
-        double d = b * Math.Sqrt(1 - es) / (Math.Cos(phi) * Math.Sqrt(1 - es * Math.Pow(Math.Sin(phi), 2)));
-        double f = d + Math.Sqrt(d * d - 1), h = f * Math.Pow(T(phi), b), g = (f - 1 / f) / 2;
-        double gamma = Math.Asin(Math.Sin(323.0257905 * Rad) / d);
-        return (b, a, h, gamma, 102.25 * Rad - Math.Asin(g * Math.Tan(gamma)) / b);
-    }
+    private static readonly HotineVariantA Kertau = new(6377295.664, EccRso, 323.0257905, 804670.24);
+    private static readonly HotineVariantA Gdm2000 = new(6378137, Ecc(298.257222101), 323.025796466667, 804671);
+
     /// <summary>EPSG:4751 native geographic to EPSG:3168. No datum shift here.</summary>
     public static (double Easting, double Northing) RsoForward(double lon, double lat)
     {
         CheckRsoArea(lon, lat);
-        var (b, a, h, gamma0, lambda0) = Rso;
-        double q = h / Math.Pow(T(lat * Rad), b), s = (q - 1 / q) / 2, t = (q + 1 / q) / 2;
-        double v0 = Math.Sin(b * (lon * Rad - lambda0));
-        double uu = (-v0 * Math.Cos(gamma0) + s * Math.Sin(gamma0)) / t;
-        double v = a / (2 * b) * Math.Log((1 - uu) / (1 + uu));
-        double u = a / b * Math.Atan2(s * Math.Cos(gamma0) + v0 * Math.Sin(gamma0), Math.Cos(b * (lon * Rad - lambda0)));
-        double gamma = 323.130102361111 * Rad;
-        return (804670.24 + v * Math.Cos(gamma) + u * Math.Sin(gamma), u * Math.Cos(gamma) - v * Math.Sin(gamma));
+        return Kertau.Forward(lon, lat);
     }
-    public static (double Longitude, double Latitude) RsoInverse(double e, double n)
+
+    public static (double Longitude, double Latitude) RsoInverse(double e, double n) => Kertau.Inverse(e, n);
+
+    /// <summary>EPSG:3375 to WGS84 through the GDM2000 to WGS 84 (1) zero translation.</summary>
+    public static (double Longitude, double Latitude) Gdm2000RsoInverse(double e, double n)
     {
-        var (b, a, h, gamma0, lambda0) = Rso;
-        double gamma = 323.130102361111 * Rad;
-        double v = (e - 804670.24) * Math.Cos(gamma) - n * Math.Sin(gamma);
-        double u = n * Math.Cos(gamma) + (e - 804670.24) * Math.Sin(gamma);
-        double q = Math.Exp(-b * v / a), s = (q - 1 / q) / 2, t = (q + 1 / q) / 2, vv = Math.Sin(b * u / a);
-        double uu = (vv * Math.Cos(gamma0) + s * Math.Sin(gamma0)) / t;
-        if (!double.IsFinite(uu) || Math.Abs(uu) >= 1) throw new ArgumentException("无效RSO坐标。");
-        double ts = Math.Pow(h / Math.Sqrt((1 + uu) / (1 - uu)), 1 / b);
-        double phi = Math.PI / 2 - 2 * Math.Atan(ts);
-        for (int i = 0; i < 12; i++) phi = Math.PI / 2 - 2 * Math.Atan(ts * Math.Pow((1 - EccRso * Math.Sin(phi)) / (1 + EccRso * Math.Sin(phi)), EccRso / 2));
-        double lon = lambda0 - Math.Atan2(s * Math.Cos(gamma0) - vv * Math.Sin(gamma0), Math.Cos(b * u / a)) / b;
-        return (lon / Rad, phi / Rad);
+        var result = Gdm2000.Inverse(e, n);
+        CheckGdm2000Area(result.Longitude, result.Latitude);
+        return result;
+    }
+
+    private static void CheckGdm2000Area(double lon, double lat)
+    {
+        if (!double.IsFinite(lon) || !double.IsFinite(lat) || lon is < 98.02 or > 105.82 || lat is < 1.13 or > 7.81)
+            throw new ArgumentException("坐标超出 EPSG:3375 的适用范围。");
+    }
+
+    // Both Peninsula RSO definitions use EPSG method 9812 and share the projection centre,
+    // scale and rectified grid angle. The ellipsoid, azimuth and false easting differ.
+    private sealed class HotineVariantA
+    {
+        private const double GridAngle = 323.130102361111 * Rad;
+        private readonly double _eccentricity, _falseEasting, _b, _a, _h, _gamma0, _lambda0;
+
+        public HotineVariantA(double radius, double eccentricity, double azimuth, double falseEasting)
+        {
+            _eccentricity = eccentricity;
+            _falseEasting = falseEasting;
+            double phi = 4 * Rad, es = eccentricity * eccentricity;
+            _b = Math.Sqrt(1 + es * Math.Pow(Math.Cos(phi), 4) / (1 - es));
+            _a = radius * _b * .99984 * Math.Sqrt(1 - es) / (1 - es * Math.Pow(Math.Sin(phi), 2));
+            double d = _b * Math.Sqrt(1 - es) / (Math.Cos(phi) * Math.Sqrt(1 - es * Math.Pow(Math.Sin(phi), 2)));
+            double f = d + Math.Sqrt(d * d - 1), g = (f - 1 / f) / 2;
+            _h = f * Math.Pow(T(phi), _b);
+            _gamma0 = Math.Asin(Math.Sin(azimuth * Rad) / d);
+            _lambda0 = 102.25 * Rad - Math.Asin(g * Math.Tan(_gamma0)) / _b;
+        }
+
+        private double EccentricityFactor(double phi) =>
+            Math.Pow((1 - _eccentricity * Math.Sin(phi)) / (1 + _eccentricity * Math.Sin(phi)), _eccentricity / 2);
+
+        private double T(double phi) => Math.Tan(Math.PI / 4 - phi / 2) / EccentricityFactor(phi);
+
+        public (double Easting, double Northing) Forward(double lon, double lat)
+        {
+            double q = _h / Math.Pow(T(lat * Rad), _b), s = (q - 1 / q) / 2, t = (q + 1 / q) / 2;
+            double longitude = _b * (lon * Rad - _lambda0), v0 = Math.Sin(longitude);
+            double uu = (-v0 * Math.Cos(_gamma0) + s * Math.Sin(_gamma0)) / t;
+            double v = _a / (2 * _b) * Math.Log((1 - uu) / (1 + uu));
+            double u = _a / _b * Math.Atan2(s * Math.Cos(_gamma0) + v0 * Math.Sin(_gamma0), Math.Cos(longitude));
+            return (_falseEasting + v * Math.Cos(GridAngle) + u * Math.Sin(GridAngle), u * Math.Cos(GridAngle) - v * Math.Sin(GridAngle));
+        }
+
+        public (double Longitude, double Latitude) Inverse(double e, double n)
+        {
+            double v = (e - _falseEasting) * Math.Cos(GridAngle) - n * Math.Sin(GridAngle);
+            double u = n * Math.Cos(GridAngle) + (e - _falseEasting) * Math.Sin(GridAngle);
+            double q = Math.Exp(-_b * v / _a), s = (q - 1 / q) / 2, t = (q + 1 / q) / 2, vv = Math.Sin(_b * u / _a);
+            double uu = (vv * Math.Cos(_gamma0) + s * Math.Sin(_gamma0)) / t;
+            if (!double.IsFinite(uu) || Math.Abs(uu) >= 1) throw new ArgumentException("无效RSO坐标。");
+            double ts = Math.Pow(_h / Math.Sqrt((1 + uu) / (1 - uu)), 1 / _b);
+            double phi = Math.PI / 2 - 2 * Math.Atan(ts);
+            for (int i = 0; i < 12; i++) phi = Math.PI / 2 - 2 * Math.Atan(ts * EccentricityFactor(phi));
+            double lon = _lambda0 - Math.Atan2(s * Math.Cos(_gamma0) - vv * Math.Sin(_gamma0), Math.Cos(_b * u / _a)) / _b;
+            return (lon / Rad, phi / Rad);
+        }
     }
     private static (double Longitude, double Latitude) ShiftDatum(double lon, double lat, bool inverse)
     {

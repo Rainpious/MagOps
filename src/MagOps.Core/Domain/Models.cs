@@ -142,6 +142,7 @@ public sealed class ProcessingRunRecord : ExtensibleRecord
 public sealed class EquipmentRecord : ExtensibleRecord
 {
     [JsonPropertyName("record_id")] public string RecordId { get; set; } = "";
+    [JsonPropertyName("workarea_ref"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? WorkareaRef { get; set; }
     [JsonPropertyName("equipment_id")] public string EquipmentId { get; set; } = "";
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("model")] public string Model { get; set; } = "";
@@ -211,6 +212,7 @@ public sealed class EquipmentTestRecord : ExtensibleRecord
 
 public sealed class FlightBatchRecord : ExtensibleRecord
 {
+    [JsonPropertyName("workarea_ref"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? WorkareaRef { get; set; }
     [JsonPropertyName("batch_id")] public string BatchId { get; set; } = "";
     [JsonPropertyName("date")] public string Date { get; set; } = "";
     [JsonPropertyName("workarea")] public string Workarea { get; set; } = "";
@@ -219,6 +221,7 @@ public sealed class FlightBatchRecord : ExtensibleRecord
     [JsonPropertyName("magnetometer")] public string Magnetometer { get; set; } = "";
     [JsonPropertyName("base_station")] public string BaseStation { get; set; } = "";
     [JsonPropertyName("route_version")] public string RouteVersion { get; set; } = "";
+    [JsonPropertyName("design_link"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public FlightDesignLink? DesignLink { get; set; }
     [JsonPropertyName("operator")] public string Operator { get; set; } = "";
     [JsonPropertyName("start")] public string Start { get; set; } = "";
     [JsonPropertyName("end")] public string End { get; set; } = "";
@@ -232,8 +235,12 @@ public sealed class FlightBatchRecord : ExtensibleRecord
     [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
 }
 
+public sealed record FlightDesignLink(string RouteSha256, string SortieId, string AircraftRef,
+    string MagnetometerRef, string BaseStationRef);
+
 public sealed class BaseStationLogRecord : ExtensibleRecord
 {
+    [JsonPropertyName("workarea_ref"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? WorkareaRef { get; set; }
     [JsonPropertyName("record_id")] public string RecordId { get; set; } = "";
     [JsonPropertyName("date")] public string Date { get; set; } = "";
     [JsonPropertyName("station_id")] public string StationId { get; set; } = "";
@@ -256,6 +263,7 @@ public sealed class BaseStationLogRecord : ExtensibleRecord
 
 public sealed class DailyLogRecord : ExtensibleRecord
 {
+    [JsonPropertyName("workarea_ref"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? WorkareaRef { get; set; }
     [JsonPropertyName("log_id")] public string LogId { get; set; } = "";
     [JsonPropertyName("date")] public string Date { get; set; } = "";
     [JsonPropertyName("weather")] public string Weather { get; set; } = "";
@@ -357,6 +365,8 @@ public sealed class FieldTakeoffRecommendationRecord : ExtensibleRecord
 
 public sealed class FieldDailyProgressRecord : ExtensibleRecord
 {
+    [JsonPropertyName("recognition_evidence"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FieldProgressRecognition? RecognitionEvidence { get; set; }
     [JsonPropertyName("progress_id")] public string ProgressId { get; set; } = "";
     [JsonPropertyName("date")] public string Date { get; set; } = "";
     [JsonPropertyName("workarea")] public string Workarea { get; set; } = "";
@@ -406,6 +416,9 @@ public sealed class FieldDailyProgressRecord : ExtensibleRecord
     [JsonPropertyName("created_at")] public string CreatedAt { get; set; } = "";
     [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
 }
+
+public sealed record FieldProgressRecognition(string Status, int RecognizedLines, double RecognizedKm, int ConfirmedLines,
+    double ConfirmedKm, string RouteSha256, string? FlightBatch);
 
 public sealed class IssueRecord : ExtensibleRecord
 {

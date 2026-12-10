@@ -54,15 +54,15 @@ public sealed partial class MainForm
             {
                 if (!ReferenceEquals(draft, original)) SaveAccessPlanning(draft);
                 editor.FinishInputHistory();
-                dialog.DialogResult = DialogResult.OK;
+                NativeWpf.NativeSpatialDialog.Complete(dialog, DialogResult.OK);
             }
-            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "保存失败"); }
+            catch (Exception ex) { NativeWpf.NativeSpatialDialog.Message(dialog, ex.Message, "保存失败"); }
         });
-        var cancel = UiComponents.Button("取消", (_, _) => dialog.DialogResult = DialogResult.Cancel);
+        var cancel = UiComponents.Button("取消", (_, _) => NativeWpf.NativeSpatialDialog.Complete(dialog, DialogResult.Cancel));
         dialog.CancelButton = cancel;
         footer.Controls.Add(save); footer.Controls.Add(cancel);
         dialog.Controls.Add(editor); dialog.Controls.Add(footer);
-        if (dialog.ShowDialog(this) == DialogResult.OK) RefreshAccessPlanning();
+        if (NativeWpf.NativeSpatialDialog.Show(dialog, this) == DialogResult.OK) RefreshAccessPlanning();
     }
     private ProjectionParameters? AccessCsvProjection()
     {
@@ -92,7 +92,7 @@ public sealed partial class MainForm
         if (_routePlan is null) throw new InvalidOperationException("请先生成航线。");
         using var d = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "起降往返航程评估.csv", OverwritePrompt = true };
         var files = FileInteractions.For(this, "access-assessment", "output"); files.Prepare(d);
-        if (d.ShowDialog(this) != DialogResult.OK) return;
+        if (NativeWpf.NativeSpatialDialog.ShowSystem(d, this) != DialogResult.OK) return;
         AccessPlanningService.ExportAssessment(d.FileName, _routePlan);
         files.OutputSucceeded(d.FileName);
         SetStatus("已导出独立起降航程评估；包含逐架次作业/去程/返程/完整航程，不修改测线端点。");

@@ -1,8 +1,9 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 using MagOps.Reporting;
 using MagOps.Infrastructure.Services;
+using MagOps.Desktop.NativeWpf;
 
 namespace MagOps.Desktop;
 
@@ -10,7 +11,7 @@ internal sealed partial class QualityCheckWorkspaceControl
 {
     private readonly Label _offsetPreflight = new() { AutoSize = true, MaximumSize = new Size(430, 0), AccessibleName = "偏航距输入检查" };
     private readonly DataGridView _offsetLines = Grid(), _offsetCandidates = Grid();
-    private readonly Label _offsetSummary = new() { AutoSize = true, Dock = DockStyle.Top, Text = "尚无偏航距计算结果。" };
+    private readonly Label _offsetSummary = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "尚无偏航距计算结果。" };
     private readonly QualityOffsetPreview _offsetPreview = new() { Dock = DockStyle.Fill };
     private readonly Label _offsetPreviewNote = new() { AutoSize = true, Dock = DockStyle.Top, MaximumSize = new Size(650, 0) };
     private TabControl? _resultTabs;
@@ -72,17 +73,33 @@ internal sealed partial class QualityCheckWorkspaceControl
 
     private void ChooseOffsetReference(int rowIndex)
     {
-        if (OffsetMode != "SEGMENTATION_REFERENCE" || rowIndex < 0 || _routes.Rows[rowIndex].IsNewRow) return;
-        using var dialog = new Form { Text = "选择该母线的分线参考", Size = new Size(760, 280), StartPosition = FormStartPosition.CenterParent };
-        var list = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-        list.Items.AddRange(_segmentationReferences.Select(r => (object)$"{r.Name} [{r.Identity}] — {r.Evidence}").ToArray());
-        var accept = new Button { Text = "采用此参考", Dock = DockStyle.Bottom, Height = 36 };
-        accept.Click += (_, _) => { if (list.SelectedIndex >= 0) dialog.DialogResult = DialogResult.OK; };
-        dialog.Controls.Add(list); dialog.Controls.Add(accept);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        _routes.Rows[rowIndex].Cells[1].Value = _segmentationReferences[list.SelectedIndex].Identity;
+        if (OffsetMode != "SEGMENTATION_REFERENCE" || rowIndex < 0 || rowIndex >= _routes.Rows.Count ||
+            _routes.Rows[rowIndex].IsNewRow) return;
+        string? reference = ChooseOffsetReferenceIdentity(Convert.ToString(_routes.Rows[rowIndex].Cells[1].Value));
+        if (reference is null) return;
+        _routes.Rows[rowIndex].Cells[1].Value = reference;
         _routes.Rows[rowIndex].Cells[2].Value = "嵌入分线参考";
         InvalidateResult(); RefreshPreflight();
+    }
+
+    private string? ChooseOffsetReferenceIdentity(string? previous)
+    {
+        const string title = "选择该母线的分线参考";
+        if (ResolveNativeOwner?.Invoke() is { } owner)
+        {
+            var choices = _segmentationReferences.Select(reference => KeyValuePair.Create(reference.Identity,
+                $"{reference.Name} [{reference.Identity}] — {reference.Evidence}")).ToArray();
+            return NativeOwnedUi.ChooseKey(owner, title, "核对母线名称、参考 ID 和数据来源后采用。", choices, previous);
+        }
+
+        using var dialog = new Form { Text = title, Size = new Size(760, 280), StartPosition = FormStartPosition.CenterParent };
+        var list = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        list.Items.AddRange(_segmentationReferences.Select(reference => (object)$"{reference.Name} [{reference.Identity}] — {reference.Evidence}").ToArray());
+        var accept = new Button { Text = "采用此参考", Dock = DockStyle.Bottom, Height = 36 };
+        accept.Click += (_, _) => { if (list.SelectedIndex >= 0) dialog.DialogResult = DialogResult.OK; };
+        dialog.Controls.Add(list);
+        dialog.Controls.Add(accept);
+        return dialog.ShowDialog(this) == DialogResult.OK ? _segmentationReferences[list.SelectedIndex].Identity : null;
     }
 
     private string SpatialKey(string[] row, QualityCheckRequest request) => request.Metrics.Contains("OFFSET")
@@ -119,7 +136,7 @@ internal sealed partial class QualityCheckWorkspaceControl
         layout.Controls.Add(actions, 0, 0); layout.Controls.Add(_offsetCandidates, 0, 1);
         layout.Controls.Add(_offsetPreviewNote, 0, 2); layout.Controls.Add(_offsetPreview, 0, 3);
         layout.SizeChanged += (_, _) => _offsetPreviewNote.MaximumSize = new Size(Math.Max(120, layout.ClientSize.Width - 8), 0);
-        _offsetPreviewNote.Text = "选择左侧对应行或上方候选查看。蓝色：实测点；绿色：参考线；橙色：端外；红色：未计算。拖动平移，滚轮缩放。";
+        _offsetPreviewNote.Text = "在“输入与字段”选择对应行，或在上方选择候选。蓝色：实测点；绿色：参考线；橙色：端外；红色：未计算。拖动平移，滚轮缩放。";
         _offsetCandidates.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _offsetCandidates.MultiSelect = true;
         _offsetCandidates.SelectionChanged += (_, _) =>
@@ -182,12 +199,13 @@ internal sealed partial class QualityCheckWorkspaceControl
             throw new InvalidOperationException("先选择表格、映射经纬度并确认WGS84。");
         var request = ReadRequest();
         var selectedTable = _table with { Rows = _table.Rows.Skip(request.FirstRecord - 1).Take((request.LastRecord ?? _table.Rows.Count) - request.FirstRecord + 1).ToList() };
-        var candidates = BusyOperationDialog.Run(FindForm()!, "查找母线设计候选", "按整条实测线比较设计几何；结果需核对后采用…", () =>
+        var candidates = RunQualityOperation("查找母线设计候选", "按整条实测线比较设计几何；结果需核对后采用…", () =>
             QualityRouteCatalog.SuggestSpatial(QualityRouteCatalog.Read(request.KmlPath), selectedTable, request.Columns));
         _offsetCandidates.DataSource = candidates;
         foreach (var (key, title) in new[] { ("Identity", "母测线号"), ("KmlPath", "设计文件"), ("Placemark", "设计线名"), ("MedianDistanceM", "距离中位数_米"), ("ComputablePointRatio", "抽样可计算点比例"), ("Rank", "候选顺序") })
             if (_offsetCandidates.Columns[key] is { } column) column.HeaderText = title;
         _offsetCandidates.ClearSelection();
+        _customViews.SelectedTab = _calculationPage;
         _resultTabs!.SelectedTab = _offsetPreviewTab;
         _status.Text = "空间候选仅为建议，尚未采用。可多选不同母线的候选后一次采用；弯折或整架次路径仍须在对应表核对母线范围。";
     }
@@ -292,7 +310,7 @@ internal sealed partial class QualityCheckWorkspaceControl
             QualityCheckService.OffsetBasis(_result.Request) + Environment.NewLine + $"母线可计算{summary.ComputableLines}/{summary.InputLines}条；点可计算{summary.ValidPoints}/{summary.InputPoints}（{summary.ComputablePointRatio:P1}）。" + Environment.NewLine +
             $"点加权均值{M(summary.PointWeightedMeanM)} m；最大{M(summary.MaximumM)} m；RMS {M(summary.RmsM)} m；P95 {M(summary.P95M)} m；母线等权均值{M(summary.EqualLineMeanM)} m。" + Environment.NewLine +
             $"端外{summary.EndOutsidePoints}，未对应{summary.UnmappedPoints}，无效坐标{summary.InvalidCoordinatePoints}，其他缺项{summary.OtherRejectedPoints}；仅可计算范围参考，不自动判定合格。";
-        _offsetLines.DataSource = _result.OffsetLines.Select(l => new { 线序 = l.LineOrder, 母测线号 = l.Identity,
+        _offsetLines.DataSource = QualityCheckService.OffsetLinesInDisplayOrder(_result.OffsetLines).Select(l => new { 线序 = l.LineOrder, 母测线号 = l.Identity,
             平均偏航距_米 = l.MeanM, 最大偏航距_米 = l.MaximumM, 均方根_米 = l.RmsM, P95_米 = l.P95M,
             输入点数 = l.InputPoints, 有效点数 = l.ValidPoints, 端外点数 = l.EndOutsidePoints, 未对应点数 = l.UnmappedPoints,
             坐标无效点数 = l.InvalidCoordinatePoints, 可计算点比例 = l.ComputablePointRatio, 状态 = StatusOf(l.Status) }).ToArray();

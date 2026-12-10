@@ -6,7 +6,11 @@ MagOps is a Windows desktop workspace for magnetic-survey project organization, 
 
 ## 下载与运行
 
-从 [Releases](https://github.com/Rainpious/MagOps/releases) 下载 Windows x64 ZIP，完整解压后运行 `MagOps.exe`。发行包自带 .NET 运行时，无需单独安装；命令行工具位于 `cli/MagOps.Cli.exe`。当前版本为 0.9.61，仍在持续开发和实机验收。
+从 [Releases](https://github.com/Rainpious/MagOps/releases) 下载 Windows x64 ZIP，完整解压后运行 `MagOps.exe`。发行包自带 .NET 运行时，无需单独安装；命令行工具位于 `cli/MagOps.Cli.exe`。当前版本为 1.0.0，仍在持续开发和实机验收。
+
+## 质量验算
+
+进入「成果 → 质量验算」，可计算设计偏航距、动态噪声和离地飞高。支持拖入实飞 CSV，可按测线导出结果。飞高默认使用实测海拔和当前工区 DEM，导出逐点明细及逐线平均飞高。实测海拔和 DEM 高程基准相容时生成离地飞高，单点缺项保留为空并列明原因。偏航距和动态噪声可独立计算。
 
 ## Oasis 航磁成图
 

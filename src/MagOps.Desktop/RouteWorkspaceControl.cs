@@ -1,4 +1,4 @@
-﻿using MagOps.Core.Routes;
+using MagOps.Core.Routes;
 using MagOps.Core.SurveyPlanning;
 
 namespace MagOps.Desktop;
@@ -16,7 +16,7 @@ internal sealed record RouteWorkspaceActions(
     Action RefreshKmlDirectory,
     Action<string> SelectKmlFromDirectory,
     Action<string?> ChooseKml,
-    Action LoadProjectKml,
+    Action LoadWorkareaBoundary,
     Action<string> BindBoundary,
     Action<string?> ChooseCsv,
     Action<string?> RunConcaveRepair,
@@ -41,6 +41,7 @@ internal sealed record RouteWorkspaceActions(
     Action MatchTerrainTiles,
     Action PackageTerrainTiles,
     Action ExportAllAndRegister,
+    Action<string> RevealOutputDirectory,
     Action<bool, bool, bool> ExportSubset,
     Action<bool, bool, bool> ExportCurrentSubset,
     Action SaveProject,
@@ -59,6 +60,20 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 {
     internal event Action? AlignBoundaryRequested;
     internal event Action? EstimateRequested;
+    private TableLayoutPanel _routeLayoutRoot = null!;
+    private readonly Label _routeSourceSummary = UiComponents.HelpLabel("");
+    private string _identifiedWorkareaBoundary = "";
+    private string _identifiedWorkarea = "";
+    private Button _routeSaveFromPreview = null!;
+    private Button _useWorkareaBoundary = null!;
+    private Button _routeOutputFromPreview = null!;
+    private Button _routeBackFromOutput = null!;
+    private Action? _refreshRouteExportSummary;
+    private Control _routeReceipt = null!;
+    private readonly Label _routeReceiptSummary = UiComponents.HelpLabel("");
+    private string _routeReceiptDirectory = "";
+    private Control? _routeReturnFocus;
+
     internal event Action? CheckLinesRequested;
     internal void SetLineAzimuth(double value) => _routeLineAzimuth.Text = value.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture);
     private readonly RouteWorkspaceActions _actions;
@@ -100,8 +115,29 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private readonly RoutePreviewPanel _routePreview = new();
     private readonly KmlSubdivisionPreviewPanel _routeSubdivisionPreview = new();
     private readonly PartitionRouteOverviewPanel _routePartitionOverview = new();
-    private readonly TabControl _routePreviewTabs = new();
-    private TabPage? _subdivisionPreviewTab;
+    private readonly TabControl _routePreviewTabs = new SectionTabs(underline: true) { AccessibleName = "航线预览视图" };
+    private readonly TabPage _routeMapTab = new("航线预览") { Padding = Padding.Empty };
+    private readonly TabPage _routePartitionTab = new("分区总览") { Padding = Padding.Empty };
+    private readonly TabPage _subdivisionPreviewTab = new("KML 分区预览") { Padding = Padding.Empty };
+    private readonly TabPage _routePointsTab = new("当前架次航点") { Padding = Padding.Empty };
+    private TabPage _preferredMapTab;
+    private TabPage _selectedPreviewTab;
+    private IReadOnlyList<RouteSortieViewRow>? _pendingSortieRows;
+    private int _pendingSortieIndex;
+    private IReadOnlyList<RoutePointViewRow>? _pendingPointRows;
+
+    private enum RouteLayout { Inputs, Map, Points, Output }
+
+    private RouteLayout _routeLayout;
+    private readonly ComboBox _routeView = new()
+    {
+        Name = "routeView", AccessibleName = "航线视图", DropDownStyle = ComboBoxStyle.DropDownList, Width = 130
+    };
+    private Button _generateRouteButton = null!;
+    private TableLayoutPanel _routeWorkflowLayout = null!;
+    private Control _routeOutputSection = null!;
+    private Button _loadRouteButton = null!;
+    private Button _checkLinesButton = null!;
 
     private readonly List<string> _routeKmlDirectoryPaths = [];
     private bool _routeKmlDirectorySelectorSyncing;
@@ -110,6 +146,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private int _flightDirectionIndex;
     private string _takeoffAnchorRef = "";
     private TableLayoutPanel? _routeSetupLayout;
+    private int _routeSetupWidthProfile = -1;
     private SplitContainer? _routeMainSplit;
     private Panel? _routeContinuousHost;
     private Control? _routeEditSection;
@@ -118,6 +155,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         RouteWorkspaceActions actions)
     {
         _actions = actions;
+        _preferredMapTab = _routeMapTab;
+        _selectedPreviewTab = _routeMapTab;
 
         Dock = DockStyle.Fill;
         Margin = Padding.Empty;
@@ -126,7 +165,21 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         AutoScroll = true;
 
         Build();
-        Disposed += (_, _) => _pathToolTip.Dispose();
+        Disposed += (_, _) =>
+        {
+            _pathToolTip.Dispose();
+            // The workspace owns these even if the user never opened their views.
+            _routePreviewTabs.Dispose();
+            _routeMapTab.Dispose();
+            _routePartitionTab.Dispose();
+            _subdivisionPreviewTab.Dispose();
+            _routePointsTab.Dispose();
+            _routeSorties.Dispose();
+            _routePoints.Dispose();
+            _routePreview.Dispose();
+            _routePartitionOverview.Dispose();
+            _routeSubdivisionPreview.Dispose();
+        };
         foreach (var pathBox in new[] { _routeCsv, _routePly, _routeKml, _routeOutput, _routeTerrainDem })
             pathBox.TextChanged += (_, _) => _pathToolTip.SetToolTip(pathBox, GetPathValue(pathBox));
         foreach (var pathBox in new[] { _routeCsv, _routePly, _routeKml })
@@ -166,6 +219,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(BuildRouteToolbar(), 0, 0);
 
         static Label TopLabel(string text) => new()
         {
@@ -175,7 +229,6 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             ForeColor = UiTheme.TextSecondary,
             Margin = new Padding(4, 7, 6, 2)
         };
-
         static Button FixedButton(
             string text,
             int width,
@@ -183,17 +236,14 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             UiButtonRole role = UiButtonRole.Neutral) =>
             UiComponents.Button(text, click, role, width, 34);
 
-        root.Controls.Add(UiComponents.PageHeader(
-            "绘制航线",
-            "PLY、KML 或已有端点统一进入航线流程；KML 分区后进入多子区总览，再按需进入单区精细编辑。"), 0, 0);
-
         var continuous = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(2) };
         _routeContinuousHost = continuous;
         var workflow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3 };
+        _routeWorkflowLayout = workflow;
         workflow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         workflow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        workflow.RowStyles.Add(new RowStyle(SizeType.Absolute, 470));
+        workflow.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         workflow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         continuous.Controls.Add(workflow);
         continuous.SizeChanged += (_, _) => NormalizeLayout();
@@ -216,16 +266,6 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         setup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _routeSetupLayout = setup;
 
-        var inputGroup = new GroupBox
-        {
-            Text = "1  输入",
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8, 16, 8, 6),
-            Margin = new Padding(0, 0, 4, 0)
-        };
-
         var inputLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -241,13 +281,47 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         inputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         inputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        // Three route sources share one downstream "Generate / Update" action.
-        // PLY and KML create survey-line endpoints first; existing CSV enters
-        // the unchanged v25 pairing route directly.
-        inputLayout.RowCount = 4;
+        // Source types remain selectable while the current source owns the path controls.
+        inputLayout.RowCount = 7;
         inputLayout.RowStyles.Clear();
         for (int i = 0; i < inputLayout.RowCount; i++)
             inputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var inputGroup = UiComponents.WorkspaceSection("边界与端点", inputLayout);
+        inputGroup.Margin = new Padding(0, 0, 5, 6);
+        var boundaryActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty
+        };
+        _useWorkareaBoundary = UiComponents.Button("使用工区边界", (_, _) => _actions.LoadWorkareaBoundary());
+        boundaryActions.Controls.Add(_useWorkareaBoundary);
+        var otherSources = new CheckBox { Text = "其他边界或端点文件", AutoSize = true, Margin = new Padding(8, 9, 2, 2) };
+        boundaryActions.Controls.Add(otherSources);
+        inputLayout.Controls.Add(boundaryActions, 0, 0);
+        _routeSourceSummary.AccessibleName = "当前航线输入";
+        _routeSourceSummary.AutoEllipsis = true;
+        _routeSourceSummary.AutoSize = false;
+        _routeSourceSummary.Dock = DockStyle.Fill;
+        _routeSourceSummary.Height = _routeSourceSummary.Font.Height + 8;
+        inputLayout.Controls.Add(_routeSourceSummary, 0, 1);
+
+        var sourceTypes = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty,
+            AccessibleName = "航线输入类型"
+        };
+        sourceTypes.Controls.AddRange([_routeSourceKml, _routeSourcePly, _routeSourceCsv]);
+        inputLayout.Controls.Add(sourceTypes, 0, 2);
+        FileDropSupport.EnableSingle(inputGroup, path =>
+        {
+            switch (Path.GetExtension(path).ToLowerInvariant())
+            {
+                case ".kml": _actions.ChooseKml(path); break;
+                case ".ply": _actions.ChoosePly(path); break;
+                default: _actions.ChooseCsv(path); break;
+            }
+        }, path => FileDropSupport.HasExtension(path, ".kml", ".ply", ".csv", ".txt", ".tsv"));
+        _pathToolTip.SetToolTip(inputGroup, "可拖入 KML、PLY 或航线端点文件。");
 
         _routeSourcePly.Text = "PLY 边界";
         _routeSourcePly.AutoSize = true;
@@ -259,10 +333,9 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             WrapContents = true,
             Margin = Padding.Empty
         };
-        plySourceRow.Controls.Add(_routeSourcePly);
         _routePly.Width = 320;
         _routePly.Margin = new Padding(0, 3, 6, 3);
-        _routePly.PlaceholderText = "进入本页时优先读取项目 PLY；平面米制 X<TAB>Y";
+        _routePly.PlaceholderText = "拖入 PLY 边界";
         plySourceRow.Controls.Add(_routePly);
         var chooseRoutePly = FixedButton(
             "选择",
@@ -279,7 +352,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             path => FileDropSupport.HasExtension(path, ".ply"));
         plySourceRow.Controls.Add(chooseRoutePly);
         plySourceRow.Controls.Add(FixedButton("设为工区边界", 116, (_, _) => _actions.BindBoundary(GetPlyPath()), UiButtonRole.Subtle));
-        inputLayout.Controls.Add(plySourceRow, 0, 0);
+        inputLayout.Controls.Add(plySourceRow, 0, 3);
 
         _routeSourceKml.Text = "KML 边界";
         _routeSourceKml.AutoSize = true;
@@ -291,10 +364,9 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             WrapContents = true,
             Margin = new Padding(0, 2, 0, 0)
         };
-        kmlSourceRow.Controls.Add(_routeSourceKml);
         _routeKml.Width = 320;
         _routeKml.Margin = new Padding(0, 3, 6, 3);
-        _routeKml.PlaceholderText = "进入本页时读取项目范围 KML；分区后自动进入全部子区总览";
+        _routeKml.PlaceholderText = "拖入 KML 边界";
         kmlSourceRow.Controls.Add(_routeKml);
 
         _routeKmlDirectorySelector.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -320,13 +392,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             path => _actions.ChooseKml(path),
             path => FileDropSupport.HasExtension(path, ".kml"));
         kmlSourceRow.Controls.Add(chooseRouteKml);
-        kmlSourceRow.Controls.Add(FixedButton(
-            "工区边界",
-            96,
-            (_, _) => _actions.LoadProjectKml(),
-            UiButtonRole.Subtle));
         kmlSourceRow.Controls.Add(FixedButton("设为工区边界", 116, (_, _) => _actions.BindBoundary(GetKmlPath()), UiButtonRole.Subtle));
-        inputLayout.Controls.Add(kmlSourceRow, 0, 1);
+        inputLayout.Controls.Add(kmlSourceRow, 0, 4);
 
         _routeSourceCsv.Text = "端点 CSV";
         _routeSourceCsv.AutoSize = true;
@@ -338,10 +405,9 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             WrapContents = true,
             Margin = new Padding(0, 2, 0, 0)
         };
-        sourceRow.Controls.Add(_routeSourceCsv);
         _routeCsv.Width = 320;
         _routeCsv.Margin = new Padding(0, 3, 6, 3);
-        _routeCsv.PlaceholderText = "已有航线端点 CSV / TXT / TSV；高级/兼容入口";
+        _routeCsv.PlaceholderText = "拖入端点 CSV、TXT 或 TSV";
         sourceRow.Controls.Add(_routeCsv);
         var chooseRouteCsv = FixedButton(
             "选择",
@@ -367,7 +433,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             path => _actions.RunConcaveRepair(path),
             path => FileDropSupport.HasExtension(path, ".csv", ".txt", ".tsv"));
         sourceRow.Controls.Add(concaveRepair);
-        inputLayout.Controls.Add(sourceRow, 0, 2);
+        inputLayout.Controls.Add(sourceRow, 0, 5);
 
         var splitKmlRow = new FlowLayoutPanel
         {
@@ -446,7 +512,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 
         var kmlSubdivisionGroup = new GroupBox
         {
-            Text = "KML 分区（可选）",
+            Text = "KML 分区",
+            Visible = false,
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -465,39 +532,44 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         kmlSubdivisionLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         kmlSubdivisionLayout.Controls.Add(splitKmlRow, 0, 0);
         kmlSubdivisionGroup.Controls.Add(kmlSubdivisionLayout);
-        inputLayout.Controls.Add(kmlSubdivisionGroup, 0, 3);
+        var showSubdivision = new CheckBox
+        {
+            Text = "展开 KML 分区", AutoSize = true, Margin = new Padding(6, 4, 0, 3)
+        };
+        showSubdivision.CheckedChanged += (_, _) =>
+        {
+            kmlSubdivisionGroup.Visible = showSubdivision.Checked && GetSourceChoice() is RouteSourceChoice.Kml or RouteSourceChoice.None;
+            showSubdivision.Text = showSubdivision.Checked ? "收起 KML 分区" : "展开 KML 分区";
+        };
+        inputLayout.RowCount++;
+        inputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inputLayout.Controls.Add(showSubdivision, 0, 6);
+        inputLayout.Controls.Add(kmlSubdivisionGroup, 0, 7);
 
-        _routeSourcePly.CheckedChanged += (_, _) =>
+        void RefreshSourceRows()
         {
-            if (!_routeSourcePly.Checked) return;
-            _routeSourceKml.Checked = false;
-            _routeSourceCsv.Checked = false;
-        };
-        _routeSourceKml.CheckedChanged += (_, _) =>
-        {
-            if (!_routeSourceKml.Checked) return;
-            _routeSourcePly.Checked = false;
-            _routeSourceCsv.Checked = false;
-        };
-        _routeSourceCsv.CheckedChanged += (_, _) =>
-        {
-            if (!_routeSourceCsv.Checked) return;
-            _routeSourcePly.Checked = false;
-            _routeSourceKml.Checked = false;
-        };
+            var source = GetSourceChoice();
+            inputLayout.SuspendLayout();
+            bool manual = otherSources.Checked;
+            sourceTypes.Visible = manual;
+            plySourceRow.Visible = manual && source == RouteSourceChoice.Ply;
+            sourceRow.Visible = manual && source == RouteSourceChoice.Csv;
+            bool hasKml = source is RouteSourceChoice.Kml or RouteSourceChoice.None;
+            kmlSourceRow.Visible = manual && hasKml;
+            showSubdivision.Visible = source == RouteSourceChoice.Kml;
+            kmlSubdivisionGroup.Visible = source == RouteSourceChoice.Kml && showSubdivision.Checked;
+            inputLayout.ResumeLayout(true);
+            RefreshRouteSourceSummary();
+        }
+        otherSources.CheckedChanged += (_, _) => RefreshSourceRows();
+        foreach (var input in new[] { _routePly, _routeKml, _routeCsv })
+            input.TextChanged += (_, _) => RefreshRouteSourceSummary();
+        _routeSourcePly.CheckedChanged += (_, _) => RefreshSourceRows();
+        _routeSourceKml.CheckedChanged += (_, _) => RefreshSourceRows();
+        _routeSourceCsv.CheckedChanged += (_, _) => RefreshSourceRows();
+        RefreshSourceRows();
 
-        inputGroup.Controls.Add(inputLayout);
         setup.Controls.Add(inputGroup, 0, 0);
-
-        var parameterGroup = new GroupBox
-        {
-            Text = "2  航线参数",
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8, 16, 8, 6),
-            Margin = new Padding(4, 0, 0, 0)
-        };
 
         var parameterLayout = new TableLayoutPanel
         {
@@ -555,7 +627,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             0);
         surveyParamGrid.Controls.Add(
             BuildCompactParameterCell(
-                "AGL m",
+                "离地高 m",
                 _routeAgl),
             3,
             0);
@@ -564,52 +636,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             0,
             0);
 
-        var concaveWorkflowRow = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0, 5, 0, 0),
-            Padding = new Padding(4, 4, 4, 4),
-            BackColor = UiTheme.SurfaceMuted
-        };
-        concaveWorkflowRow.ColumnStyles.Add(
-            new ColumnStyle(SizeType.AutoSize));
-        concaveWorkflowRow.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Percent, 100));
-
-        concaveWorkflowRow.Controls.Add(
-            new Label
-            {
-                Text = "凹形断线",
-                AutoSize = true,
-                Font = new Font(
-                    Font,
-                    FontStyle.Bold),
-                ForeColor = UiTheme.TextPrimary,
-                Margin = new Padding(2, 3, 10, 0)
-            },
-            0,
-            0);
-
-        var concaveWorkflowHelp =
-            UiComponents.HelpLabel(
-                "生成时自动检测；发现同一测线被边界切成多段时，进入“连接 / 分割”窗口逐线确认。KML 默认采用安全分割，可改为连接。");
-        concaveWorkflowHelp.AutoEllipsis = true;
-        concaveWorkflowHelp.AutoSize = false;
-        concaveWorkflowHelp.Dock = DockStyle.Fill;
-        concaveWorkflowHelp.Margin =
-            new Padding(0, 3, 0, 0);
-        concaveWorkflowRow.Controls.Add(
-            concaveWorkflowHelp,
-            1,
-            0);
-
-        parameterLayout.Controls.Add(
-            concaveWorkflowRow,
-            0,
-            1);
+        _pathToolTip.SetToolTip(concaveRepair,
+            "生成时自动检测边界造成的断线。可在连接 / 分割窗口逐线处理。");
 
         // Advanced controls retain the existing values and business semantics;
         // they are simply removed from the primary production surface.
@@ -653,25 +681,16 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _routeStartPoint.TextChanged += (_, _) =>
             UpdateAdvancedSummary();
 
-        // Keep the action row compact: a short explanation expands in the
-        // middle, while both buttons remain fully visible on the right.
         var actionRow = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
-            ColumnCount = 4,
+            ColumnCount = 2,
             Margin = new Padding(0, 5, 0, 0),
             Padding = Padding.Empty
         };
-        actionRow.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Percent, 100));
-        actionRow.ColumnStyles.Add(
-            new ColumnStyle(SizeType.AutoSize));
-        actionRow.ColumnStyles.Add(
-            new ColumnStyle(SizeType.AutoSize));
-
+        actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        actionRow.Controls.Add(FixedButton("切割线设计", 108, (_, _) => CheckLinesRequested?.Invoke()), 3, 0);
 
         _routeAdvancedSummary.AutoSize = false;
         _routeAdvancedSummary.AutoEllipsis = true;
@@ -695,15 +714,6 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                 UiButtonRole.Subtle),
             1,
             0);
-        actionRow.Controls.Add(
-            FixedButton(
-                "生成 / 更新航线",
-                154,
-                (_, _) =>
-                    _actions.GenerateFromSelectedSource(),
-                UiButtonRole.Primary),
-            2,
-            0);
 
         parameterLayout.Controls.Add(
             actionRow,
@@ -711,141 +721,22 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             2);
 
         UpdateAdvancedSummary();
-        parameterGroup.Controls.Add(parameterLayout);
+        var parameterGroup = UiComponents.WorkspaceSection("航线参数", parameterLayout);
+        parameterGroup.Margin = new Padding(0, 0, 0, 6);
         setup.Controls.Add(parameterGroup, 1, 0);
         workflow.Controls.Add(setup, 0, 0);
 
-        // ----- Step 3: edit and preview. Preview is the default view. -----
-        var editSection = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = UiTheme.Workspace
-        };
-        editSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        editSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        editSection.Controls.Add(UiComponents.SectionLabel("3", "编辑与预览"), 0, 0);
-        editSection.Controls.RemoveAt(0);
-        var editHeading = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        editHeading.Controls.Add(UiComponents.SectionLabel("3", "编辑与预览"));
-        editSection.Controls.Add(editHeading, 0, 0);
-
-        _routeMainSplit = new SplitContainer
-        {
-            Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            SplitterWidth = 6,
-            Margin = Padding.Empty,
-            BackColor = UiTheme.Border
-        };
-
-        var leftLayout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            Margin = Padding.Empty,
-            Padding = new Padding(0, 0, 6, 0),
-            BackColor = UiTheme.Surface
-        };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
-        leftLayout.Controls.Add(new Label
-        {
-            Text = "架次与长度",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font(Font, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            Padding = new Padding(8, 0, 0, 0)
-        }, 0, 0);
-        leftLayout.Controls.Add(_routeSorties, 0, 1);
-
-        var edit = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true,
-            AutoScroll = true, Padding = new Padding(3), BackColor = UiTheme.SurfaceMuted };
-        Button CommandMenu(string title, params (string Text, Action Run)[] commands)
-        {
-            var menu = new ContextMenuStrip();
-            foreach (var command in commands) menu.Items.Add(command.Text, null, (_, _) => command.Run());
-            var button = UiComponents.Button(title, (_, _) => { }, UiButtonRole.Subtle);
-            button.ContextMenuStrip = menu;
-            button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
-            button.Disposed += (_, _) => menu.Dispose();
-            return button;
-        }
-        edit.Controls.Add(CommandMenu("架次编辑 ▾",
-            ("末2条 → 下一架次", () => _actions.MoveLastTwoLines()),
-            ("下一架次前2条 → 当前", () => _actions.MoveFirstTwoLines()),
-            ("编辑当前架次航点", () => _actions.EditCurrentSortie()),
-            ("更换当前架次测线方向", () => _actions.ReverseCurrentSortie()),
-            ("切分超长测线为执行段…", () => _actions.SplitOverlongExecutionSegment())));
-        edit.Controls.Add(UiComponents.Button("重新生成", (_, _) => _actions.Regenerate(), UiButtonRole.Subtle));
-        leftLayout.Controls.Add(edit, 0, 2);
-        _routeMainSplit.Panel1.Controls.Add(leftLayout);
-
-        _routePreviewTabs.Dock = DockStyle.Fill;
-        _routePreviewTabs.Margin = Padding.Empty;
-        _routePreviewTabs.TabPages.Clear();
-        var rightTabs = _routePreviewTabs;
-        var previewTab = new TabPage("航线预览") { Padding = Padding.Empty };
-        _routePreview.Dock = DockStyle.Fill;
-        _routePreview.Margin = Padding.Empty;
-        _routePreview.Cursor = Cursors.Cross;
-        previewTab.Controls.Add(_routePreview);
-        if (LaunchSitePlanning.Enabled) previewTab.Controls.Add(BuildSiteEditorBar());
-
-        var partitionOverviewTab = new TabPage("分区总览") { Padding = Padding.Empty };
-        _routePartitionOverview.Dock = DockStyle.Fill;
-        _routePartitionOverview.Margin = Padding.Empty;
-        _routePartitionOverview.SettingsChanged += edit =>
-            _actions.PartitionOverviewSettingsChanged(edit);
-        _routePartitionOverview.OpenPartitionRequested += code =>
-            _actions.OpenPartitionFromOverview(code);
-        partitionOverviewTab.Controls.Add(_routePartitionOverview);
-
-        var subdivisionPreviewTab = new TabPage("KML 分区预览") { Padding = Padding.Empty };
-        _subdivisionPreviewTab = subdivisionPreviewTab;
-        _routeSubdivisionPreview.Dock = DockStyle.Fill;
-        _routeSubdivisionPreview.Margin = Padding.Empty;
-        _routeSubdivisionPreview.CutsChanged += cuts =>
-            _actions.SubdivisionCutsChanged(
-                cuts,
-                _routeSubdivisionPreview.PreviewSubareaCount);
-        subdivisionPreviewTab.Controls.Add(_routeSubdivisionPreview);
-
-        var pointsTab = new TabPage("当前架次航点") { Padding = Padding.Empty };
-        pointsTab.Controls.Add(_routePoints);
-        rightTabs.TabPages.Add(previewTab);
-        rightTabs.TabPages.Add(partitionOverviewTab);
-        rightTabs.TabPages.Add(pointsTab);
-        rightTabs.SelectedTab = previewTab;
-        _routeMainSplit.Panel2.Controls.Add(rightTabs);
-        editSection.Controls.Add(_routeMainSplit, 0, 1);
-        workflow.Controls.Add(editSection, 0, 1);
-        _routeEditSection = editSection;
-
         // ----- Step 4: output. KMZ remains intentionally frozen. -----
-        var outputGroup = new GroupBox
-        {
-            Text = "4  输出与保存",
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            Padding = new Padding(8, 16, 8, 6),
-            Margin = new Padding(0, 6, 0, 0)
-        };
         var outputLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
+        outputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outputLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -875,7 +766,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             Margin = Padding.Empty
         };
         terrainRow.Controls.Add(TopLabel("工区地形 GeoTIFF"));
-        _routeKmlUseTerrain.Text = "KML 使用地形高程";
+        _routeKmlUseTerrain.Text = "按地形写入 KML 高度";
         _routeKmlUseTerrain.Checked = true;
         _routeKmlUseTerrain.AutoSize = true;
         _routeKmlUseTerrain.Margin = new Padding(0, 8, 10, 3);
@@ -897,13 +788,13 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             path => _actions.ChooseTerrain(path),
             path => FileDropSupport.HasExtension(path, ".tif", ".tiff") || path.EndsWith(".terrain.json",StringComparison.OrdinalIgnoreCase));
         terrainRow.Controls.Add(chooseRouteTerrain);
-        terrainRow.Controls.Add(CommandMenu("地形库 ▾",
+        terrainRow.Controls.Add(UiComponents.ActionMenu("地形库 ▾",
             ("地形下载设置", () => _actions.DownloadTerrain()),
             ("公共库设置", () => _actions.ManageTerrainLibrary()),
             ("按当前范围匹配瓦片", () => _actions.MatchTerrainTiles()),
             ("打包当前工区瓦片", () => _actions.PackageTerrainTiles())));
         terrainRow.Controls.Add(UiComponents.HelpLabel(
-            "勾选：约 10 m 密化 + DEM + AGL；取消：导出 lon,lat 无高程 KML；KMZ 冻结"));
+            "勾选后按地形和离地高写入 KML 高程。"));
         outputLayout.Controls.Add(terrainRow, 0, 1);
 
         var actionFlow = new FlowLayoutPanel
@@ -917,37 +808,60 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             Margin = Padding.Empty
         };
 
-        actionFlow.Controls.Add(FixedButton("统一导出 KML + CSV（有项目时登记）", 300,
+        actionFlow.Controls.Add(FixedButton("统一导出 KML + CSV", 300,
             (_, _) => _actions.ExportAllAndRegister(), UiButtonRole.Primary));
-        actionFlow.Controls.Add(CommandMenu("更多导出 ▾",
+        actionFlow.Controls.Add(UiComponents.ActionMenu("更多导出 ▾",
             ("全部 KML", () => _actions.ExportSubset(true, false, false)),
             ("当前 KML", () => _actions.ExportCurrentSubset(true, false, false)),
             ("全部 CSV", () => _actions.ExportSubset(false, true, false)),
             ("当前 CSV", () => _actions.ExportCurrentSubset(false, true, false))));
         actionFlow.Controls.Add(FixedButton("保存编辑工程 JSON", 160, (_, _) => _actions.SaveProject()));
-        var loadRouteProject = FixedButton("载入编辑工程 JSON", 160,
-            (_, _) => _actions.LoadProject(null));
-        FileDropSupport.EnableSingle(
-            loadRouteProject,
-            path => _actions.LoadProject(path),
-            path => FileDropSupport.HasExtension(path, ".json"));
-        actionFlow.Controls.Add(loadRouteProject);
-        actionFlow.Controls.Add(FixedButton("沿边定向", 110, (_, _) => AlignBoundaryRequested?.Invoke()));
-        actionFlow.Controls.Add(FixedButton("设计工作量", 120, (_, _) => EstimateRequested?.Invoke()));
-        actionFlow.Controls.Add(FixedButton("检查线管理", 120, (_, _) => CheckLinesRequested?.Invoke()));
-        actionFlow.Controls.Add(FixedButton("添加踏勘轨迹", 140, (_, _) => _actions.ManageAccessPlanning()));
-
-        var kmzFrozen = new Button
+        var exportSection = new TableLayoutPanel
         {
-            Text = "KMZ 导出（冻结）",
-            AutoSize = true,
-            MinimumSize = new Size(142, 36),
-            Margin = new Padding(4, 2, 4, 2),
-            Enabled = false
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty
         };
-        UiComponents.SetButtonRole(kmzFrozen, UiButtonRole.Subtle);
-        actionFlow.Controls.Add(kmzFrozen);
-        outputLayout.Controls.Add(actionFlow, 0, 2);
+        exportSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        exportSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        exportSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var exportSummary = UiComponents.HelpLabel("");
+        void UpdateExportSummary()
+        {
+            var row = _routeSorties.CurrentRow?.DataBoundItem as RouteSortieViewRow;
+            string selected = string.IsNullOrWhiteSpace(row?.Name) ? "" : $" · 选中 {row.Name}";
+            string count = _routeSorties.Rows.Count == 0 ? "" : $" · 预览 {_routeSorties.Rows.Count} 个架次";
+            string altitude = !_routeKmlUseTerrain.Checked ? "不写入高程"
+                : string.IsNullOrWhiteSpace(GetTerrainDemPath()) ? "将检查地形覆盖"
+                : "离地高 " + _routeAgl.Text + " m · 已选地形，导出时检查覆盖";
+            exportSummary.Text = "正式航线 · 每架次一个 KML · " + altitude + count + selected;
+        }
+        _routeKmlUseTerrain.CheckedChanged += (_, _) => UpdateExportSummary();
+        _routeSorties.CurrentCellChanged += (_, _) => UpdateExportSummary();
+        _routeTerrainDem.TextChanged += (_, _) => UpdateExportSummary();
+        _routeAgl.TextChanged += (_, _) => UpdateExportSummary();
+        exportSection.Controls.Add(exportSummary, 0, 0);
+        exportSection.Controls.Add(actionFlow, 0, 1);
+        _refreshRouteExportSummary = UpdateExportSummary;
+        outputLayout.Controls.Add(exportSection, 0, 2);
+        UpdateExportSummary();
+
+        var routeReceipt = new FlowLayoutPanel
+        {
+            Name = "routeExportReceipt", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
+            Padding = new Padding(6, 4, 6, 4), Margin = new Padding(0, 5, 0, 5), Visible = false,
+            BackColor = SystemInformation.HighContrast ? SystemColors.Control : UiTheme.SuccessSoft
+        };
+        _routeReceiptSummary.AccessibleName = "航线导出结果";
+        _routeReceiptSummary.Margin = new Padding(4, 9, 7, 3);
+        var openReceipt = UiComponents.Button("打开航线成果", (_, _) =>
+        {
+            if (Directory.Exists(_routeReceiptDirectory))
+                _actions.RevealOutputDirectory(_routeReceiptDirectory);
+            else
+                _routeReceiptSummary.Text = "成果目录已移动或不可访问。";
+        });
+        routeReceipt.Controls.AddRange([_routeReceiptSummary, openReceipt]);
+        outputLayout.Controls.Add(routeReceipt, 0, 3);
+        _routeReceipt = routeReceipt;
 
         _routeInfo.Multiline = true;
         _routeInfo.ReadOnly = true;
@@ -955,15 +869,29 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _routeInfo.WordWrap = true;
         _routeInfo.Dock = DockStyle.Fill;
         _routeInfo.Margin = new Padding(0, 2, 0, 0);
-        outputLayout.Controls.Add(_routeInfo, 0, 3);
-        outputGroup.Controls.Add(outputLayout);
+        outputLayout.Controls.Add(_routeInfo, 0, 4);
+        var outputGroup = UiComponents.WorkspaceSection("航线输出", outputLayout);
+        outputGroup.Margin = new Padding(0, 3, 0, 0);
+        outputGroup.Visible = false;
         workflow.Controls.Add(outputGroup, 0, 2);
+        _routeOutputSection = outputGroup;
 
-        _routeSorties.SelectionChanged += (_, _) =>
+        _routeSorties.CurrentCellChanged += (_, _) =>
         {
             if (!_suppressSortieSelectionChanged)
                 _actions.SortieSelectionChanged();
         };
+        _routePreview.Dock = DockStyle.Fill;
+        _routePreview.Margin = Padding.Empty;
+        _routePreview.Cursor = Cursors.Cross;
+        _routePartitionOverview.Dock = DockStyle.Fill;
+        _routePartitionOverview.Margin = Padding.Empty;
+        _routePartitionOverview.SettingsChanged += _actions.PartitionOverviewSettingsChanged;
+        _routePartitionOverview.OpenPartitionRequested += _actions.OpenPartitionFromOverview;
+        _routeSubdivisionPreview.Dock = DockStyle.Fill;
+        _routeSubdivisionPreview.Margin = Padding.Empty;
+        _routeSubdivisionPreview.CutsChanged += cuts =>
+            _actions.SubdivisionCutsChanged(cuts, _routeSubdivisionPreview.PreviewSubareaCount);
         _routePreview.SortieStateResolver =
             _actions.ResolveSortieState;
         _routePreview.EndpointClicked += endpoint =>
@@ -977,7 +905,143 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _routePreview.CutLineDrawn += (start, end) =>
             _actions.CutLineDrawn(_routePreview.Tag as string ?? "", start, end);
 
+        _routeLayoutRoot = root;
         Controls.Add(root);
+    }
+
+    private Control BuildRouteToolbar()
+    {
+        var header = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(0, 0, 0, 6)
+        };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        header.Controls.Add(UiComponents.PageHeader("绘制航线"), 0, 0);
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty,
+            BackColor = SystemInformation.HighContrast ? SystemColors.Control : UiTheme.Surface,
+            Padding = new Padding(4, 3, 4, 3)
+        };
+        var load = _loadRouteButton = UiComponents.Button("载入航线工程…", (_, _) => _actions.LoadProject(null), UiButtonRole.Subtle);
+        load.Name = "loadRouteProject";
+        FileDropSupport.EnableSingle(load, _actions.LoadProject, path => FileDropSupport.HasExtension(path, ".json"));
+        _generateRouteButton = UiComponents.Button("生成航线", (_, _) => _actions.GenerateFromSelectedSource(), UiButtonRole.Primary);
+        _generateRouteButton.Name = "generateRoute";
+        var checks = _checkLinesButton = UiComponents.Button("检查线管理", (_, _) => CheckLinesRequested?.Invoke());
+        checks.Name = "designCheckLines";
+        _routeView.Items.AddRange(["输入与参数", "地图与架次", "当前架次航点", "输出设置"]);
+        _routeView.SelectedIndex = 0;
+        _routeView.Margin = new Padding(3, 7, 3, 0);
+        _routeView.SelectedIndexChanged += (_, _) =>
+        {
+            if (_routeView.SelectedIndex >= 0 && _routeView.SelectedIndex != (int)_routeLayout)
+                ShowLayout((RouteLayout)_routeView.SelectedIndex);
+        };
+        _routeSaveFromPreview = UiComponents.Button("保存航线工程", (_, _) => _actions.SaveProject());
+        _routeOutputFromPreview = UiComponents.Button("导出航线…", (_, _) => ShowLayout(RouteLayout.Output), UiButtonRole.Primary);
+        _routeBackFromOutput = UiComponents.Button("返回航线预览", (_, _) => ShowLayout(RouteLayout.Map));
+        _routeSaveFromPreview.Visible = _routeOutputFromPreview.Visible = _routeBackFromOutput.Visible = false;
+        actions.Controls.AddRange([_generateRouteButton, _routeOutputFromPreview, _routeSaveFromPreview, _routeBackFromOutput, checks, load,
+            new Label { Text = "视图", AutoSize = true, Margin = new Padding(12, 10, 2, 0) }, _routeView]);
+        header.Controls.Add(actions, 0, 1);
+        actions.Layout += (_, _) =>
+        {
+            int height = actions.Controls.Cast<Control>().Where(control => control.Visible)
+                .Select(control => control.Bottom + control.Margin.Bottom + actions.Padding.Bottom).DefaultIfEmpty(0).Max();
+            if (height > 0 && header.RowStyles[1].Height != height)
+                header.RowStyles[1].Height = height;
+        };
+        return header;
+    }
+
+    private Control BuildRouteEditSection(TabPage initialTab)
+    {
+        _routeMainSplit = new SplitContainer
+        {
+            AccessibleName = "航线地图和架次",
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            SplitterWidth = 6,
+            Margin = Padding.Empty,
+            BackColor = UiTheme.Border
+        };
+
+        var leftLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            Margin = Padding.Empty,
+            Padding = new Padding(0, 0, 6, 0),
+            BackColor = UiTheme.Surface
+        };
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        leftLayout.Controls.Add(new Label
+        {
+            Text = "架次与长度",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = UiTheme.SectionFont,
+            ForeColor = UiTheme.TextPrimary,
+            Padding = new Padding(8, 0, 0, 0)
+        }, 0, 0);
+        leftLayout.Controls.Add(_routeSorties, 0, 1);
+
+        var edit = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true,
+            AutoScroll = false, Padding = new Padding(3), Margin = Padding.Empty, BackColor = UiTheme.SurfaceMuted };
+        edit.Controls.Add(UiComponents.ActionMenu("架次编辑 ▾",
+            ("末2条 → 下一架次", () => _actions.MoveLastTwoLines()),
+            ("下一架次前2条 → 当前", () => _actions.MoveFirstTwoLines()),
+            ("编辑当前架次航点", () => _actions.EditCurrentSortie()),
+            ("更换当前架次测线方向", () => _actions.ReverseCurrentSortie()),
+            ("切分超长测线为执行段…", () => _actions.SplitOverlongExecutionSegment())));
+        edit.Controls.Add(UiComponents.ActionMenu("设计工具 ▾",
+            ("沿边定向", () => AlignBoundaryRequested?.Invoke()),
+            ("设计工作量", () => EstimateRequested?.Invoke()),
+            ("添加踏勘轨迹", () => _actions.ManageAccessPlanning()),
+            ("重新生成", () => _actions.Regenerate())));
+        leftLayout.Controls.Add(edit, 0, 2);
+        void FitSortieActions()
+        {
+            int available = leftLayout.ClientSize.Width - leftLayout.Padding.Horizontal;
+            if (available <= 0) return;
+            int height = edit.GetPreferredSize(new Size(available, 0)).Height;
+            if (leftLayout.RowStyles[2].Height != height)
+                leftLayout.RowStyles[2].Height = height;
+        }
+        leftLayout.SizeChanged += (_, _) => FitSortieActions();
+        edit.Layout += (_, _) => FitSortieActions();
+        _routeMainSplit.Panel1.Controls.Add(leftLayout);
+
+        _routePreviewTabs.Dock = DockStyle.Fill;
+        _routePreviewTabs.Margin = Padding.Empty;
+        _routePreviewTabs.TabPages.AddRange([_routeMapTab, _routePartitionTab, _routePointsTab]);
+        SelectPreviewTab(initialTab);
+        _routePreviewTabs.Selected += (_, e) =>
+        {
+            if (e.TabPage == _routePointsTab)
+            {
+                _selectedPreviewTab = _routePointsTab;
+                EnsurePointTable();
+                SetLayoutSelection(RouteLayout.Points);
+            }
+            else if (e.TabPage is { } mapTab)
+            {
+                EnsureMapContents(mapTab);
+                _preferredMapTab = mapTab;
+                _selectedPreviewTab = mapTab;
+                if (_routeLayout is RouteLayout.Map or RouteLayout.Points)
+                    SetLayoutSelection(RouteLayout.Map);
+            }
+        };
+        _routeMainSplit.Panel2.Controls.Add(_routePreviewTabs);
+        return _routeMainSplit;
     }
 
     internal void BeginCutLineDrawing(string motherLine)
@@ -1017,27 +1081,27 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             true;
         try
         {
-            _routeKmlDirectoryPaths.Clear();
-            _routeKmlDirectorySelector.Items.Clear();
-
-            foreach (string path in paths)
+            string[] fullPaths = paths.Select(Path.GetFullPath).ToArray();
+            if (!_routeKmlDirectoryPaths.SequenceEqual(fullPaths, StringComparer.Ordinal))
             {
-                string full =
-                    Path.GetFullPath(path);
-                _routeKmlDirectoryPaths.Add(
-                    full);
-                _routeKmlDirectorySelector.Items.Add(
-                    Path.GetFileName(full));
+                _routeKmlDirectorySelector.BeginUpdate();
+                try
+                {
+                    _routeKmlDirectoryPaths.Clear();
+                    _routeKmlDirectoryPaths.AddRange(fullPaths);
+                    _routeKmlDirectorySelector.Items.Clear();
+                    _routeKmlDirectorySelector.Items.AddRange(fullPaths.Select(path => Path.GetFileName(path)).ToArray());
+                }
+                finally
+                {
+                    _routeKmlDirectorySelector.EndUpdate();
+                }
             }
 
-            int selected =
-                _routeKmlDirectoryPaths.FindIndex(
-                    path =>
-                        path.Equals(
-                            currentPath,
-                            StringComparison.OrdinalIgnoreCase));
-            _routeKmlDirectorySelector.SelectedIndex =
-                selected;
+            int selected = _routeKmlDirectoryPaths.FindIndex(
+                path => path.Equals(currentPath, StringComparison.OrdinalIgnoreCase));
+            if (_routeKmlDirectorySelector.SelectedIndex != selected)
+                _routeKmlDirectorySelector.SelectedIndex = selected;
         }
         finally
         {
@@ -1072,6 +1136,39 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         SetPathValue(
             _routeKml,
             value);
+
+    internal void IdentifyWorkareaBoundary(string path, string area)
+    {
+        _identifiedWorkareaBoundary = path;
+        _identifiedWorkarea = area;
+        RefreshRouteSourceSummary();
+    }
+
+    internal void ShowMissingWorkareaBoundary()
+    {
+        _routeSourceSummary.Text = "当前工区没有可读取的边界。可拖入文件或展开“其他边界或端点文件”。";
+        _pathToolTip.SetToolTip(_routeSourceSummary, _routeSourceSummary.Text);
+    }
+
+    private void RefreshRouteSourceSummary()
+    {
+        var (kind, path) = GetSourceChoice() switch
+        {
+            RouteSourceChoice.Ply => ("PLY 边界", GetPlyPath()),
+            RouteSourceChoice.Kml => ("KML 边界", GetKmlPath()),
+            RouteSourceChoice.Csv => ("航线端点", GetCsvPath()),
+            _ => ("", "")
+        };
+        _routeSourceSummary.Text = string.IsNullOrWhiteSpace(path)
+            ? "尚未选择输入，可读取工区边界或拖入 KML、PLY、端点 CSV。"
+            : path.Equals(_identifiedWorkareaBoundary, StringComparison.OrdinalIgnoreCase)
+                ? $"本次输入 · 工区 {_identifiedWorkarea} · {Path.GetFileName(path)}"
+                : $"本次输入 · {kind} · {Path.GetFileName(path)}";
+        _pathToolTip.SetToolTip(_routeSourceSummary, path);
+        bool hasSource = path.Length > 0;
+        _generateRouteButton.Enabled = hasSource;
+        UiComponents.SetButtonRole(_useWorkareaBoundary, hasSource ? UiButtonRole.Neutral : UiButtonRole.Primary);
+    }
 
     internal RouteSourceChoice GetSourceChoice()
     {
@@ -1332,12 +1429,21 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     }
 
     internal int GetSelectedSortieIndex() =>
-        _routeSorties.CurrentRow?.Index
-        ?? 0;
+        _routeSorties.CurrentRow?.Index ?? _pendingSortieIndex;
 
-    internal void ShowSortieRows(
-        IReadOnlyList<RouteSortieViewRow> rows,
-        int selected)
+    internal void ShowSortieRows(IReadOnlyList<RouteSortieViewRow> rows, int selected)
+    {
+        if (_routeEditSection is null)
+        {
+            _pendingSortieRows = rows;
+            _pendingSortieIndex = Math.Clamp(selected, 0, Math.Max(0, rows.Count - 1));
+            return;
+        }
+
+        BindSortieRows(rows, selected);
+    }
+
+    private void BindSortieRows(IReadOnlyList<RouteSortieViewRow> rows, int selected)
     {
         _suppressSortieSelectionChanged =
             true;
@@ -1379,8 +1485,12 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                         RouteSortieViewRow.LengthKm)] is
                 DataGridViewColumn lengthColumn)
             {
-                lengthColumn.DefaultCellStyle.Format =
-                    "F2";
+                lengthColumn.DefaultCellStyle.Format = "F2";
+                if (_routeSorties.Columns[nameof(RouteSortieViewRow.Name)] is { } sortieColumn)
+                {
+                    sortieColumn.DisplayIndex = 0;
+                    lengthColumn.DisplayIndex = 1;
+                }
             }
             foreach (var column in new[] { nameof(RouteSortieViewRow.OutboundKm), nameof(RouteSortieViewRow.ReturnKm), nameof(RouteSortieViewRow.TotalKm) })
                 if (_routeSorties.Columns[column] is { } c) c.DefaultCellStyle.Format = "F3";
@@ -1412,9 +1522,9 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         if (sender is not DataGridView grid || e.RowIndex < 0 || e.RowIndex >= grid.Rows.Count) return;
         if (grid.Rows[e.RowIndex].Cells[nameof(RouteSortieViewRow.Status)].Value?.ToString() == "OVER_LIMIT")
         {
-            e.CellStyle.ForeColor = Color.FromArgb(190, 35, 35);
-            e.CellStyle.SelectionForeColor = Color.FromArgb(190, 35, 35);
-            e.CellStyle.Font = new Font(grid.Font, FontStyle.Bold);
+            e.CellStyle.ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : UiTheme.Danger;
+            e.CellStyle.SelectionForeColor = SystemInformation.HighContrast ? SystemColors.HighlightText : UiTheme.Danger;
+            e.CellStyle.Font = UiTheme.BodyBoldFont;
         }
     }
 
@@ -1424,11 +1534,21 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         int selectedSortieIndex,
         string selectedSortieState)
     {
-        _routePoints.DataSource =
-            null;
-        _routePoints.DataSource =
-            rows.ToList();
+        if (_routePoints.Parent is null)
+            _pendingPointRows = rows;
+        else
+            BindPointRows(rows);
 
+        _routePreview.Plan = plan;
+        _routePreview.SelectedSortieIndex = selectedSortieIndex;
+        _routePreview.SelectedSortieState = selectedSortieState;
+        _routePreview.Invalidate();
+    }
+
+    private void BindPointRows(IReadOnlyList<RoutePointViewRow> rows)
+    {
+        _routePoints.DataSource = null;
+        _routePoints.DataSource = rows.ToList();
         GridHeaders.Apply(
             _routePoints,
             new Dictionary<string, string>
@@ -1448,30 +1568,33 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                 [nameof(RoutePointViewRow.SourceLabel)] =
                     "原始点名"
             });
+    }
 
-        _routePreview.Plan =
-            plan;
-        _routePreview.SelectedSortieIndex =
-            selectedSortieIndex;
-        _routePreview.SelectedSortieState =
-            selectedSortieState;
-        _routePreview.Invalidate();
+    internal void ShowExportReceipt(string directory, int fileCount, bool needsReview)
+    {
+        _routeReceiptDirectory = directory;
+        _routeReceiptSummary.Text = needsReview ? $"已保存 {fileCount:N0} 个文件 · 结果待复核" : $"已保存 {fileCount:N0} 个文件";
+        _routeReceipt.BackColor = SystemInformation.HighContrast ? SystemColors.Control :
+            needsReview ? UiTheme.WarningSoft : UiTheme.SuccessSoft;
+        _pathToolTip.SetToolTip(_routeReceiptSummary, directory);
+        _routeReceipt.Visible = true;
+    }
+
+    internal void ClearExportReceipt()
+    {
+        _routeReceiptDirectory = "";
+        _routeReceipt.Visible = false;
     }
 
     internal void ClearRoutePreview()
     {
+        ClearExportReceipt();
         _routePreview.Plan =
             null;
         _routePreview.Invalidate();
     }
 
-    internal void ShowRoutePreviewTab()
-    {
-        ShowRouteEditSection();
-        if (_routePreviewTabs.TabPages.Count > 0)
-            _routePreviewTabs.SelectedIndex =
-                0;
-    }
+    internal void ShowRoutePreviewTab() => RequestMapPreview(_routeMapTab);
 
     internal void InvalidateRoutePreview()
     {
@@ -1521,16 +1644,10 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _routeSubdivisionPreview.SetOperationPreview(motherPlan, operationPlan);
     }
 
-    internal bool IsPartitionOverviewActive => _routePreviewTabs.SelectedIndex == 1;
+    internal bool IsPartitionOverviewActive => _selectedPreviewTab == _routePartitionTab;
     internal string OverviewSelection => _routePartitionOverview.OverviewSelection;
 
-    internal void ShowPartitionOverviewTab()
-    {
-        ShowRouteEditSection();
-        if (_routePreviewTabs.TabPages.Count > 1)
-            _routePreviewTabs.SelectedIndex =
-                1;
-    }
+    internal void ShowPartitionOverviewTab() => RequestMapPreview(_routePartitionTab);
 
     internal void SetPartitionOverviewEntries(
         IReadOnlyList<PartitionRouteOverviewEntry> entries,
@@ -1546,30 +1663,39 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     internal void ClearPartitionOverview() =>
         _routePartitionOverview.ClearEntries();
 
-    internal void ShowSubdivisionPreviewTab()
+    internal void ShowSubdivisionPreviewTab() => RequestMapPreview(_subdivisionPreviewTab);
+
+    private void RequestMapPreview(TabPage tab)
     {
-        ShowRouteEditSection();
-        if (_subdivisionPreviewTab is null)
-            return;
-        if (!_routePreviewTabs.TabPages.Contains(_subdivisionPreviewTab))
-            _routePreviewTabs.TabPages.Insert(
-                Math.Min(2, _routePreviewTabs.TabPages.Count),
-                _subdivisionPreviewTab);
-        _routePreviewTabs.SelectedTab = _subdivisionPreviewTab;
+        _preferredMapTab = tab;
+        _selectedPreviewTab = tab;
+        if (_nativeRouteActive || IsHandleCreated && Visible)
+            ShowLayout(RouteLayout.Map);
     }
 
     internal void RemoveSubdivisionPreviewTab()
     {
-        if (_subdivisionPreviewTab is not null &&
-            _routePreviewTabs.TabPages.Contains(_subdivisionPreviewTab))
-        {
-            _routePreviewTabs.TabPages.Remove(_subdivisionPreviewTab);
-        }
-        ShowRoutePreviewTab();
+        if (_preferredMapTab == _subdivisionPreviewTab)
+            _preferredMapTab = _routeMapTab;
+        if (_selectedPreviewTab == _subdivisionPreviewTab)
+            _selectedPreviewTab = _routeMapTab;
+        if (!_routePreviewTabs.TabPages.Contains(_subdivisionPreviewTab))
+            return;
+
+        if (_routePreviewTabs.SelectedTab == _subdivisionPreviewTab)
+            SelectPreviewTab(_routeMapTab);
+        _routePreviewTabs.TabPages.Remove(_subdivisionPreviewTab);
     }
 
     internal void ResetForContextChange()
     {
+        if (_routeLayout != RouteLayout.Inputs)
+            ShowLayout(RouteLayout.Inputs);
+        _preferredMapTab = _routeMapTab;
+        _selectedPreviewTab = _routeMapTab;
+        _pendingSortieRows = null;
+        _pendingSortieIndex = 0;
+        _pendingPointRows = null;
         _dismissTerrain?.Invoke();
         _routeCentralMeridian.Clear();
         ClearPathValue(_routePly);
@@ -1732,9 +1858,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         using var dialog =
             new RouteAdvancedSettingsDialog(
                 current);
-        if (dialog.ShowDialog(
-                FindForm()) !=
-            DialogResult.OK)
+        if (NativeWpf.NativeSpatialDialog.Show(dialog, FindForm()) != DialogResult.OK)
         {
             return;
         }
@@ -1791,9 +1915,107 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             $"分区起始侧：{GetPartitionStartSideText()} · 起始方向：{GetStartDirectionText()} · 编号/坐标/中央经线";
     }
 
-    private void ShowRouteEditSection()
+    private void SetLayoutSelection(RouteLayout layout)
     {
-        if (_routeEditSection is not null) _routeContinuousHost?.ScrollControlIntoView(_routeEditSection);
+        _routeLayout = layout;
+        _routeView.SelectedIndex = (int)layout;
+        _generateRouteButton.Visible = _loadRouteButton.Visible = layout == RouteLayout.Inputs;
+        _checkLinesButton.Visible = layout is RouteLayout.Inputs or RouteLayout.Map;
+        _routeSaveFromPreview.Visible = _routeOutputFromPreview.Visible = layout is RouteLayout.Map or RouteLayout.Points;
+        _routeBackFromOutput.Visible = layout == RouteLayout.Output;
+        UiComponents.SetButtonRole(_checkLinesButton, UiButtonRole.Neutral);
+    }
+
+    private void ShowLayout(RouteLayout layout)
+    {
+        SetLayoutSelection(layout);
+        bool showPreview = layout is RouteLayout.Map or RouteLayout.Points;
+        _routeWorkflowLayout.SuspendLayout();
+        try
+        {
+            if (_routeSetupLayout is { } setup) setup.Visible = layout == RouteLayout.Inputs;
+            _routeOutputSection.Visible = layout == RouteLayout.Output;
+            if (layout == RouteLayout.Output) _refreshRouteExportSummary?.Invoke();
+            if (showPreview)
+            {
+                TabPage tab = layout == RouteLayout.Points ? _routePointsTab : _preferredMapTab;
+                if (_routeEditSection is null)
+                {
+                    _routeEditSection = BuildRouteEditSection(tab);
+                    _routeWorkflowLayout.Controls.Add(_routeEditSection, 0, 1);
+                    if (_pendingSortieRows is { } rows)
+                    {
+                        BindSortieRows(rows, _pendingSortieIndex);
+                        _pendingSortieRows = null;
+                    }
+                }
+                else
+                {
+                    _routeEditSection.Visible = true;
+                    SelectPreviewTab(tab);
+                }
+
+                if (tab == _routePointsTab)
+                    EnsurePointTable();
+            }
+            else if (_routeEditSection is not null)
+            {
+                _routeEditSection.Visible = false;
+            }
+            NormalizeLayout();
+        }
+        finally
+        {
+            _routeWorkflowLayout.ResumeLayout(true);
+        }
+
+        Control? target = layout switch
+        {
+            RouteLayout.Inputs => _routeSetupLayout,
+            RouteLayout.Output => _routeOutputSection,
+            _ => _routeEditSection
+        };
+        if (target is not null)
+            _routeContinuousHost?.ScrollControlIntoView(target);
+        if (_nativeRouteActive)
+            _nativeRouteScreen?.Refresh();
+    }
+
+    private void SelectPreviewTab(TabPage tab)
+    {
+        _selectedPreviewTab = tab;
+        EnsureMapContents(tab);
+        if (tab == _subdivisionPreviewTab && !_routePreviewTabs.TabPages.Contains(tab))
+            _routePreviewTabs.TabPages.Insert(2, tab);
+        _routePreviewTabs.SelectedTab = tab;
+    }
+
+    private void EnsureMapContents(TabPage tab)
+    {
+        if (tab.Controls.Count > 0)
+            return;
+
+        if (tab == _routeMapTab)
+        {
+            tab.Controls.Add(_routePreview);
+            if (LaunchSitePlanning.Enabled) tab.Controls.Add(BuildSiteEditorBar());
+        }
+        else if (tab == _routePartitionTab)
+            tab.Controls.Add(_routePartitionOverview);
+        else if (tab == _subdivisionPreviewTab)
+            tab.Controls.Add(_routeSubdivisionPreview);
+    }
+
+    private void EnsurePointTable()
+    {
+        if (_routePoints.Parent is not null)
+            return;
+        _routePointsTab.Controls.Add(_routePoints);
+        if (_pendingPointRows is { } rows)
+        {
+            BindPointRows(rows);
+            _pendingPointRows = null;
+        }
     }
 
     private void ApplySetupWidthProfile()
@@ -1815,40 +2037,47 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             ClientSize.Width /
             dpiScale;
 
-        bool stacked = logicalWidth < 1120;
-        Control[] groups = setup.Controls.Cast<Control>().ToArray();
+        int profile = logicalWidth < 1120 ? 0 : logicalWidth < 1500 ? 1 : 2;
+        if (_routeSetupWidthProfile == profile)
+            return;
+
+        bool stacked = profile == 0;
+        bool rearrange = _routeSetupWidthProfile < 0 || stacked != (_routeSetupWidthProfile == 0);
+        _routeSetupWidthProfile = profile;
+
         setup.SuspendLayout();
-        setup.ColumnCount = stacked ? 1 : 2;
-        setup.RowCount = stacked ? 2 : 1;
-        for (int i = 0; i < groups.Length; i++)
-            setup.SetCellPosition(groups[i], new TableLayoutPanelCellPosition(stacked ? 0 : i, stacked ? i : 0));
-        setup.RowStyles.Clear();
-        setup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        if (stacked) setup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        setup.ResumeLayout(true);
+        try
+        {
+            if (rearrange)
+            {
+                Control[] groups = setup.Controls.Cast<Control>().ToArray();
+                setup.ColumnCount = stacked ? 1 : 2;
+                setup.RowCount = stacked ? 2 : 1;
+                for (int i = 0; i < groups.Length; i++)
+                    setup.SetCellPosition(groups[i], new TableLayoutPanelCellPosition(stacked ? 0 : i, stacked ? i : 0));
+                setup.RowStyles.Clear();
+                setup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                if (stacked)
+                    setup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
 
-        float inputPercent;
-        if (logicalWidth < 1120)
-        {
-            inputPercent = 60f;
-        }
-        else if (logicalWidth < 1500)
-        {
-            inputPercent = 55f;
-        }
-        else
-        {
-            inputPercent = 50f;
-        }
+            float inputPercent;
+            if (profile == 0)
+                inputPercent = 60f;
+            else if (profile == 1)
+                inputPercent = 55f;
+            else
+                inputPercent = 50f;
 
-        setup.ColumnStyles[0].SizeType =
-            SizeType.Percent;
-        setup.ColumnStyles[0].Width =
-            stacked ? 100 : inputPercent;
-        setup.ColumnStyles[1].SizeType =
-            SizeType.Percent;
-        setup.ColumnStyles[1].Width =
-            stacked ? 0 : 100f - inputPercent;
+            setup.ColumnStyles[0].SizeType = SizeType.Percent;
+            setup.ColumnStyles[0].Width = stacked ? 100 : inputPercent;
+            setup.ColumnStyles[1].SizeType = SizeType.Percent;
+            setup.ColumnStyles[1].Width = stacked ? 0 : 100f - inputPercent;
+        }
+        finally
+        {
+            setup.ResumeLayout(true);
+        }
     }
 
     internal void NormalizeLayout()
@@ -1857,12 +2086,13 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 
         // Let the map use larger screens instead of keeping a fixed-height
         // editing strip. The continuous workflow remains scrollable on laptops.
-        if (_routeContinuousHost?.Controls.OfType<TableLayoutPanel>().FirstOrDefault() is { } workflow)
+        if (_routeContinuousHost is { } host)
         {
-            float scale = Math.Max(1f, DeviceDpi / 96f);
-            float height = Math.Max(440f * scale, _routeContinuousHost.ClientSize.Height * 0.60f);
-            if (Math.Abs(workflow.RowStyles[1].Height - height) > 1f)
-                workflow.RowStyles[1].Height = height;
+            float height = _routeLayout is RouteLayout.Map or RouteLayout.Points
+                ? Math.Max(LogicalToDeviceUnits(205), host.ClientSize.Height - host.Padding.Vertical)
+                : 0;
+            if (Math.Abs(_routeWorkflowLayout.RowStyles[1].Height - height) > 1f)
+                _routeWorkflowLayout.RowStyles[1].Height = height;
         }
 
         SplitContainer? splitter =

@@ -38,7 +38,7 @@ public sealed partial class MainForm
                 out string workareaPath,
                 out _))
         {
-            _coordinateWorkspace.SetProjectSourceSummary("项目成果：请选择已初始化项目和当前工区。");
+            _coordinateWorkspace.SetProjectSourceSummary("项目成果：请选择已初始化项目和当前工区。", showNotice: false);
             return;
         }
 
@@ -135,7 +135,7 @@ public sealed partial class MainForm
             }
         }
 
-        _coordinateWorkspace.SetProjectSourceSummary("项目成果：当前工区暂无可读取的坐标 CSV / 范围 KML。");
+        _coordinateWorkspace.SetProjectSourceSummary("项目成果：当前工区暂无可读取的坐标 CSV / 范围 KML。", showNotice: false);
     }
 
     private static string? FindLatestCoordinateProjectFile(
@@ -483,7 +483,7 @@ public sealed partial class MainForm
                 string zones = suggestion.PointMeridians.Count > 1
                     ? $"\r\n本批坐标跨越多个建议带：{string.Join("、", suggestion.PointMeridians.Select(x => $"{x:g}°"))}，建议值取经度中位数。"
                     : "";
-                DialogResult decision = MessageBox.Show(this,
+                DialogResult decision = NativeWpf.NativeSpatialDialog.Message(this,
                     $"工区中央经线为 {currentCm:g}°，实际经纬度的三度带建议值为 {suggestedCm:g}°，两者不一致。{zones}\r\n\r\n" +
                     "是：更新工区中央经线并重新计算本批坐标；已有航线和派生成果需重新计算、复核。\r\n" +
                     "否：保留工区自定义基准，按原值计算并显示差异。\r\n取消：停止本次转换。",
@@ -511,7 +511,7 @@ public sealed partial class MainForm
         {
             double initialCm = converted.CentralMeridian;
             string bands = converted.SuggestedMeridians.Count > 1 ? converted.Warning : "";
-            if (MessageBox.Show(this, $"{bands}本次坐标确定中央经线为 {initialCm:0.########}°。确认作为工区空间基准？确认后各界面复用；后续可在顶部修改。",
+            if (NativeWpf.NativeSpatialDialog.Message(this, $"{bands}本次坐标确定中央经线为 {initialCm:0.########}°。确认作为工区空间基准？确认后各界面复用；后续可在顶部修改。",
                     "首次确认工区中央经线", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             var confirmedReference = _workspace.ConfirmWorkareaMeridian(Root, CurrentWorkareaRelativePath, initialCm, "USER_COORDINATE_REFERENCE_CONFIRMED");
@@ -537,9 +537,6 @@ public sealed partial class MainForm
             $"已转换 {_lastCoordinateBatch.Results.Count} 个坐标点。" +
             (autoDetectedDms
                 ? "  已检测到 DMS 符号，输入格式已自动切换为“度分秒”。"
-                : "") +
-            (measuredAreaText.Length > 0
-                ? $"  测算面积：{measuredAreaText}。"
                 : "") +
             (string.IsNullOrWhiteSpace(_lastCoordinateBatch.Warning)
                 ? ""
@@ -796,7 +793,7 @@ public sealed partial class MainForm
 
             fileHistory.Prepare(dialog, current: _coordUploadedKmlTemplatePath);
 
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK)
                 throw new OperationCanceledException();
             filePath = dialog.FileName;
         }
@@ -1135,7 +1132,7 @@ public sealed partial class MainForm
 
         _coordinateRegistry.Register(Root, records);
         RefreshCoordinateRecords();
-        MessageBox.Show(this, $"已登记 {records.Count} 条坐标到 coordinates.json。", "坐标登记",
+        NativeWpf.NativeSpatialDialog.Message(this, $"已登记 {records.Count} 条坐标到 coordinates.json。", "坐标登记",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -1152,7 +1149,7 @@ public sealed partial class MainForm
                 Title = "导入坐标 CSV"
             };
             fileHistory.Prepare(dialog);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
             filePath = dialog.FileName;
         }
 
@@ -1176,7 +1173,7 @@ public sealed partial class MainForm
         if (rows.Count == 0)
             throw new InvalidDataException("CSV 中未识别到可登记坐标。");
 
-        if (MessageBox.Show(this,
+        if (NativeWpf.NativeSpatialDialog.Message(this,
             $"识别到 {rows.Count} 条坐标，是否登记到当前项目？",
             "坐标导入",
             MessageBoxButtons.YesNo,
@@ -1185,7 +1182,7 @@ public sealed partial class MainForm
 
         _coordinateRegistry.Register(Root, rows, values["source_artifact"]);
         RefreshCoordinateRecords();
-        MessageBox.Show(this, $"已登记 {rows.Count} 条坐标。", "坐标导入",
+        NativeWpf.NativeSpatialDialog.Message(this, $"已登记 {rows.Count} 条坐标。", "坐标导入",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
         fileHistory.InputSucceeded(filePath);
     }
@@ -1222,7 +1219,7 @@ public sealed partial class MainForm
             Notes = values["notes"]
         };
         _coordinateRegistry.RegisterCrs(Root, definition);
-        MessageBox.Show(this, $"CRS 已登记：{definition.Name}", "CRS",
+        NativeWpf.NativeSpatialDialog.Message(this, $"CRS 已登记：{definition.Name}", "CRS",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -1238,7 +1235,7 @@ public sealed partial class MainForm
                 Title = "选择 KML / GPX"
             };
             fileHistory.Prepare(open);
-            if (open.ShowDialog(this) != DialogResult.OK)
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(open, this) != DialogResult.OK)
                 return;
             filePath = open.FileName;
         }
@@ -1284,7 +1281,7 @@ public sealed partial class MainForm
         }
         else
         {
-            MessageBox.Show(
+            NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"转换完成：{UiText.Display(audit.Status)}\r\n" +
                 $"差异数：{audit.DifferenceCount}\r\n\r\n" +
@@ -1308,7 +1305,7 @@ public sealed partial class MainForm
                 Title = "选择 KML / GPX 进行快速结构审计"
             };
             fileHistory.Prepare(dialog);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
             filePath = dialog.FileName;
         }
 
@@ -1316,7 +1313,7 @@ public sealed partial class MainForm
             throw new InvalidDataException("请选择有效的 KML 或 GPX 文件。");
 
         var result = _coordinateRegistry.AuditSpatialFile(filePath);
-        MessageBox.Show(this,
+        NativeWpf.NativeSpatialDialog.Message(this,
             $"状态：{UiText.Display(result.Status)}\r\n几何/点数量：{result.GeometryCount}\r\n\r\n错误：\r\n{string.Join("\r\n", result.Errors)}\r\n\r\n提示：\r\n{string.Join("\r\n", result.Warnings)}",
             "空间文件审计", MessageBoxButtons.OK,
             result.Status == "PASSED" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -1431,7 +1428,7 @@ public sealed partial class MainForm
             ? "未知"
             : field.CoefficientSourceSha256;
 
-        MessageBox.Show(
+        NativeWpf.NativeSpatialDialog.Message(
             this,
             string.Join(
                 Environment.NewLine,
@@ -1487,14 +1484,14 @@ public sealed partial class MainForm
         };
         var fileHistory = FileInteractions.For(this, "igrf-configuration", global: true);
         fileHistory.Prepare(dialog);
-        if (dialog.ShowDialog(this) != DialogResult.OK)
+        if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK)
             return;
 
         IgrfConfigurationState state = _igrfConfiguration.UpdateFromFile(dialog.FileName);
         fileHistory.InputSucceeded(dialog.FileName);
         _igrfModelSet = null;
         _igrfModelSourcePath = null;
-        MessageBox.Show(
+        NativeWpf.NativeSpatialDialog.Message(
             this,
             $"IGRF 配置已更新并立即生效。\r\n\r\n历元：{state.EarliestEpochYear}–{state.LatestEpochYear}\r\nSHA-256：{state.Sha256}\r\n保存位置：{state.SourcePath}\r\n\r\n更新前的用户配置已保留为同目录 .previous 备份。",
             "程序配置已更新",
@@ -1504,7 +1501,7 @@ public sealed partial class MainForm
 
     private void RestoreEmbeddedIgrfConfiguration()
     {
-        if (MessageBox.Show(
+        if (NativeWpf.NativeSpatialDialog.Message(
                 this,
                 "恢复程序内置的 IGRF 系数基准？当前用户配置会改名保留，不会删除。",
                 "恢复内置 IGRF",
@@ -1515,7 +1512,7 @@ public sealed partial class MainForm
         IgrfConfigurationState state = _igrfConfiguration.RestoreEmbeddedBaseline();
         _igrfModelSet = null;
         _igrfModelSourcePath = null;
-        MessageBox.Show(
+        NativeWpf.NativeSpatialDialog.Message(
             this,
             $"已恢复内置 IGRF 基准（{state.EarliestEpochYear}–{state.LatestEpochYear}，SHA-256 {state.Sha256}）。原用户配置已保留为 .disabled 备份。",
             "已恢复内置配置",

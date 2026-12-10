@@ -1,10 +1,12 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MagOps.Core.Routes;
 using MagOps.Infrastructure.Storage;
 
-namespace MagOps.Infrastructure.Services;
-
 using System.Text.Json.Serialization;
+
+namespace MagOps.Infrastructure.Services;
 
 public sealed class RouteProjectService
 {
@@ -15,7 +17,7 @@ public sealed class RouteProjectService
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
 
-    public void Save(
+    public string Save(
         string path,
         RoutePlanResult plan,
         string outputDirectory,
@@ -23,15 +25,20 @@ public sealed class RouteProjectService
         string coordModeText,
         string startDirectionText,
         string partitionStartSideText,
-        RouteSubdivisionWorkspace? subdivisionWorkspace = null)
+        RouteSubdivisionWorkspace? subdivisionWorkspace = null,
+        string? expectedRevision = null)
     {
         string full = Path.GetFullPath(path);
         using var writeLock = WorkspaceFileLock.AcquireDirectory(Path.GetDirectoryName(full)!);
-        RouteProjectFile? previous = File.Exists(full) ? Load(full) : null;
+        var previousSnapshot = File.Exists(full) ? ReadSnapshot(full) : null;
+        if (expectedRevision is not null && previousSnapshot?.Revision != expectedRevision)
+            throw new InvalidOperationException("航线工程已被其他窗口修改，请重新打开后再保存。");
+        RouteProjectFile? previous = previousSnapshot?.Project;
         RouteIdentityService.EnsureReferences(plan.Sorties, previous?.Sorties);
         var project = new RouteProjectFile
         {
             AccessPlanning = plan.AccessPlanning,
+            ExtensionData = previous?.ExtensionData,
             CheckLines = plan.CheckLines.ToList(),
             DesignBasis = plan.DesignBasis,
             SchemaVersion = subdivisionWorkspace is null ? "magops-route-project-2" : "magops-route-project-3",
@@ -68,22 +75,82 @@ public sealed class RouteProjectService
         if (project.AccessPlanning is { } access) RouteAccessPlanner.Validate(access);
         RouteCheckLines.Validate(project.CheckLines);
         ValidateSubdivisionWorkspace(project);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        string staged = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(staged, JsonSerializer.Serialize(project, JsonOptions));
-            File.Move(staged, full, true);
-        }
-        finally
-        {
-            if (File.Exists(staged)) File.Delete(staged);
-        }
+        byte[] content = JsonSerializer.SerializeToUtf8Bytes(project, JsonOptions);
+        AtomicFileWriter.Write(full, stream => stream.Write(content));
+        return Convert.ToHexString(SHA256.HashData(content));
     }
 
-    public RouteProjectFile Load(string path)
+    public RouteProjectFile Load(string path) => ReadSnapshot(path).Project;
+
+    public void SaveIdentifiedLegacyCopy(string source, string target)
     {
-        string json = File.ReadAllText(path);
+        string path = Path.GetFullPath(target);
+        using var writeLock = WorkspaceFileLock.AcquireDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path)) throw new IOException("生成的航线版本已经存在。");
+        var project = Load(source);
+        if (project.SubdivisionWorkspace is not null)
+            throw new InvalidDataException("请在绘制航线中重存分区工程以核对测线身份。");
+        RouteIdentityService.EnsureReferences(project.Sorties);
+        if (project.AccessPlanning is { } access) RouteAccessPlanner.Validate(access);
+        RouteCheckLines.Validate(project.CheckLines);
+        AtomicFileWriter.Write(path, stream => JsonSerializer.Serialize(stream, project, JsonOptions));
+    }
+
+    public RouteProjectSnapshot ReadSnapshot(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        return ReadSnapshot(stream);
+    }
+
+    private static RouteProjectSnapshot ReadSnapshot(Stream stream)
+    {
+        string revision = Convert.ToHexString(SHA256.HashData(stream));
+        stream.Position = 0;
+        using var reader = new StreamReader(stream);
+        string json = reader.ReadToEnd();
+        return new(Parse(json), revision);
+    }
+
+    public RouteProjectSnapshot UpdateCheckLines(string path, string expectedRevision, IReadOnlyList<RouteCheckLine> lines)
+    {
+        string full = Path.GetFullPath(path);
+        using var writeLock = WorkspaceFileLock.AcquireDirectory(Path.GetDirectoryName(full)!);
+        string json;
+        using (var stream = File.OpenRead(full))
+        {
+            string revision = Convert.ToHexString(SHA256.HashData(stream));
+            if (revision != expectedRevision)
+                throw new InvalidOperationException("航线工程已被其他窗口修改，请重新读取后再保存。");
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            json = reader.ReadToEnd();
+        }
+        var document = JsonNode.Parse(json, new JsonNodeOptions { PropertyNameCaseInsensitive = true })!.AsObject();
+
+        void Update(JsonObject plan)
+        {
+            var existing = plan["CheckLines"]?.Deserialize<List<RouteCheckLine>>(JsonOptions) ?? [];
+            var localIds = existing.Select(line => line.Id).ToHashSet();
+            string key = plan.Select(property => property.Key)
+                .FirstOrDefault(name => name.Equals("CheckLines", StringComparison.OrdinalIgnoreCase)) ?? "CheckLines";
+            plan[key] = JsonSerializer.SerializeToNode(lines.Where(line => line.Design is not null || localIds.Contains(line.Id)), JsonOptions);
+        }
+
+        Update(document);
+        if (document["subdivision_workspace"]?["Partitions"] is JsonArray partitions)
+        {
+            foreach (var partition in partitions)
+                if (partition?["Plan"] is JsonObject plan) Update(plan);
+        }
+        string updatedJson = document.ToJsonString(JsonOptions);
+        var project = Parse(updatedJson);
+        byte[] updatedBytes = System.Text.Encoding.UTF8.GetBytes(updatedJson);
+        AtomicFileWriter.Write(full, output => output.Write(updatedBytes));
+        return new(project, Convert.ToHexString(SHA256.HashData(updatedBytes)));
+    }
+
+    private static RouteProjectFile Parse(string json)
+    {
         RouteProjectFile project = JsonSerializer.Deserialize<RouteProjectFile>(json, JsonOptions)
             ?? throw new InvalidDataException("航线工程 JSON 无效。");
         if (project.SchemaVersion is not "magops-route-project-1" and not "magops-route-project-2" and not "magops-route-project-3")
@@ -171,3 +238,5 @@ public sealed class RouteProjectService
         Points = source.Points.Select(p => p.Clone()).ToList()
     };
 }
+
+public sealed record RouteProjectSnapshot(RouteProjectFile Project, string Revision);

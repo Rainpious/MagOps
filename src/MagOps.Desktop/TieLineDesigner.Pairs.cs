@@ -30,18 +30,6 @@ internal sealed partial class TieLineDesigner
 
     private void BuildPairTools(FlowLayoutPanel bar, FlowLayoutPanel advanced)
     {
-        void Field(string title, Control c)
-        {
-            bar.Controls.Add(new Label { Text = title, AutoSize = true, Margin = new(4, 8, 0, 0) });
-            bar.Controls.Add(c);
-        }
-        KeyPreview = true;
-        KeyDown += (_, e) =>
-        {
-            if (e.KeyCode != Keys.Escape || (pick == Pick.None && dragOrigin == null)) return;
-            pick = Pick.None; dragOrigin = dragPoint = null; map.Capture = false; map.Cursor = Cursors.Default;
-            e.Handled = e.SuppressKeyPress = true; UpdatePreview();
-        };
         groupCount.DecimalPlaces = 0;
         var centered = context.LastCenteredBatch(lines);
         if (centered.Length > 0) groupCount.Value = centered.Select(l => l.Design!.Layout!.BatchId).Distinct().Count();
@@ -54,17 +42,32 @@ internal sealed partial class TieLineDesigner
             azimuth.Enabled = !perpendicular.Checked;
             if (perpendicular.Checked) azimuth.Value = (decimal)context.Bearing;
         };
-        bar.Controls.Add(perpendicular);
+        advanced.Controls.Add(perpendicular);
         azimuth.Enabled = !perpendicular.Checked;
-        Field("切割方位 °", azimuth); Field("组数（每组两条）", groupCount); Field("组内线距 m", pairDistance);
+        AddField(advanced, "切割方位 °", azimuth);
+        AddField(bar, "组数（每组两条）", groupCount);
+        AddField(bar, "组内线距 m", pairDistance);
         centerPair.Click += (_, _) => TryEdit(() => CreateGroups(null));
         bar.Controls.Add(centerPair);
         AddTool(bar, "点图布设", () => Arm(Pick.Create));
-        AddTool(bar, "定位选中线", () => Arm(Pick.Anchor));
-        AddTool(bar, "第二点定间距", () => Arm(Pick.Second));
-        AddTool(bar, "应用组内线距", () => { var (a, _, gap) = Selection(); MovePair(a, a.Design!.Approach.End, Math.CopySign((double)pairDistance.Value,gap)); });
-        AddTool(bar, "翻到另一侧", () => { var (a, _, gap) = Selection(); MovePair(a, a.Design!.Approach.End, -gap); });
-        AddTool(bar, "高级设置", () => { advancedOpen = advanced.Visible = !advancedOpen; UpdatePreview(); });
+        AddTool(advanced, "定位选中线", () => Arm(Pick.Anchor));
+        AddTool(advanced, "第二点定间距", () => Arm(Pick.Second));
+        AddTool(advanced, "应用组内线距", () => { var (a, _, gap) = Selection(); MovePair(a, a.Design!.Approach.End, Math.CopySign((double)pairDistance.Value,gap)); });
+        AddTool(advanced, "翻到另一侧", () => { var (a, _, gap) = Selection(); MovePair(a, a.Design!.Approach.End, -gap); });
+        var more = new Button { Text = "更多布设选项…", AutoSize = true };
+        void SetAdvanced(bool visible)
+        {
+            advancedOpen = visible;
+            advanced.Visible = visible;
+            more.Text = visible ? "收起布设选项" : "更多布设选项…";
+            UpdatePreview();
+        }
+        more.Click += (_, _) => SetAdvanced(!advancedOpen);
+        revealAdvanced = () => SetAdvanced(true);
+        bar.Controls.Add(more);
+        groupCount.AccessibleName = "切割线组数，每组两条";
+        pairDistance.AccessibleName = "组内线距，米";
+        azimuth.AccessibleName = "切割线方位角，度";
         AddTool(advanced, "恢复规范建议线距", () => pairDistance.Value = spacing.Value * (standard.SelectedIndex == 1 ? 20 : 10));
         AddTool(advanced, "用 E/N 定位选中线", () => { var (a, _, gap) = Selection(); MovePair(a, new((double)east.Value,(double)north.Value), gap); });
     }
@@ -132,7 +135,7 @@ internal sealed partial class TieLineDesigner
         var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true };
         actions.Controls.Add(cancel); dialog.CancelButton = dialog.AcceptButton = cancel;
         panel.Controls.Add(actions, 0, 2); dialog.Controls.Add(panel);
-        return dialog.ShowDialog(this);
+        return NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this);
     }
 
     private (RouteCheckLine Anchor, RouteCheckLine Other, double Gap) Selection()
@@ -179,7 +182,8 @@ internal sealed partial class TieLineDesigner
         if (lines.Count == 0) return "先选组数和组内线距，点击“居中布设”；要指定首线位置，点击“点图布设”后在地图上点一下。";
         decimal min = spacing.Value * (standard.SelectedIndex == 1 ? 10 : 5);
         decimal max = spacing.Value * (standard.SelectedIndex == 1 ? 30 : 15);
-        string label = $"主测线距 {spacing.Value:0.##} m · 一般切割线距 {min:0.##}～{max:0.##} m";
+        string orientation = perpendicular.Checked ? "垂直正式测线" : $"切割方位 {azimuth.Value:0.##}°";
+        string label = $"{orientation} · 主测线距 {spacing.Value:0.##} m · 一般切割线距 {min:0.##}～{max:0.##} m";
         if (list.SelectedIndex < 0 || list.SelectedIndex >= lines.Count) return label;
         var a = lines[list.SelectedIndex]; var pair = context.PairMembers(lines, a);
         if (pair.Length != 2) return label;
@@ -187,8 +191,8 @@ internal sealed partial class TieLineDesigner
         double gap = Math.Abs(Offset(a, other.Design!.Approach.End));
         var neighbors = lines.Except(pair).Where(l => l.Design?.Version == context.Version &&
             Math.Abs(Offset(a,l.Design.Departure.Start)-Offset(a,l.Design.Approach.End)) < .01).ToArray();
-        string nearby = neighbors.Length == 0 ? "" : $" · 最近组外线距 {neighbors.Min(l=>pair.Min(m=>Math.Abs(Offset(m,l.Design!.Approach.End)))):0.##} m";
-        return $"{pair[0].Name} / {pair[1].Name} · 组内 {gap:0.##} m{nearby} · 拖中心菱形平移　{label}";
+        string nearby = neighbors.Length == 0 ? "" : $" · 最近组外距 {neighbors.Min(l=>pair.Min(m=>Math.Abs(Offset(m,l.Design!.Approach.End)))):0.##} m";
+        return $"{pair[0].Name} / {pair[1].Name} · 组内 {gap:0.##} m{nearby} · {label}";
     }
 
     private P MapPoint(Point pixel) => new(xmin + pixel.X / scale, ymax - pixel.Y / scale);
@@ -216,8 +220,13 @@ internal sealed partial class TieLineDesigner
             if (pair.Length == 2)
             {
                 var c = Center(pair);
-                if (Math.Pow((p.X-c.X)*scale,2)+Math.Pow((p.Y-c.Y)*scale,2) <= Math.Pow(10 * map.DeviceDpi / 96d, 2))
-                { dragOrigin = dragPoint = p; map.Capture = true; map.Cursor = Cursors.SizeAll; return true; }
+                if (Math.Pow((p.X-c.X)*scale,2)+Math.Pow((p.Y-c.Y)*scale,2) <= Math.Pow(10 * Unit, 2))
+                {
+                    dragOrigin = dragPoint = p;
+                    if (wpfMapUnit is null) map.Capture = true;
+                    map.Cursor = Cursors.SizeAll;
+                    return true;
+                }
             }
         }
         if (advanced && twoPoints.Checked) return false;

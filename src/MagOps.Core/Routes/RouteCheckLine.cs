@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MagOps.Core.Routes;
 
 /// <summary>Design-only check catalog, deliberately separate from ordinary production tasks and geometric cuts.</summary>
@@ -9,7 +11,12 @@ public sealed record RouteCheckLine(string Id, string Kind, string Name, string 
     public double CentralMeridian { get; init; }
 }
 
-public sealed record RouteDesignBasis(double GridAzimuthDegrees, string Source, double? DailyCapacityKm = null);
+public sealed record RouteDesignBasis(double GridAzimuthDegrees, string Source, double? DailyCapacityKm = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? SurveySpacingM { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? InitialLineNumber { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? LineNumberIncrement { get; init; }
+}
 
 public static class RouteCheckLines
 {

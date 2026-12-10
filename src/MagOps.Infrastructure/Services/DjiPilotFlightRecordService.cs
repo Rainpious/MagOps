@@ -619,6 +619,26 @@ public sealed class DjiPilotFlightRecordService
             duplicates);
     }
 
+    public static void ApplyDailySummary(
+        FieldDailyProgressRecord record,
+        DjiDailyFlightSummary summary)
+    {
+        record.DjiFlightCount =
+            summary.FlightCount;
+        record.DjiFlightDistanceKm =
+            summary.TotalDistanceKm;
+        record.DjiFlightDurationSeconds =
+            summary.TotalDurationSeconds;
+        record.DjiMagMatchedFlightCount =
+            summary.MagneticMatchedFlightCount;
+        record.DjiFlightTimeRangeBeijing =
+            summary.BeijingTimeRange;
+        record.DjiFlightSessionIds =
+            summary.Sessions
+                .Select(x => x.SessionId)
+                .ToList();
+    }
+
     public DjiDailyFlightSummary BuildDailySummary(
         string root,
         string workareaPath,

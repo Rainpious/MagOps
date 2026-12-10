@@ -382,85 +382,61 @@ public sealed class FieldMagDataService
         string cacheDirectory,
         out FieldMagCachedAnalysisRestoreResult result)
     {
-        result = default!;
-        if (string.IsNullOrWhiteSpace(sourceDirectory) ||
-            string.IsNullOrWhiteSpace(cacheDirectory))
-        {
-            return false;
-        }
+        result = RestoreIncrementalAnalysis(sourceDirectory, cacheDirectory, asynchronous: false)
+            .GetAwaiter().GetResult()!;
+        return result is not null;
+    }
 
-        string sourceRoot;
-        string cacheRoot;
-        try
-        {
-            sourceRoot = Path.GetFullPath(sourceDirectory);
-            cacheRoot = Path.GetFullPath(cacheDirectory);
-        }
-        catch
-        {
-            return false;
-        }
+    public static Task<FieldMagCachedAnalysisRestoreResult?> RestoreIncrementalAnalysisAsync(
+        string sourceDirectory,
+        string cacheDirectory,
+        CancellationToken cancellationToken = default) =>
+        RestoreIncrementalAnalysis(sourceDirectory, cacheDirectory, asynchronous: true, cancellationToken);
 
-        if (!Directory.Exists(sourceRoot) ||
-            !TryReadIncrementalCacheSummary(
-                cacheRoot,
-                out FieldMagIncrementalCacheSummary summary))
-        {
-            return false;
-        }
-
-        string path = Path.Combine(
-            cacheRoot,
-            IncrementalAnalysisSnapshotFileName);
-        if (!File.Exists(path))
-            return false;
+    private static async Task<FieldMagCachedAnalysisRestoreResult?> RestoreIncrementalAnalysis(
+        string sourceDirectory,
+        string cacheDirectory,
+        bool asynchronous,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(sourceDirectory) || string.IsNullOrWhiteSpace(cacheDirectory))
+            return null;
 
         try
         {
-            FieldMagAnalysisSnapshotDocument? snapshot;
-            using (FileStream stream =
-                File.OpenRead(path))
-            using (var gzip =
-                new GZipStream(
-                    stream,
-                    CompressionMode.Decompress))
-            {
-                snapshot =
-                    JsonSerializer.Deserialize<FieldMagAnalysisSnapshotDocument>(
-                        gzip,
-                        CacheJsonOptions);
-            }
+            string sourceRoot = Path.GetFullPath(sourceDirectory);
+            string cacheRoot = Path.GetFullPath(cacheDirectory);
+            if (!Directory.Exists(sourceRoot) ||
+                !TryReadIncrementalCacheSummary(cacheRoot, out FieldMagIncrementalCacheSummary summary))
+                return null;
+
+            string path = Path.Combine(cacheRoot, IncrementalAnalysisSnapshotFileName);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 4096, asynchronous);
+            using var gzip = new GZipStream(stream, CompressionMode.Decompress);
+            FieldMagAnalysisSnapshotDocument? snapshot = asynchronous
+                ? await JsonSerializer.DeserializeAsync<FieldMagAnalysisSnapshotDocument>(
+                    gzip, CacheJsonOptions, cancellationToken).ConfigureAwait(false)
+                : JsonSerializer.Deserialize<FieldMagAnalysisSnapshotDocument>(gzip, CacheJsonOptions);
 
             if (snapshot is null ||
-                !snapshot.SchemaVersion.Equals(
-                    IncrementalCacheSchemaVersion,
-                    StringComparison.Ordinal) ||
-                !snapshot.ParserVersion.Equals(
-                    IncrementalCacheParserVersion,
-                    StringComparison.Ordinal) ||
-                !snapshot.Analysis.Fingerprint.Equals(
-                    summary.Fingerprint,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+                snapshot.SchemaVersion != IncrementalCacheSchemaVersion ||
+                snapshot.ParserVersion != IncrementalCacheParserVersion ||
+                !string.Equals(snapshot.Analysis.Fingerprint, summary.Fingerprint, StringComparison.OrdinalIgnoreCase))
+                return null;
 
-            FieldMagFolderAnalysis analysis =
-                RebaseCachedAnalysis(
-                    snapshot.Analysis,
-                    snapshot.SourceDirectory,
-                    sourceRoot);
-            result =
-                new FieldMagCachedAnalysisRestoreResult(
-                    analysis,
-                    summary,
-                    snapshot.SourceSnapshotKey,
-                    snapshot.UpdatedAtUtc);
-            return true;
+            cancellationToken.ThrowIfCancellationRequested();
+            FieldMagFolderAnalysis analysis = RebaseCachedAnalysis(snapshot.Analysis, snapshot.SourceDirectory, sourceRoot);
+            return new(analysis, summary, snapshot.SourceSnapshotKey, snapshot.UpdatedAtUtc);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
-            return false;
+            return null;
         }
     }
 
@@ -878,40 +854,64 @@ public sealed class FieldMagDataService
         FieldMagFolderAnalysis analysis, TimeZoneInfo? timeZone = null)
     {
         timeZone ??= TimeZoneInfo.FindSystemTimeZoneById(analysis.ProjectTimeZoneId);
-        DateTime[] dates = analysis.UavSamples
-            .Select(x => ProjectTime.Date(x.TimestampUtc, timeZone))
-            .Concat(analysis.BaseSamples.Select(x => ProjectTime.Date(x.TimestampUtc, timeZone)))
-            .Distinct()
-            .OrderBy(x => x)
-            .ToArray();
-
-        var result = new List<FieldMagBeijingDateSummary>(dates.Length);
-        foreach (DateTime date in dates)
+        var days = new Dictionary<DateTime, ProjectDateTotals>();
+        ProjectDateTotals GetDay(DateTimeOffset stamp)
         {
-            List<UavMagCanonicalSample> uav = analysis.UavSamples
-                .Where(x => ProjectTime.Date(x.TimestampUtc, timeZone) == date)
-                .ToList();
-            List<Gsm19TCanonicalSample> baseRows = analysis.BaseSamples
-                .Where(x => ProjectTime.Date(x.TimestampUtc, timeZone) == date)
-                .ToList();
-            List<DateTimeOffset> stamps = uav.Select(x => x.TimestampUtc)
-                .Concat(baseRows.Select(x => x.TimestampUtc))
-                .OrderBy(x => x)
-                .ToList();
-
-            result.Add(new FieldMagBeijingDateSummary(
-                date,
-                uav.Select(x => x.SourceFile).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                uav.Count,
-                baseRows.Select(x => x.SourceFile).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                baseRows.Count,
-                uav.Count(x => x.QualityFlags.Count > 0) +
-                    baseRows.Count(x => x.QualityFlags.Count > 0),
-                stamps.Count == 0 ? null : stamps[0],
-                stamps.Count == 0 ? null : stamps[^1]));
+            DateTime date = ProjectTime.Date(stamp, timeZone);
+            if (!days.TryGetValue(date, out ProjectDateTotals? totals))
+            {
+                totals = new ProjectDateTotals();
+                days.Add(date, totals);
+            }
+            return totals;
         }
 
-        return result;
+        foreach (UavMagCanonicalSample row in analysis.UavSamples)
+        {
+            ProjectDateTotals day = GetDay(row.TimestampUtc);
+            day.UavFiles.Add(row.SourceFile);
+            day.UavRecordCount++;
+            day.AddRecord(row.TimestampUtc, row.QualityFlags.Count > 0);
+        }
+        foreach (Gsm19TCanonicalSample row in analysis.BaseSamples)
+        {
+            ProjectDateTotals day = GetDay(row.TimestampUtc);
+            day.BaseFiles.Add(row.SourceFile);
+            day.BaseRecordCount++;
+            day.AddRecord(row.TimestampUtc, row.QualityFlags.Count > 0);
+        }
+
+        return days.OrderBy(x => x.Key)
+            .Select(x => new FieldMagBeijingDateSummary(
+                x.Key,
+                x.Value.UavFiles.Count,
+                x.Value.UavRecordCount,
+                x.Value.BaseFiles.Count,
+                x.Value.BaseRecordCount,
+                x.Value.FlaggedRecordCount,
+                x.Value.FirstTimeUtc,
+                x.Value.LastTimeUtc))
+            .ToList();
+    }
+
+    private sealed class ProjectDateTotals
+    {
+        public HashSet<string> UavFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> BaseFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int UavRecordCount { get; set; }
+        public int BaseRecordCount { get; set; }
+        public int FlaggedRecordCount { get; private set; }
+        public DateTimeOffset? FirstTimeUtc { get; private set; }
+        public DateTimeOffset? LastTimeUtc { get; private set; }
+
+        public void AddRecord(DateTimeOffset stamp, bool flagged)
+        {
+            if (flagged) FlaggedRecordCount++;
+            if (FirstTimeUtc is null || stamp < FirstTimeUtc.Value)
+                FirstTimeUtc = stamp;
+            if (LastTimeUtc is null || stamp >= LastTimeUtc.Value)
+                LastTimeUtc = stamp;
+        }
     }
 
     public static FieldMagFolderAnalysis SliceByBeijingDate(
@@ -1953,7 +1953,7 @@ public sealed class FieldMagDataService
             using (var gzip =
                 new GZipStream(
                     stream,
-                    CompressionLevel.SmallestSize))
+                    CompressionLevel.Optimal))
             {
                 JsonSerializer.Serialize(
                     gzip,
@@ -2144,7 +2144,7 @@ public sealed class FieldMagDataService
             using (var gzip =
                 new GZipStream(
                     stream,
-                    CompressionLevel.SmallestSize))
+                    CompressionLevel.Optimal))
             {
                 JsonSerializer.Serialize(
                     gzip,

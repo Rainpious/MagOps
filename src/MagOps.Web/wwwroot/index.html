@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagOps 工作台</title>
+<link rel="stylesheet" href="/project-workspace.css">
+<link rel="stylesheet" href="/project-management.css">
+<link rel="stylesheet" href="/spatial-departure.css">
+<link rel="stylesheet" href="/field-workspace.css">
+<link rel="stylesheet" href="/processing-workspace.css">
+<link rel="stylesheet" href="/workflow-guide.css">
+<link rel="stylesheet" href="/oasis-workspace.css">
+<style>
+:root {
+  color-scheme: light;
+  --ink: #1a302b;
+  --soft: #53675e;
+  --surface: #f2f5f1;
+  --paper: #fcfdfa;
+  --line: #d8e3da;
+  --accent: #17644f;
+  --accent-dark: #0e503e;
+  --wash: #e6f1e9;
+  --nav: #16342e;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--surface); min-width: 330px; font-size: 14px; }
+button, input, select { font: inherit; }
+button, summary { cursor: pointer; }
+:focus-visible { outline: 2px solid #498a74; outline-offset: 2px; }
+[hidden] { display: none !important; }
+p, h1, h2, h3 { margin: 0; }
+.shell { --side: 191px; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
+.rail { display: flex; flex-direction: column; background: var(--nav); padding: 0 13px 16px; color: white; }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 73px; margin: 0 5px 17px; border-bottom: 1px solid #315149; }
+.brand-mark { position: relative; width: 33px; height: 33px; flex: none; background: #c7e8d7; border-radius: 9px; }
+.brand-mark::before { content: ""; position: absolute; inset: 7px 7px 8px; background: #234c40; clip-path: polygon(0 89%, 34% 35%, 50% 61%, 67% 6%, 100% 89%, 87% 89%, 67% 34%, 50% 82%, 34% 58%, 13% 89%); }
+.brand-mark::after { content: ""; position: absolute; left: 10px; top: 22px; width: 13px; height: 2px; background: #234c40; border-radius: 1px; }
+.brand strong { letter-spacing: -.6px; font-size: 21px; font-weight: 670; white-space: nowrap; }
+.nav { display: grid; gap: 5px; }
+.nav-btn { display: flex; align-items: center; gap: 11px; padding: 0 11px; min-height: 42px; border: 0; background: none; color: #c5d9cd; border-radius: 8px; text-align: left; white-space: nowrap; }
+.nav-btn:hover { background: #20453b; color: white; }
+.nav-btn[aria-current="page"] { background: #30584b; color: #f5fff8; font-weight: 650; }
+.icon { font: normal 16px "Segoe MDL2 Assets", "Segoe UI Symbol", sans-serif; line-height: 1; }
+.nav-btn .icon { width: 19px; text-align: center; flex: none; color: #b5d7c6; }
+.rail-foot { margin: auto 5px 0; padding-top: 12px; border-top: 1px solid #315149; }
+.rail-foot .nav-btn { width: 100%; font-size: 12px; min-height: 35px; padding-inline: 5px; }
+.frame { min-width: 0; }
+.top { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 25px; background: #fbfcfa; border-bottom: 1px solid var(--line); }
+.context { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.context + .context { border-left: 1px solid var(--line); padding-left: 13px; }
+.top-label, .office-note { font-size: 12px; color: var(--soft); }
+.office-note { margin-left: auto; white-space: nowrap; }
+.office-note::before { content: ""; display: inline-block; width: 6px; height: 6px; background: #719b85; border-radius: 50%; margin: 0 6px 2px 0; }
+.work { width: min(100%, 1560px); margin: 0 auto; padding: 22px 26px 20px; }
+.breadcrumbs { display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 12px; margin-bottom: 10px; }
+.link, .crumb { padding: 0; border: 0; color: var(--accent-dark); background: none; text-align: left; }
+.link:hover, .crumb:hover { text-decoration: underline; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 18px; }
+h1 { font-size: clamp(27px, 2.35vw, 35px); line-height: 1.18; font-weight: 670; letter-spacing: -.45px; }
+.head-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.button { border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px; min-height: 36px; color: var(--ink); background: #fff; font-weight: 560; white-space: nowrap; }
+.button:hover { border-color: #7eaa97; background: #f6faf6; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: white; padding-inline: 15px; }
+.button.primary:hover { background: var(--accent-dark); }
+.button:disabled { opacity: .48; cursor: default; }
+.status { color: var(--soft); white-space: nowrap; font-size: 12px; }
+.status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #68877a; margin: 0 6px 2px 0; }
+.status[data-kind="draft"]::before { background: #bb833d; }
+.status[data-kind="saved"]::before { background: #338663; }
+.strip { min-height: 45px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; margin-bottom: 13px; padding: 7px 13px; }
+.metrics { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.metric { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; color: var(--soft); font-size: 12px; }
+.metric strong { color: var(--ink); font-size: 13px; }
+.metric + .metric { padding-left: 13px; border-left: 1px solid var(--line); }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(275px, 26vw, 310px); align-items: start; gap: 13px; }
+.card { min-width: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); }
+.map-card { overflow: hidden; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; padding: 0 13px; }
+.card-head h2 { font-size: 16px; font-weight: 650; }
+.tiny, .soft { color: var(--soft); font-size: 12px; line-height: 1.5; }
+.tiny { font-size: 11px; }
+.map-shell { position: relative; height: clamp(345px, calc(100dvh - 337px), 660px); background: #e9eee3; border-block: 1px solid var(--line); }
+#map { display: block; width: 100%; height: 100%; }
+.map-shell.is-placing #map { cursor: crosshair; }
+.map-hint { position: absolute; top: 11px; left: 51px; max-width: calc(100% - 106px); padding: 6px 9px; background: #fffdf2; color: #62512d; border: 1px solid #e5d9b7; border-radius: 7px; font-size: 12px; }
+.map-tools { position: absolute; top: 11px; right: 11px; display: grid; gap: 5px; }
+.tool-btn { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #cbdacf; border-radius: 7px; background: #fcfdfb; color: #284b3e; font-size: 18px; }
+.tool-btn:hover { background: var(--wash); }
+#layers[aria-expanded="true"] { font-weight: 650; }
+.map-legend { min-height: 39px; display: flex; align-items: center; gap: 14px; padding: 8px 13px; flex-wrap: wrap; color: var(--soft); font-size: 11px; }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend-line { display: inline-block; width: 16px; border-top: 2px solid #456057; }
+.legend-line.survey { border-color: #91a59a; border-top-width: 1px; }
+.legend-line.current { border-color: #087258; border-top-width: 3px; }
+.legend-line.linked { border-color: #a54e7b; border-top-style: dashed; }
+.layers-pop { position: absolute; z-index: 2; top: 7px; right: 50px; background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 9px; box-shadow: 0 6px 18px #173e2c15; }
+.layers-pop label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
+.aside { display: grid; gap: 10px; }
+.sortie-card .card-head { min-height: 42px; }
+.sorties { display: grid; gap: 6px; padding: 0 10px 10px; }
+.sortie { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 40px; padding: 7px 9px; border-radius: 8px; border: 1px solid #e2e9e2; text-align: left; color: var(--ink); background: #f4f7f3; }
+.sortie:hover { border-color: #a1bbad; }
+.sortie[aria-pressed="true"] { border-color: #91b5a5; background: var(--wash); }
+.sortie strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.sortie-pair { font-size: 11px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sortie-distance { white-space: nowrap; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.empty { padding: 3px 13px 13px; color: var(--soft); font-size: 13px; line-height: 1.65; }
+.details { padding: 12px 13px 11px; }
+.details-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.details h2 { font-size: 15px; font-weight: 650; }
+.quiet-id { color: var(--accent); font-size: 12px; font-weight: 630; white-space: nowrap; }
+.steps { display: grid; gap: 5px; padding: 0; margin: 0 0 7px; list-style: none; }
+.step { display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 5px; align-items: center; min-height: 21px; font-size: 12px; }
+.step-number { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #eaf1e9; color: var(--accent-dark); font-size: 10px; }
+.step-length { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.connector .step-number { background: #f4eaf0; color: #8c4770; }
+.kv { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; font-size: 12px; }
+.steps + .kv { border-top: 1px solid var(--line); }
+.kv strong { color: var(--accent-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.detail-extra { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 6px; }
+.detail-extra summary { color: var(--soft); font-size: 12px; padding: 3px 0; }
+.detail-extra .link { margin: 4px 10px 3px 0; font-size: 12px; }
+.line-pick { display: flex; gap: 5px; flex-wrap: wrap; padding: 4px 0; }
+.line-pick .button { min-height: 30px; font-size: 11px; padding: 4px 8px; }
+.result-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 6px 0; font-size: 12px; color: var(--soft); }
+.result-row .link { flex: none; }
+dialog { width: min(calc(100% - 26px), 410px); padding: 18px; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--paper); box-shadow: 0 14px 70px #18332948; }
+dialog::backdrop { background: #172d2450; }
+.dialog-head { display: flex; justify-content: space-between; align-items: start; gap: 11px; margin-bottom: 8px; }
+.dialog-head h2 { font-size: 20px; }
+.modal-x { border: 0; background: none; font-size: 22px; line-height: 1; padding: 0 4px 2px; color: var(--soft); }
+.dialog-message { color: var(--soft); font-size: 13px; line-height: 1.6; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 10px 0; }
+.field-grid label { display: grid; gap: 4px; font-size: 12px; color: var(--soft); }
+.field-grid input, .field-grid select { width: 100%; height: 34px; padding: 5px 7px; border: 1px solid #b9ccc0; border-radius: 6px; background: white; color: var(--ink); }
+.field-grid .wide { grid-column: 1 / -1; }
+.dialog-actions { margin-top: 12px; display: flex; justify-content: end; gap: 7px; flex-wrap: wrap; }
+.modal-footer { margin-top: 5px; color: var(--soft); font-size: 12px; line-height: 1.6; }
+.export-pick { display: grid; gap: 5px; margin-top: 8px; }
+.export-pick label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 8px; gap: 8px; border: 1px solid var(--line); border-radius: 7px; }
+.export-pick input { accent-color: var(--accent); }
+@media (max-width: 1080px) {
+  .shell { --side: 63px; }
+  .rail { padding-inline: 8px; }
+  .brand { margin-inline: 2px; justify-content: center; }
+  .brand strong, .nav-label { display: none; }
+  .nav-btn, .rail-foot .nav-btn { justify-content: center; padding-inline: 4px; }
+  .top, .work { padding-inline: 16px; }
+  .workspace { grid-template-columns: minmax(0, 1fr) clamp(214px, 28vw, 274px); gap: 10px; }
+  .map-legend { gap: 9px; }
+}
+@media (max-width: 680px) {
+  .shell { --side: 48px; }
+  .rail { padding-inline: 5px; }
+  .brand-mark { width: 29px; height: 29px; }
+  .brand-mark::after { top: 20px; left: 8px; }
+  .top { height: 49px; gap: 7px; padding-inline: 9px; }
+  .context { gap: 4px; }
+  .context + .context { padding-left: 6px; }
+  .office-note, .top-label { font-size: 10px; }
+  .work { padding: 13px 9px; }
+  .page-head { align-items: start; flex-wrap: wrap; margin-bottom: 11px; }
+  h1 { font-size: 25px; }
+  .workspace { grid-template-columns: 1fr; }
+  .map-shell { height: 320px; }
+  .metric + .metric { padding-left: 0; border: 0; }
+  .metrics { gap: 6px; }
+  .strip { align-items: start; }
+}
+
+.context strong { max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }
+#boundary-name { max-width: 22vw; overflow: hidden; text-overflow: ellipsis; }
+#layout { flex: none; }
+.legend-line.other { border-color: #537c99; }
+.legend-line.linked { border-color: #8d5591; }
+.notice { border: 1px solid #e3cbaa; background: #fff9ed; color: #624827; border-radius: 8px; margin: 0 0 12px; padding: 7px 11px; font-size: 13px; overflow-wrap: anywhere; }
+.sorties { max-height: 193px; overflow: auto; }
+#map { touch-action: none; }
+#result { align-items: flex-start; flex-wrap: wrap; overflow-wrap: anywhere; }
+#result p { flex-basis: 100%; }
+.export-pick { max-height: 38vh; overflow: auto; }
+.dialog-error { display: block; margin-block: 9px; color: #862c1e; }
+.form-options { display: grid; gap: 8px; margin-block: 12px; }
+.form-options label { display: grid; gap: 4px; font-size: 13px; }
+.form-options input[type="number"] { min-height: 34px; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font: inherit; }
+.form-options .choice { display: flex; align-items: baseline; gap: 6px; }
+.dialog-actions { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 680px) {
+  #boundary-name { max-width: 40vw; }
+  .office-note { display: none; }
+  .sorties { max-height: 200px; }
+}
+
+.switch-frontend { white-space: nowrap; margin-left: auto; flex: none; }
+.link:disabled { color: var(--soft); cursor: default; text-decoration: none; }
+#project-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.breadcrumbs > :first-child { flex: none; }
+.map-hint .link, .notice .link { margin-left: 7px; }
+.rail-foot .nav-btn + .nav-btn { margin-top: 4px; }
+
+#advanced-commands { display: grid; gap: 8px; margin-top: 10px; }
+#advanced-commands label { display: grid; gap: 4px; }
+#advanced-editor summary, .advanced-form summary { cursor: pointer; font-weight: 600; }
+#advanced-commands .command-list { display: flex; flex-wrap: wrap; gap: 7px 12px; }
+.advanced-form { margin-block: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.form-options :is(input[type="text"], select), #advanced-editor select {
+  width: 100%; min-height: 34px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px;
+  background: white; color: var(--ink); font: inherit;
+}
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cut-table, .crossing-list { max-height: 224px; overflow: auto; }
+.cut-table .field-pair { grid-template-columns: minmax(0, 1fr) auto; margin-block: 4px; }
+.crossing-list table { border-collapse: collapse; width: 100%; }
+.crossing-list th, .crossing-list td { padding: 5px; text-align: left; border-bottom: 1px solid var(--line); }
+#modal { max-height: calc(100vh - 24px); overflow: auto; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand" aria-label="MagOps"><span class="brand-mark" aria-hidden="true"></span><strong>MagOps</strong></div>
+    <div class="nav">
+      <button class="nav-btn" id="nav-project" aria-current="page" type="button" title="项目看板" aria-label="项目看板"><span class="icon" aria-hidden="true">&#xE8B7;</span><span class="nav-label">项目看板</span></button>
+      <button class="nav-btn" id="nav-archive" type="button" title="资料与归档" aria-label="资料与归档" disabled><span class="icon" aria-hidden="true">&#xE8A7;</span><span class="nav-label">资料与归档</span></button>
+      <button class="nav-btn" id="nav-departure" type="button" title="出发整备" aria-label="出发整备" disabled><span class="icon" aria-hidden="true">&#xE8F1;</span><span class="nav-label">出发整备</span></button>
+      <button class="nav-btn" id="nav-spatial" type="button" title="坐标与空间" aria-label="坐标与空间" disabled><span class="icon" aria-hidden="true">&#xE909;</span><span class="nav-label">坐标与空间</span></button>
+      <button class="nav-btn" id="nav-formal" type="button" title="正式航线" aria-label="正式航线" disabled><span class="icon" aria-hidden="true">&#xE9D2;</span><span class="nav-label">正式航线</span></button>
+      <button class="nav-btn" id="nav-ties" type="button" title="切割线设计" aria-label="切割线设计" disabled><span class="icon" aria-hidden="true">&#xE8D4;</span><span class="nav-label">切割线设计</span></button>
+      <button class="nav-btn" id="nav-field" type="button" title="外业管理" aria-label="外业管理" disabled><span class="icon" aria-hidden="true">&#xE707;</span><span class="nav-label">外业管理</span></button>
+      <button class="nav-btn" id="nav-processing" type="button" title="分线与处理" aria-label="分线与处理" disabled><span class="icon" aria-hidden="true">&#xE9D9;</span><span class="nav-label">分线与处理</span></button>
+      <button class="nav-btn" id="nav-oasis" type="button" title="Oasis 成图" aria-label="Oasis 成图" disabled><span class="icon" aria-hidden="true">&#xEB9F;</span><span class="nav-label">Oasis 成图</span></button>
+      <button class="nav-btn" id="nav-quality" type="button" title="质量验算" aria-label="质量验算" disabled><span class="icon" aria-hidden="true">&#xE9F9;</span><span class="nav-label">质量验算</span></button>
+    </div>
+    <div class="rail-foot">
+      <button class="nav-btn" id="reset" title="重新读取工程" aria-label="重新读取工程"><span class="icon" aria-hidden="true">&#xE72C;</span><span class="nav-label">重新读取工程</span></button>
+      <button class="nav-btn" id="stop-workspace" type="button" hidden title="关闭本机网页工作台" aria-label="关闭本机网页工作台"><span class="icon" aria-hidden="true">&#xE8BB;</span><span class="nav-label">关闭工作台</span></button>
+    </div>
+  </aside>
+  <div class="frame">
+    <header class="top">
+      <div class="context"><span class="top-label">项目</span><strong id="project-name">正在读取</strong></div>
+      <div class="context"><span class="top-label">当前工区</span><strong id="area-name">—</strong></div>
+      <button class="link switch-frontend" id="open-desktop" type="button" hidden>打开 WPF</button>
+    </header>
+    <main class="work">
+      <div id="workspace-notice" class="notice" role="status" hidden></div>
+      <section id="project-page" aria-labelledby="project-heading">
+        <header class="page-head"><h1 id="project-heading">项目看板</h1><button id="project-create" class="button" type="button">新建项目</button></header>
+        <section id="workflow-guide" class="card workflow-guide" aria-labelledby="guide-title" hidden>
+          <div class="guide-heading">
+            <div><p class="guide-caption">下一步</p><h2 id="guide-title"></h2><p id="guide-description"></p></div>
+            <button id="guide-primary" class="button primary" type="button"></button>
+          </div>
+          <div id="guide-steps" class="guide-steps" aria-label="工区作业步骤"></div>
+        </section>
+        <div class="setup-grid">
+          <details class="card setup-card workflow-picker" id="project-picker" open>
+            <summary>打开项目</summary>
+            <button id="project-browse" class="button primary" type="button">选择项目文件夹</button>
+            <div id="recent-projects" class="recent-projects"></div>
+            <details class="secondary-options"><summary>按路径打开</summary>
+              <form id="project-form" class="setup-form">
+                <label for="project-root">项目文件夹或项目文件的完整路径</label>
+                <div class="setup-action"><input id="project-root" name="path" required spellcheck="false"><button class="button" type="submit">打开项目</button></div>
+              </form>
+            </details>
+          </details>
+          <details class="card setup-card workflow-picker" id="area-card" open hidden>
+            <summary>选择工区</summary>
+            <form id="area-form" class="setup-form">
+              <label for="workarea-select">这次要做哪个工区</label>
+              <div class="setup-action"><select id="workarea-select" required></select><button class="button primary" type="submit">选定工区</button></div>
+            </form>
+            <button id="workarea-create" class="button primary" type="button" hidden>新建工区</button>
+          </details>
+          <div id="project-boundary-host"><section class="card setup-card" id="boundary-card" hidden>
+            <h2>工区边界</h2>
+            <p id="bound-state" class="soft"></p>
+            <form id="boundary-form" class="setup-form">
+              <label for="boundary-file">选择工区边界文件（KML 或 PLY）</label>
+              <div class="setup-action"><input id="boundary-file" name="boundary" type="file" accept=".ply,.kml" required><button class="button" type="submit">使用这份边界</button></div>
+              <details id="boundary-advanced" class="secondary-options">
+                <summary>坐标设置</summary>
+                <label for="boundary-meridian">中央子午线（°）</label>
+                <input id="boundary-meridian" type="number" name="meridian" step="any" min="-180" max="180" placeholder="KML 通常自动确定；PLY 从任务资料核对">
+              </details>
+            </form>
+            <div class="setup-next"><button id="continue-formal" class="button primary" type="button" disabled>绘制正式航线</button><button id="boundary-from-archive" class="link" type="button">从已归档资料选</button></div>
+          </section></div>
+        </div>
+        <details id="management-options" class="card setup-card" hidden>
+        <summary>项目管理和交接</summary>
+        <div id="management-panel" class="management-grid" hidden>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>项目管理</h2><button id="go-archive" class="link" type="button">资料与归档</button></div>
+            <p id="management-summary" class="soft"></p>
+            <div class="management-actions">
+              <button class="button" type="button" data-manage="register-area">登记工区</button>
+              <button class="button" type="button" data-manage="sync-areas">同步工区</button>
+              <button class="button" type="button" data-manage="project-name">项目名称</button>
+              <button class="button" type="button" data-manage="area-name">工区名称</button>
+            </div>
+            <details>
+              <summary>状态、目录与交接</summary>
+              <div class="management-actions">
+                <button class="button" type="button" data-manage="project-status">项目状态</button>
+                <button class="button" type="button" data-manage="area-status">工区状态</button>
+                <button class="button" type="button" data-manage="timezone">项目时区</button>
+                <button class="button" type="button" data-manage="validate">数据校验</button>
+                <button class="button" type="button" data-manage="snapshot">创建快照</button>
+                <button class="button" type="button" data-manage="handoff">生成交接</button>
+                <button class="button" type="button" data-manage="layout">目录规则</button>
+                <button class="button" type="button" data-manage="preview-directory">工区目录更名</button>
+                <button id="directory-recover" class="button" type="button" data-manage="recover-directory" hidden>恢复目录更名</button>
+              </div>
+            </details>
+          </section>
+          <section class="card setup-card">
+            <h2>作业门禁</h2>
+            <div id="management-gates" class="management-gates"></div>
+          </section>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>任务</h2><button id="task-add" type="button" class="button">新增任务</button></div>
+            <div id="management-tasks" class="management-tasks"></div>
+            <button class="link" type="button" data-manage="task-lock">查看任务锁</button>
+          </section>
+        </div>
+        </details>
+      </section>
+      <section id="archive-page" aria-labelledby="archive-heading" hidden>
+        <header class="page-head"><h1 id="archive-heading">资料与归档</h1>
+          <button id="archive-reload" class="button" type="button">刷新台账</button>
+        </header>
+        <section class="card setup-card archive-intake">
+          <div class="card-title-row"><h2>添加原始资料</h2><span id="archive-target" class="soft"></span></div>
+          <form id="archive-upload-form" class="setup-form">
+            <div id="archive-drop" class="setup-action archive-drop">
+              <input id="archive-files" type="file" aria-label="要归档的原始资料" multiple required>
+              <button class="button primary" type="submit">归档所选文件</button>
+            </div>
+          </form>
+          <details>
+            <summary>使用本机文件或目录路径</summary>
+            <form id="archive-path-form" class="setup-form">
+              <label for="archive-paths">完整路径，每行一项</label>
+              <textarea id="archive-paths" rows="3" required></textarea>
+              <button class="button" type="submit">归档路径</button>
+            </form>
+          </details>
+          <div id="archive-progress-box" class="archive-progress" hidden>
+            <progress id="archive-progress" aria-label="导入进度"></progress>
+            <span id="archive-progress-message" class="soft" role="status"></span>
+            <button id="archive-cancel" class="link" type="button" hidden>取消归档</button>
+          </div>
+          <div id="archive-report"></div>
+        </section>
+        <section class="card setup-card archive-ledger">
+          <div class="card-title-row"><h2>资料台账</h2><span id="archive-total" class="soft" role="status"></span></div>
+          <form id="archive-filter" class="archive-filter">
+            <label>搜索<input id="archive-search" type="search" placeholder="文件名、路径或备注"></label>
+            <label>资料归属<select id="archive-scope"><option value="">全部工区</option></select></label>
+            <label>资料类型<select id="archive-role"><option value="">全部类型</option></select></label>
+            <label>扩展名<input id="archive-extension" placeholder="例如 csv"></label>
+            <label class="archive-check"><input id="archive-missing" type="checkbox">仅缺失</label>
+            <button class="button" type="submit">筛选</button>
+            <button class="link" id="archive-clear" type="button">清除</button>
+          </form>
+          <div class="archive-tools">
+            <button id="archive-working-scope" class="link" type="button" disabled>将所选工区设为当前</button>
+            <button id="archive-manifest" class="link" type="button" hidden>下载最近归档清单</button>
+            <details>
+              <summary>扫描及检查</summary>
+              <div class="management-actions">
+                <button id="archive-scan" class="button" type="button">扫描项目文件</button>
+                <button id="archive-hash" class="button" type="button">扫描并计算哈希</button>
+                <button id="archive-partials" class="button" type="button">检查未完成导入</button>
+              </div>
+            </details>
+          </div>
+          <div class="archive-table-wrap">
+            <table class="archive-table">
+              <thead><tr><th scope="col">资料</th><th scope="col">工区归属</th><th scope="col">类型与阶段</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
+              <tbody id="archive-rows"></tbody>
+            </table>
+          </div>
+          <div id="archive-paging" class="archive-paging" hidden><button id="archive-prev" class="button" type="button">上一页</button><button id="archive-next" class="button" type="button">下一页</button></div>
+        </section>
+      </section>
+      <section id="departure-page" aria-labelledby="departure-heading" hidden>
+        <header class="page-head"><h1 id="departure-heading">出发整备</h1><div class="head-actions">
+          <button id="equipment-add" class="button primary" type="button">登记设备</button>
+        </div></header>
+        <section class="card setup-card">
+          <div class="card-title-row"><h2>设备台账</h2><span id="equipment-scope" class="soft"></span></div>
+          <div id="equipment-rows" class="equipment-rows"></div>
+        </section>
+        <section class="card setup-card stage3-card" id="checklist-card" hidden>
+          <div class="card-title-row"><h2 id="checklist-title">设备清点</h2><span id="checklist-count" class="soft"></span></div>
+          <form id="equipment-checklist">
+            <div id="checklist-rows"></div>
+            <div class="management-actions">
+              <button id="checklist-save" type="submit" class="button primary">保存清点</button>
+              <button id="checklist-custom" type="button" class="button">添加自定义项</button>
+              <button id="checklist-export" type="button" class="button">导出清单 CSV</button>
+            </div>
+          </form>
+        </section>
+        <details id="profile-details" class="card setup-card stage3-card">
+          <summary>报告资料字典</summary>
+          <div class="management-actions">
+            <select id="profile-section" aria-label="资料类别"></select>
+            <button id="profile-add" class="button" type="button">添加记录</button>
+          </div>
+          <div id="profile-rows" class="equipment-rows"></div>
+        </details>
+      </section>
+      <section id="spatial-page" aria-labelledby="spatial-heading" hidden>
+        <header class="page-head"><h1 id="spatial-heading">坐标与空间</h1></header>
+        <div class="stage3-grid">
+          <section class="card setup-card">
+            <h2>工区空间设置</h2>
+            <p class="soft" id="spatial-scope"></p>
+            <form id="spatial-meridian-form" class="setup-form">
+              <label for="spatial-meridian">工区中央子午线（°）</label>
+              <div class="setup-action"><input id="spatial-meridian" type="number" min="-180" max="180" step="any" required>
+                <button class="button" type="submit">保存工区子午线</button></div>
+            </form>
+            <p id="spatial-boundary" class="soft"></p>
+            <canvas id="spatial-outline" aria-label="当前工区范围" hidden></canvas>
+          </section>
+          <div id="spatial-boundary-host"></div>
+          <section class="card setup-card">
+            <h2>工区地形</h2>
+            <p id="spatial-terrain" class="soft"></p>
+            <div class="card-title-row"><p id="spatial-library" class="tiny"></p><button class="link" id="spatial-library-choice" type="button">设置地形库</button></div>
+            <form id="spatial-download" class="setup-form">
+              <label for="spatial-model">下载模型</label>
+              <div class="setup-action"><select id="spatial-model"><option value="30">Copernicus GLO-30</option><option value="90">Copernicus GLO-90</option></select>
+                <button type="submit" class="button">按工区范围下载并绑定</button></div>
+            </form>
+            <details><summary>绑定本机地形</summary><form id="spatial-local-terrain" class="setup-form">
+              <label for="spatial-terrain-path">GeoTIFF 或地形清单的完整路径</label>
+              <div class="setup-action"><input id="spatial-terrain-path" required><button class="button" type="submit">核对并绑定</button></div>
+            </form></details>
+          </section>
+          <section class="card setup-card">
+            <h2>坐标转换</h2>
+            <form id="spatial-convert" class="field-grid">
+              <label>输入格式<select name="mode"><option value="1">经纬度小数</option><option value="0">度分秒</option><option value="2">投影 XY</option></select></label>
+              <label>投影<select name="projection"><option value="0">高斯三度带</option><option value="1">UTM</option><option value="2">Kertau RSO Malaya</option></select></label>
+              <label class="check-label wide"><input name="auto" type="checkbox" checked>根据经纬度自动确定中央子午线</label>
+              <label>中央子午线（°）<input name="meridian" type="number" min="-180" max="180" step="any"></label>
+              <label>坐标基准<select name="datum"><option>WGS84</option><option>CGCS2000</option><option>Xian80</option><option>Beijing54</option></select></label>
+              <label class="wide">坐标点<textarea name="input" rows="5" required placeholder="每行一点，可带点号"></textarea></label>
+              <details class="wide"><summary>高级投影参数</summary><div class="field-grid">
+                <label>假东（m）<input name="falseE" type="number" step="any" value="500000"></label>
+                <label>假北（m）<input name="falseN" type="number" step="any" value="0"></label>
+                <label>UTM 带号<input name="zone" type="number" min="1" max="60" value="48"></label>
+                <label class="check-label"><input name="south" type="checkbox">南半球</label>
+                <label class="check-label"><input name="northFirst" type="checkbox">北向在前</label>
+              </div></details>
+              <button class="button primary wide" type="submit">转换坐标</button>
+            </form>
+            <div id="spatial-results" hidden>
+              <p id="spatial-converted-summary" class="soft"></p>
+              <div id="spatial-points" class="archive-table-wrap"></div>
+              <div class="management-actions">
+                <button class="button" type="button" data-spatial-output="boundary">设为工区边界</button>
+                <button class="button" type="button" data-spatial-output="kml">导出范围 KML</button>
+                <button class="button" type="button" data-spatial-output="ply">导出 PLY</button>
+                <button class="button" type="button" data-spatial-output="csv">导出点表 CSV</button>
+                <button class="button" type="button" data-spatial-output="register">登记转换点表</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+      <section id="field-page" aria-labelledby="field-heading" hidden>
+        <header class="page-head"><h1 id="field-heading" tabindex="-1">外业管理</h1><div class="head-actions">
+          <button id="field-refresh" class="link" type="button">刷新</button>
+          <button id="field-to-processing" class="button primary" type="button">检查当天飞过的测线</button>
+        </div></header>
+        <div class="card setup-card field-header">
+          <div class="card-title-row"><h2 id="field-workarea"></h2><span id="field-zone" class="soft"></span></div>
+          <div class="field-tab-row">
+            <div class="management-actions" aria-label="外业工作区">
+              <button class="button" type="button" data-field-tab="data" aria-pressed="true">数据与质量</button>
+              <button class="button" type="button" data-field-tab="records" aria-pressed="false">现场记录</button>
+              <button class="button" type="button" data-field-tab="progress" aria-pressed="false">作业进度</button>
+            </div>
+            <label for="field-date">作业日</label><input id="field-date" type="date">
+          </div>
+        </div>
+        <div id="field-data" class="field-body">
+          <section class="card setup-card">
+            <h2>外业原始数据</h2>
+            <form id="field-upload" class="setup-form">
+              <label for="field-files">选择或拖入飞机与日变站的原始文件</label>
+              <div id="field-drop" class="setup-action archive-drop"><input type="file" id="field-files" multiple required
+                accept=".csv,.txt,.tsv,.dat,.asc,.xyz,.log,.stn"><button type="submit" class="button primary">导入外业数据</button></div>
+            </form>
+            <details><summary>使用本机文件或目录</summary>
+              <form id="field-path-form" class="setup-form"><label for="field-paths">完整路径，每行一项</label>
+                <textarea id="field-paths" rows="3" required></textarea>
+                <label><input id="field-recurse" type="checkbox" checked>包含子目录</label>
+                <button type="submit" class="button">导入路径</button>
+              </form>
+            </details>
+            <div id="field-import-output" role="status"></div>
+            <div class="management-actions">
+              <button id="field-scan" class="button" type="button">扫描与核对</button>
+              <button id="field-integrate" class="button" type="button">导出整合数据</button>
+            </div>
+          </section>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>机载与日变覆盖</h2><span id="field-counts" class="soft"></span></div>
+            <div id="field-overview"></div><div id="field-coverage"></div>
+            <details id="field-issues-panel" hidden><summary>数据质量明细</summary><div id="field-scan-issues"></div></details>
+          </section>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>入库台账</h2><span id="field-file-total" class="soft"></span></div>
+            <div id="field-catalog" class="archive-table-wrap"></div>
+          </section>
+        </div>
+        <div id="field-records" class="field-body" hidden>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>飞行架次</h2><button class="button primary" type="button" data-field-add="flight">登记架次</button></div>
+            <div id="field-flights" class="equipment-rows"></div>
+          </section>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>日变站</h2><button class="button" type="button" data-field-add="base">登记日变站</button></div>
+            <div id="field-stations" class="equipment-rows"></div>
+          </section>
+          <section class="card setup-card">
+            <div class="card-title-row"><h2>现场日志</h2><button class="button" type="button" data-field-add="daily">填写当日记录</button></div>
+            <div id="field-logs" class="equipment-rows"></div>
+          </section>
+        </div>
+        <div id="field-progress" class="field-body" hidden>
+          <section class="card setup-card">
+            <h2>按作业日核对设计与实飞</h2>
+            <form id="field-progress-form" class="field-grid">
+              <label class="wide">航线版本<select id="field-route" required></select></label>
+              <label>日计划架次<input id="field-expected" type="number" min="1" max="100" value="8"></label>
+              <label>预计转场次数<input id="field-relocations" type="number" min="0" max="20" value="1"></label>
+              <button id="field-save-progress" class="button primary wide" type="submit">核对并保存进度</button>
+            </form>
+            <div id="field-progress-result"></div>
+            <button id="field-briefing" class="button" type="button" hidden>导出当日简报</button>
+          </section>
+        </div>
+        <footer id="field-output" class="result-row" hidden aria-live="polite"></footer>
+      </section>
+      <section id="processing-page" aria-labelledby="processing-heading" hidden>
+        <header class="page-head"><h1 id="processing-heading" tabindex="-1">分线与处理</h1></header>
+        <article class="card setup-card processing-card">
+          <form id="processing-input" class="processing-form">
+            <label>当时使用的航线<select id="processing-route" required></select></label>
+            <label>作业日（留空为全部）<input id="processing-date" type="date"></label>
+            <button class="button primary" type="submit">匹配实飞测线</button>
+          </form>
+          <label id="processing-batch-row" hidden>实飞范围<select id="processing-batch" form="processing-input"></select></label>
+          <p id="processing-input-status" class="soft"></p>
+          <button id="processing-identify" class="button" type="button" hidden>为旧设计另存测线身份版本</button>
+        </article>
+        <article id="processing-review" class="card setup-card processing-card" hidden>
+          <div class="processing-head"><div><h2>航段核验</h2><p id="processing-summary" class="soft"></p></div>
+            <div class="processing-actions">
+              <label>核验人<input id="processing-reviewer" autocomplete="name" maxlength="120"></label>
+              <button id="processing-save" class="button primary" type="button">保存核验</button>
+            </div>
+          </div>
+          <div class="processing-split">
+            <div class="processing-map-panel">
+              <canvas id="processing-map" aria-label="设计测线与实际轨迹"></canvas>
+              <div class="processing-legend"><span class="design-key">设计测线</span><span class="track-key">实飞轨迹</span><span class="focused-key">所选航段</span></div>
+            </div>
+            <div class="processing-grid">
+              <table><thead><tr><th scope="col">测线</th><th scope="col">覆盖 / P95 偏航</th><th scope="col">核验决定</th><th scope="col">复飞</th></tr></thead><tbody id="processing-passes"></tbody></table>
+            </div>
+          </div>
+          <details id="processing-details"><summary>未归属航段、异常与覆盖明细</summary>
+            <div id="processing-legs"></div><div id="processing-anomalies"></div><ul id="processing-warnings" class="soft"></ul>
+          </details>
+        </article>
+        <article id="processing-output" class="card setup-card processing-card" hidden>
+          <h2>生成成图资料</h2>
+          <form id="processing-export" class="processing-form">
+            <button id="processing-generate" class="button primary" type="submit">生成成图资料</button>
+            <button id="processing-open-oasis" class="button primary" type="button" hidden>打开 Oasis 成图</button>
+            <button id="processing-to-quality" class="button" type="button">检查线精度</button>
+            <details class="secondary-options">
+              <summary>高级处理设置</summary>
+              <label>T0 计算方式<select id="processing-t0"><option value="GLOBAL">本次选用点统一中心化</option><option value="UTC_DAY">按 UTC 日期中心化</option><option value="FIXED">固定 T0</option></select></label>
+              <label id="processing-fixed-wrap" hidden>T0 (nT)<input id="processing-fixed" type="number" step="any"></label>
+            </details>
+          </form>
+          <p id="processing-product-context" class="soft" hidden></p>
+          <div id="processing-files" class="processing-actions"></div>
+        </article>
+      </section>
+
+      <section id="oasis-page" aria-labelledby="oasis-heading" hidden>
+        <header class="page-head"><h1 id="oasis-heading" tabindex="-1">Oasis 成图</h1></header>
+        <section class="card setup-card oasis-setup" aria-label="成图设置">
+          <div class="oasis-source">
+            <div><strong id="oasis-source-title">正在读取工区资料</strong><p id="oasis-source-info" class="soft"></p></div>
+            <button id="oasis-picker" class="button" type="button">选其他文件</button>
+            <input id="oasis-input" type="file" accept=".csv,.gz" hidden>
+            <button id="oasis-use-current" class="link" type="button" hidden>使用工区成果</button>
+          </div>
+          <form id="oasis-form">
+            <fieldset id="oasis-settings" class="oasis-settings">
+              <div class="oasis-basic">
+                <label>上延距离（m）<input id="oasis-height" type="number" min="0" max="100000" value="20" step="any" required></label>
+                <label>图片格式<select id="oasis-format"><option value="PNG">PNG</option><option value="JPG">JPG</option></select></label>
+                <div class="oasis-default-scale"><strong id="oasis-mode-summary">标准蓝白红</strong><p id="oasis-scale-hint" class="soft">磁场全量程 · 垂向导数 P99</p></div>
+                <button id="oasis-generate" class="button primary" type="submit" disabled>生成图件与 KMZ</button>
+              </div>
+              <details id="oasis-advanced" class="secondary-options">
+                <summary>高级设置</summary>
+                <div class="oasis-fields">
+                  <label>其他上延距离（m）<input id="oasis-more-heights" placeholder="多个数值用逗号分隔"></label>
+                  <label>色标范围<select id="oasis-scale"><option value="auto">标准 · 垂导 P99</option><option value="full">全部全量程</option><option value="locked">手动锁定</option></select></label>
+                </div>
+                <div id="oasis-locked" class="oasis-fields" hidden>
+                  <label>磁场上限（± nT）<input id="oasis-limit-field" type="number" min="0" step="any"></label>
+                  <label>一阶垂导上限（± nT/m）<input id="oasis-limit-first" type="number" min="0" step="any"></label>
+                  <label>二阶垂导上限（± nT/m²）<input id="oasis-limit-second" type="number" min="0" step="any"></label>
+                </div>
+                <div class="oasis-fields">
+                  <label>实测线距（m）<input id="oasis-spacing" type="number" min="0" step="any" placeholder="自动估算"></label>
+                  <label>测线方位（°）<input id="oasis-azimuth" type="number" min="0" max="179.999999" step="any" placeholder="自动估算"></label>
+                  <label>连续空隙判定长度（m）<input id="oasis-strip" type="number" min="0" step="any" placeholder="使用实测线距"></label>
+                  <label>候选格距起点（m）<input id="oasis-first" type="number" min="1" placeholder="自动估算"></label>
+                  <label>候选格距步长（m）<input id="oasis-step" type="number" min="1" placeholder="1"></label>
+                  <label>候选格距上限（m）<input id="oasis-last" type="number" min="1" placeholder="自动估算"></label>
+                  <label>汉宁滤波遍数<input id="oasis-hanning" type="number" min="1" max="100" placeholder="5"></label>
+                  <label>化极振幅校正倾角（°）<input id="oasis-amplitude" type="number" min="-90" max="90" step="any" placeholder="20"></label>
+                </div>
+              </details>
+            </fieldset>
+          </form>
+          <div class="oasis-progress"><p id="oasis-status" role="status" hidden></p><button id="oasis-cancel" class="button" type="button" hidden>取消成图</button></div>
+        </section>
+        <section id="oasis-results" class="card setup-card oasis-results" aria-labelledby="oasis-results-title" hidden>
+          <header class="card-title-row"><h2 id="oasis-results-title">成图成果</h2><label id="oasis-run-wrap" hidden>查看批次<select id="oasis-run"></select></label></header>
+          <p id="oasis-run-summary" class="soft"></p>
+          <div class="oasis-result-layout">
+            <div class="oasis-preview">
+              <div class="card-title-row"><h3 id="oasis-preview-title"></h3><button id="oasis-download" class="button" type="button" disabled>下载当前图件</button></div>
+              <p id="oasis-preview-note" class="soft" aria-live="polite"></p>
+              <img id="oasis-image" alt="" hidden>
+            </div>
+            <div id="oasis-files" class="oasis-files" aria-label="图件列表"></div>
+          </div>
+        </section>
+      </section>
+
+      <section id="quality-page" aria-labelledby="quality-heading" hidden>
+        <header class="page-head"><h1 id="quality-heading">质量验算</h1></header>
+        <article class="card setup-card processing-card">
+          <h2>检查线精度</h2>
+          <button id="quality-current" class="button primary" type="button">使用已经核对的实飞</button>
+          <details class="secondary-options">
+          <summary>使用其他测线文件</summary>
+          <form id="quality-input" class="processing-form">
+            <label>工区内实测 CSV<input id="quality-csv" type="text" placeholder="留空使用已核验的实飞航段"></label>
+            <label>独立检查线 CSV（选填）<input id="quality-check-csv" type="text"></label>
+            <button type="submit" class="button primary">读取实测航段</button>
+          </form>
+          </details>
+          <p id="quality-source-status" class="soft"></p>
+          <form id="quality-check-form" hidden>
+            <div class="processing-form">
+              <label>检查线类型<select id="quality-mode"><option value="REPEAT">重复线 · 同母线</option><option value="TIE">联络线 · 实测交点</option></select></label>
+              <label id="quality-tolerance-wrap">匹配容差（m）<input id="quality-tolerance" type="number" min=".1" max="1000" step=".1" value="5"></label>
+            </div>
+            <div class="processing-check-series">
+              <fieldset><legend>原测航段</legend><div id="quality-originals"></div></fieldset>
+              <fieldset><legend>实测检查航段</legend><div id="quality-checks"></div></fieldset>
+            </div>
+            <div class="processing-actions"><button class="button primary" type="submit">计算精度</button><button id="quality-export" class="button" type="submit" value="export">导出统计和配对点</button></div>
+          </form>
+        </article>
+        <article id="quality-result" class="card setup-card processing-card" hidden>
+          <h2>检查线精度结果</h2><p id="quality-summary"></p><p id="quality-method" class="soft"></p>
+          <div class="processing-grid"><table><thead><tr><th>原测</th><th>检查</th><th>有效点</th><th>有效长度（m）</th><th>精度（nT）</th></tr></thead><tbody id="quality-pairs"></tbody></table></div>
+          <div id="quality-files" class="processing-actions"></div>
+        </article>
+      </section>
+
+      <section id="formal-page" aria-labelledby="formal-heading" hidden>
+        <header class="page-head"><h1 id="formal-heading">正式航线</h1></header>
+        <section id="formal-gap-request" class="card setup-card" hidden>
+          <div class="card-title-row"><h2>逐线确认断段</h2><button id="formal-gap-cancel" class="link" type="button">取消</button></div>
+          <form id="formal-gap-form" class="setup-form">
+            <div id="formal-gap-lines" class="archive-table-wrap"></div>
+            <button class="button primary" type="submit">应用规则并继续</button>
+          </form>
+        </section>
+        <section id="formal-terrain-request" class="card setup-card terrain-request" hidden>
+          <div class="card-title-row"><h2>地形覆盖不足</h2><button class="link" id="formal-terrain-cancel" type="button">取消</button></div>
+          <p id="formal-terrain-coverage" class="soft"></p>
+          <form id="formal-terrain-form" class="setup-form">
+            <label for="formal-terrain-model">补齐模型</label>
+            <div class="setup-action"><select id="formal-terrain-model"><option value="30">Copernicus GLO-30</option><option value="90">Copernicus GLO-90</option></select>
+              <button class="button primary" type="submit">补齐并继续生成</button></div>
+          </form>
+        </section>
+        <div class="workspace formal-workspace">
+          <section class="card map-card">
+            <div class="card-head"><h2>正式航线地图</h2><span id="formal-map-label" class="tiny"></span></div>
+            <div id="formal-map-shell" class="map-shell">
+              <canvas id="formal-map" aria-label="工区边界、正式测线及选中架次"></canvas>
+              <p id="formal-map-empty" class="formal-empty">生成或打开正式航线后可核对地图和架次。</p>
+            </div>
+            <div class="map-legend">
+              <span class="legend-item"><i class="legend-line"></i>工区边界</span>
+              <span class="legend-item"><i class="legend-line survey"></i>正式测线</span>
+              <span class="legend-item"><i class="legend-line current"></i>选中架次</span>
+            </div>
+          </section>
+          <aside class="aside">
+            <details id="formal-parameters" class="card setup-card compact" open>
+              <summary>正式航线参数</summary>
+              <form id="formal-form" class="field-grid">
+                <label>测线方向（°）<input name="azimuth" type="number" min="0" max="359.999999" step="any" value="0" required></label>
+                <label>测线间距（m）<input name="spacingM" type="number" min="0.001" step="any" value="100" required></label>
+                <details class="wide">
+                  <summary>高级设置</summary>
+                  <label>架次航程上限（km）<input name="maxSortieKm" type="number" min="0.001" step="any" value="18" required></label>
+                  <label>从工区哪侧开始<select name="startDirection"><option value="0">西南</option><option value="1">西北</option><option value="2">东南</option><option value="3">东北</option></select></label>
+                  <label class="check-label wide"><input name="checkTerrain" type="checkbox" checked>生成时核对沿线地形</label>
+                  <div class="field-grid">
+                    <label>起始线号<input name="initialLine" type="number" min="1" step="1" value="1" required></label>
+                    <label>线号增量<input name="lineStep" type="number" min="1" step="1" value="1" required></label>
+                  </div>
+                  <label>断段处理<select name="gapMode"><option value="split">分割并保留母线身份</option><option value="connect">只连接区内断段</option><option value="review">逐线确认</option></select></label>
+                  <div class="field-grid">
+                    <label>等分子区数<input name="partitions" type="number" min="1" max="20" value="1"></label>
+                    <label>分区轴<select name="partitionAxis"><option value="0">测线方向</option><option value="1">投影 X</option><option value="2">投影 Y</option></select></label>
+                    <label class="wide">自定分区切线<textarea name="partitionCuts" rows="2" placeholder="每行填写起点 E N、终点 E N"></textarea></label>
+                  </div>
+                  <label>现有正式测线端点 CSV<input id="formal-endpoints" type="file" accept=".csv"></label>
+                  <button id="clear-formal-endpoints" class="link" type="button" hidden>清除已导入端点</button>
+                  <span id="formal-endpoint-name" class="tiny"></span>
+                </details>
+                <button id="generate-formal" type="submit" class="button primary wide">生成并保存正式航线</button>
+              </form>
+              <form id="existing-route-form" class="setup-form" hidden>
+                <label for="existing-route">已保存的正式航线工程</label>
+                <select id="existing-route" required></select>
+                <button class="button" type="submit">打开航线工程</button>
+              </form>
+            </details>
+            <section id="formal-results-card" class="card setup-card compact" hidden>
+              <h2>正式架次</h2>
+              <div id="formal-sorties" class="sorties"></div>
+              <p id="formal-over-limit" class="soft" role="status" hidden>有架次超过航程上限，请调整参数并重新生成。</p>
+              <div class="setup-next">
+                <button id="formal-edit" class="button" type="button">编辑选中架次</button>
+                <button id="formal-export" class="button" type="button">导出正式 KML</button>
+                <button id="continue-ties" class="button primary" type="button">布设切割线</button>
+                <button id="guide-field-from-formal" class="link" type="button">飞完后导入原始数据</button>
+              </div>
+            </section>
+          </aside>
+        </div>
+        <details class="card setup-card stage3-card">
+          <summary>登记已有航线结果清单</summary>
+          <form id="formal-result-import" class="setup-form">
+            <label for="formal-result-path">工区内的结果清单 JSON 路径</label>
+            <div class="setup-action"><input id="formal-result-path" required><button class="button" type="submit">登记到工区</button></div>
+          </form>
+        </details>
+        <footer id="formal-result" class="result-row" aria-live="polite" hidden></footer>
+      </section>
+      <section id="route-page" aria-label="切割线设计" hidden>
+        <div class="breadcrumbs"><span>航线设计</span><span aria-hidden="true">/</span><span id="project-file">切割线</span></div>
+        <header class="page-head">
+          <h1>切割线设计</h1>
+          <div class="head-actions"><span id="save-status" class="status" aria-live="polite"></span><button id="primary" class="button primary"></button></div>
+        </header>
+        <div class="strip">
+          <div class="metrics">
+            <span class="metric">工区边界 <strong id="boundary-name">—</strong></span>
+            <span class="metric">正式测线 <strong id="mains-count">—</strong></span>
+            <span class="metric" id="tie-metric"></span>
+          </div>
+          <button class="link" id="layout" title="查看或调整组数、组内间距与布设方式">布设设置 ⌄</button>
+        </div>
+        <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span>
+          <button id="reload-conflict" type="button" class="link" hidden>重新读取工程</button>
+        </div>
+        <div class="workspace">
+          <section class="card map-card" aria-label="航线地图">
+            <div class="card-head"><h2>航线地图</h2><button class="link tiny" id="layers" aria-expanded="false">图层</button></div>
+            <div id="map-shell" class="map-shell">
+              <canvas id="map" aria-label="工区边界、正式测线与切割线"></canvas>
+              <div id="hint" class="map-hint" hidden>
+                <span id="placement-instruction" aria-live="polite">点击工区内的位置布设首条线。</span>
+                <button id="cancel-placement" type="button" class="link">取消</button>
+              </div>
+              <div class="map-tools">
+                <button class="tool-btn" id="zoom-in" aria-label="放大" title="放大">+</button>
+                <button class="tool-btn" id="zoom-out" aria-label="缩小" title="缩小">−</button>
+                <button class="tool-btn" id="zoom-reset" aria-label="全图" title="全图"><span class="icon" aria-hidden="true">&#xE740;</span></button>
+              </div>
+              <div class="layers-pop" id="layers-pop" hidden>
+                <label><input id="layer-formal" type="checkbox" checked>正式测线</label>
+                <label><input id="layer-cuts" type="checkbox" checked>母线切点</label>
+                <label><input id="layer-return" type="checkbox">当前架次起降往返</label>
+              </div>
+            </div>
+            <div class="map-legend">
+              <span class="legend-item"><i class="legend-line"></i>工区边界</span>
+              <span class="legend-item"><i class="legend-line survey"></i>正式测线</span>
+              <span class="legend-item"><i class="legend-line current"></i>当前架次</span>
+              <span class="legend-item"><i class="legend-line other"></i>其他架次</span>
+              <span class="legend-item"><i class="legend-line linked"></i>线间连接</span>
+            </div>
+          </section>
+          <aside class="aside" aria-label="架次及选中对象详情">
+            <section class="card sortie-card">
+              <div class="card-head"><h2>架次</h2><span class="tiny" id="sortie-caption">预计飞行 · 含往返</span></div>
+              <div id="sorties" class="sorties"></div>
+              <p id="sortie-empty" class="empty" hidden>布设后可逐架次核对航程和顺序。</p>
+            </section>
+            <section id="details" class="card details" aria-live="polite"></section>
+            <details id="advanced-editor" class="card details">
+              <summary>高级编辑</summary>
+              <div id="advanced-commands"></div>
+            </details>
+          </aside>
+        </div>
+        <footer id="result" class="result-row" aria-live="polite" hidden></footer>
+      </section>
+
+    </main>
+  </div>
+</div>
+<dialog id="modal" aria-labelledby="modal-title">
+  <div class="dialog-head"><h2 id="modal-title"></h2><button class="modal-x" id="modal-x" aria-label="关闭">×</button></div>
+  <div id="modal-content"></div>
+</dialog>
+<script src="/workspace.js" defer></script>
+<script src="/workspace-editing.js" defer></script>
+<script src="/project-workspace.js" defer></script>
+<script src="/project-management.js" defer></script>
+<script src="/archive-workspace.js" defer></script>
+<script src="/spatial-departure.js" defer></script>
+<script src="/formal-tools.js" defer></script>
+<script src="/field-workspace.js" defer></script>
+<script src="/processing-workspace.js" defer></script>
+<script src="/workflow-guide.js" defer></script>
+<script src="/oasis-workspace.js" defer></script>
+</body>
+</html>

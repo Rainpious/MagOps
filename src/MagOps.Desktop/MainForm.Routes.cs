@@ -218,8 +218,8 @@ public sealed partial class MainForm
         }
         if(_routePlan!=null || _routePartitionContexts.Count>0 || _routeWorkspaceDirty)return;
         TryAutoLoadRoutePly();
-        TryAutoLoadRouteKml();
-        RefreshRouteKmlDirectorySelector();
+        if (!TryAutoLoadRouteKml())
+            RefreshRouteKmlDirectorySelector();
     }
 
     private void TryAutoLoadRoutePly()
@@ -233,6 +233,8 @@ public sealed partial class MainForm
         _lastGeneratedRoutePlyPath=candidate;
         if (_routeWorkspace.GetSourceChoice()==RouteSourceChoice.None)
             _routeWorkspace.SetSourceChoice(RouteSourceChoice.Ply);
+        if (CurrentWorkareaId.Length > 0)
+            _routeWorkspace.IdentifyWorkareaBoundary(candidate, CurrentWorkareaId);
     }
 
     // Only the active workarea's boundary collections are searched. Recognised child
@@ -275,6 +277,30 @@ public sealed partial class MainForm
         return null;
     }
 
+    private void UseCurrentWorkareaRouteBoundary()
+    {
+        string? boundary = FindWorkareaBoundary();
+        if (boundary is null)
+        {
+            SetStatus("当前工区没有可读取的边界。可拖入边界文件，或前往“坐标与空间”。");
+            _routeWorkspace.ShowMissingWorkareaBoundary();
+            return;
+        }
+
+        bool ply = Path.GetExtension(boundary).Equals(".ply", StringComparison.OrdinalIgnoreCase);
+        var selected = _routeWorkspace.GetSourceChoice();
+        string current = ply ? _routeWorkspace.GetPlyPath() : _routeWorkspace.GetKmlPath();
+        if (selected != (ply ? RouteSourceChoice.Ply : RouteSourceChoice.Kml) ||
+            !boundary.Equals(current, StringComparison.OrdinalIgnoreCase))
+        {
+            if (ply)
+                ChooseRoutePly(boundary);
+            else
+                ChooseRouteKml(boundary);
+        }
+        _routeWorkspace.IdentifyWorkareaBoundary(boundary, CurrentWorkareaId);
+    }
+
     private void ChooseRoutePly(string? selectedPath = null)
     {
         var fileHistory = FileInteractions.For(this, "route-ply", projectLevel: false, global: false);
@@ -294,7 +320,7 @@ public sealed partial class MainForm
                 InitialDirectory = ResolveRoutePlyInitialDirectory()
             };
             fileHistory.Prepare(dialog, current: _routeWorkspace.GetPlyPath());
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK)
                 throw new OperationCanceledException();
             filePath = dialog.FileName;
         }
@@ -434,6 +460,7 @@ public sealed partial class MainForm
         if(candidate is null)return false;
         if(!force && string.Equals(candidate,_routeWorkspace.GetKmlPath(),StringComparison.OrdinalIgnoreCase))
         {
+            _routeWorkspace.IdentifyWorkareaBoundary(candidate, CurrentWorkareaId);
             RefreshRouteKmlDirectorySelector();
             return true;
         }
@@ -444,6 +471,7 @@ public sealed partial class MainForm
             _routeWorkspace.SetSourceChoice(RouteSourceChoice.Kml);
             _routeSubdivisionPreparation = null;
             _routeSubdivisionPreparedFingerprint = "";
+            _routeWorkspace.IdentifyWorkareaBoundary(candidate, CurrentWorkareaId);
             RefreshRouteKmlDirectorySelector();
             SetStatus(
                 $"已自动读取当前工区范围 KML：{Path.GetFileName(candidate)}；" +
@@ -588,7 +616,7 @@ public sealed partial class MainForm
                 InitialDirectory = initial
             };
             fileHistory.Prepare(dialog, current: _routeWorkspace.GetKmlPath());
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK)
                 throw new OperationCanceledException();
             filePath = dialog.FileName;
         }
@@ -775,7 +803,7 @@ public sealed partial class MainForm
             preparation.SuggestedSubareaCount > 1 &&
             selectedCount < preparation.SuggestedSubareaCount)
         {
-            DialogResult answer = MessageBox.Show(
+            DialogResult answer = NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"按母区最长测线和当前 {maxSortieKm:0.###} km 架次上限估算，" +
                 $"建议至少分为 {preparation.SuggestedSubareaCount} 个子区。\r\n\r\n" +
@@ -1175,7 +1203,7 @@ public sealed partial class MainForm
             context.BoundaryAdjustedSorties.Count > 0;
         if (hasManualEdits)
         {
-            DialogResult answer = MessageBox.Show(
+            DialogResult answer = NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"{context.PartitionCode} 存在人工架次/航点修改。\r\n\r\n" +
                 "修改起始侧、角点偏好或架次上限会重新自动生成该分区，并放弃这些人工修改。\r\n\r\n是否继续？",
@@ -1830,8 +1858,7 @@ public sealed partial class MainForm
                 inspection,
                 seedRules);
 
-        if (rulesDialog.ShowDialog(this) !=
-            DialogResult.OK)
+        if (NativeWpf.NativeSpatialDialog.Show(rulesDialog, this) != DialogResult.OK)
         {
             return false;
         }
@@ -1921,7 +1948,7 @@ public sealed partial class MainForm
                 InitialDirectory = ResolveRouteSourceInitialDirectory()
             };
             fileHistory.Prepare(dialog, current: _routeWorkspace.GetCsvPath());
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
             filePath = dialog.FileName;
         }
 
@@ -1995,7 +2022,7 @@ public sealed partial class MainForm
     {
         using var dialog = new FolderBrowserDialog { Description = "选择自定义航线输出目录", ShowNewFolderButton = true };
         FileInteractions.For(this, "route_export", "output").Prepare(dialog, current: _routeWorkspace.GetOutputPath());
-        if (dialog.ShowDialog(this) == DialogResult.OK) {
+        if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) == DialogResult.OK) {
             _routeWorkspace.SetOutputPath(dialog.SelectedPath);
             _customRouteOutputs[FileInteractionContext(false).Scope.Key] = dialog.SelectedPath;
         }
@@ -2017,7 +2044,7 @@ public sealed partial class MainForm
                 Title = "导入公共地形库并绑定当前工区（可多选，按列表顺序优先）"
             };
             fileHistory.Prepare(dialog, business: new TerrainLibraryService().Settings().DefaultDirectory);
-            if (dialog.ShowDialog(this) != DialogResult.OK) throw new OperationCanceledException();
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) throw new OperationCanceledException();
             chosenSources = dialog.FileNames;
             if (dialog.FileNames.Length > 1)
             {
@@ -2027,7 +2054,7 @@ public sealed partial class MainForm
                 if(dialog.FileNames.Any(p=>p.EndsWith(".json",StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("集合文件请单独选择；多选仅支持GeoTIFF瓦片。");
                 using var tileDialog = new TerrainTileSelectionDialog(library.Import(dialog.FileNames));
-                if (tileDialog.ShowDialog(this) != DialogResult.OK) throw new OperationCanceledException();
+                if (NativeWpf.NativeSpatialDialog.Show(tileDialog, this) != DialogResult.OK) throw new OperationCanceledException();
                 var selection = library.Select(tileDialog.SelectedAssets, overlapConfirmed: true);
                 filePath = new WorkareaTerrainService().Bind(Root,CurrentWorkareaRelativePath,selection);
             }
@@ -2070,7 +2097,7 @@ public sealed partial class MainForm
         if (_routePlan is not null &&
             !RouteTerrainCoversCurrentWorkarea(dem, out string coverageMessage))
         {
-            MessageBox.Show(
+            NativeWpf.NativeSpatialDialog.Message(
                 this,
                 coverageMessage,
                 "地形范围不足",
@@ -2293,7 +2320,7 @@ public sealed partial class MainForm
             };
 
             fileHistory.Prepare(dialog, current: source);
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK)
                 throw new OperationCanceledException();
 
             source = dialog.FileName;
@@ -2307,7 +2334,7 @@ public sealed partial class MainForm
 
         if (inspection.DisconnectedLines.Count == 0)
         {
-            MessageBox.Show(
+            NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"未检测到断开测线。\r\n\r\n源测线：{inspection.SourceLineCount} 条",
                 "凹形边界断线处理",
@@ -2400,7 +2427,7 @@ public sealed partial class MainForm
             endpointInspection.DisconnectedLines.Count > 0)
         {
             int disconnected = endpointInspection.DisconnectedLines.Count;
-            DialogResult answer = MessageBox.Show(
+            DialogResult answer = NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"检测到 {disconnected} 条凹形边界断开测线。\r\n\r\n" +
                 "原始表包含同一 L 号的多段端点（包括 X/Y 同时为空的断段分隔行），" +
@@ -2610,7 +2637,7 @@ public sealed partial class MainForm
 
             if (cm is < -180 or > 180)
             {
-                MessageBox.Show(
+                NativeWpf.NativeSpatialDialog.Message(
                     this,
                     "中央子午线必须位于 -180° 到 180° 之间。",
                     "中央子午线无效",
@@ -2682,7 +2709,7 @@ public sealed partial class MainForm
             preview +=
                 "\r\n确认使用这个中央子午线和当前反算范围吗？";
 
-            DialogResult answer = MessageBox.Show(
+            DialogResult answer = NativeWpf.NativeSpatialDialog.Message(
                 this,
                 preview,
                 "确认反算位置",
@@ -2696,7 +2723,7 @@ public sealed partial class MainForm
                     if (workspace.CentralMeridian.HasValue &&
                         Math.Abs(workspace.CentralMeridian.Value - cm) > 1e-9)
                     {
-                        DialogResult updateProject = MessageBox.Show(
+                        DialogResult updateProject = NativeWpf.NativeSpatialDialog.Message(
                             this,
                             $"当前工区空间基准为 {workspace.CentralMeridian.Value:0.########}°E，" +
                             $"你刚确认的航线中央子午线为 {cm:0.########}°E。\r\n\r\n" +
@@ -2919,14 +2946,14 @@ public sealed partial class MainForm
             _routeEditedSorties.Count > 0 ||
             _routeReversedSorties.Count > 0 ||
             _routeBoundaryAdjustedSorties.Count > 0;
-        if (_routePlan is not null &&
-            hasManualEdits &&
+        if ((HasTieLineDraft || (_routePlan is not null && hasManualEdits)) &&
             !ConfirmContextSwitch(
                 "重新生成航线并替换当前人工修改"))
         {
             return;
         }
 
+        CloseTieLineDesigner();
         TryLoadProjectTerrainForRoute();
 
         string source = _routeWorkspace.GetCsvPath();
@@ -3102,7 +3129,7 @@ public sealed partial class MainForm
             string examples = string.Join("；",
                 _routePlan.OverLimitRoundTrips.Take(3)
                     .Select(x => $"{x.First} / {x.Second}: {x.LengthM / 1000.0:F3} km"));
-            MessageBox.Show(this,
+            NativeWpf.NativeSpatialDialog.Message(this,
                 $"检测到最终生成的架次超过最大单架次长度。\r\n\r\n" +
                 $"设定上限：{options.MaxSortieKm:0.###} km\r\n" +
                 $"超限架次：{over.Length} 个\r\n" +
@@ -3494,7 +3521,7 @@ public sealed partial class MainForm
         RouteSortie sortie = _routePlan!.Sorties[i];
         RouteSortie snapshot = CloneRouteSortieState(sortie);
         using var editor = new RouteEditorDialog(this, sortie, _routePlan.Inference.Endpoints);
-        editor.ShowDialog(this);
+        NativeWpf.NativeSpatialDialog.Show(editor, this);
         if (editor.WasEdited || editor.ReverseParityChanged)
         {
             try
@@ -3611,7 +3638,7 @@ public sealed partial class MainForm
             ApplyArtifactChanges(routeExport.RegisteredArtifacts);
         }
         AutoSaveRouteProjectSnapshot(_routePlan!, output, workareaName);
-        FileInteractions.For(this, "route_export", "output").OutputSucceeded(output, directory: true);
+        ReportRouteExport(output, bundle.OutputPaths.Count);
 
         string kmlMode = kml
             ? (kmlIncludeElevation ? "KML=DEM+AGL 高程" : "KML=无高程")
@@ -3736,13 +3763,19 @@ public sealed partial class MainForm
             paths,
             "route_export");
         AutoSaveRouteProjectSnapshot(_routePlan!, output, workareaName);
-        FileInteractions.For(this, "route_export", "output").OutputSucceeded(layout.BaseDirectory, directory: true);
+        ReportRouteExport(layout.BaseDirectory, paths.Count);
 
         SetStatus(
             $"当前架次导出完成：{sortieStem}，{paths.Count} 个文件 → " +
             $"{layout.BaseDirectory}" +
             (kml ? $"；KML={(kmlIncludeElevation ? "DEM+AGL 高程" : "无高程")}" : ""));
         TransientNotice.Show(this, $"当前架次文件已生成：{paths.Count} 个文件", "文件写入成功");
+    }
+
+    private void ReportRouteExport(string directory, int fileCount, bool needsReview = false)
+    {
+        FileInteractions.For(this, "route_export", "output").OutputSucceeded(directory, directory: true);
+        _routeWorkspace.ShowExportReceipt(directory, fileCount, needsReview);
     }
 
     private void ExportRouteAllAndRegister()
@@ -3836,6 +3869,7 @@ public sealed partial class MainForm
 
         if (!managed || !IsProjectInitialized())
         {
+            ReportRouteExport(bundle.OutputDirectory, bundle.OutputPaths.Count);
             SetStatus(
                 $"KML/CSV 已临时导出：{bundle.OutputPaths.Count} 个文件；" +
                 $"KML={(kmlIncludeElevation ? "DEM+AGL 高程" : "无高程")}；" +
@@ -3865,6 +3899,7 @@ public sealed partial class MainForm
                     CurrentWorkareaId));
         string manifest = finalized.ManifestPath;
         var imported = finalized.ImportedResult;
+        ReportRouteExport(bundle.OutputDirectory, bundle.OutputPaths.Count + 1, imported.Status != "PASSED");
 
         RefreshArtifacts();
         RefreshProject();
@@ -3885,7 +3920,7 @@ public sealed partial class MainForm
         }
         else
         {
-            MessageBox.Show(
+            NativeWpf.NativeSpatialDialog.Message(
                 this,
                 $"航线文件已经写入，但管理平台结果状态为：" +
                 $"{UiText.Display(imported.Status)}\r\n" +
@@ -3949,6 +3984,7 @@ public sealed partial class MainForm
                 ApplyArtifactChanges(routeExport.RegisteredArtifacts);
             AutoSaveRouteProjectSnapshot(plan, output, workareaName);
         }
+        ReportRouteExport(output, outputs.Count);
         SetStatus($"分区航线导出完成：{plans.Length} 个子区，共 {outputs.Count} 个 CSV/KML 文件；未回退到完整工区。");
         TransientNotice.Show(this, $"已导出 {plans.Length} 个切分子区的 CSV/KML", "分区航线导出完成");
     }
@@ -4043,7 +4079,9 @@ public sealed partial class MainForm
         return path;
     }
 
-    private void SaveRouteProject()
+    private void SaveRouteProject() => SaveRouteProject(preferOpenedPath: false);
+
+    private void SaveRouteProject(bool preferOpenedPath)
     {
         RoutePlanResult? savePlan = _routePlan ?? _routePartitionContexts.Values.OrderBy(c => c.Index)
             .Select(c => c.Plan).FirstOrDefault(p => p is not null);
@@ -4061,57 +4099,64 @@ public sealed partial class MainForm
         if (_routePartitionContexts.Count == 0)
             EnsureCurrentRoutePlanBoundarySafe(savePlan);
 
-        bool managed = TryGetManagedOutputContext(
-            out string projectName,
-            out _,
-            out string workareaName);
-
-        string partitionSuffix = !string.IsNullOrWhiteSpace(savePlan.PartitionCode)
-                ? $"_{savePlan.PartitionCode}"
-                : "";
-        string defaultName = managed
-            ? $"{projectName}_{workareaName}{partitionSuffix}_绘制航线工程.json"
-            : $"绘制航线工程{partitionSuffix}.json";
-
-        var values = PromptDialog.Show(
-            this,
-            "保存绘制航线编辑工程",
-            [
-                new PromptField(
-                    "name",
-                    "文件名",
-                    defaultName,
-                    Required: true)
-            ],
-            note: managed
-                ? "当前已选择项目和工区；工程文件写入受管目录。"
-                : "当前未同时选择项目和工区；工程文件将按临时工具使用，手动选择保存位置。");
-
-        if (values is null)
-            return;
-
-        string fileName =
-            Path.GetFileName(values["name"].Trim());
-
-        if (!fileName.EndsWith(
-                ".json",
-                StringComparison.OrdinalIgnoreCase))
+        string? openedPath = preferOpenedPath ? CurrentOpenedRouteProject(savePlan)?.Path : null;
+        string? path = openedPath;
+        bool managed = TryGetManagedOutputContext(out string projectName, out _, out string workareaName);
+        if (path is null)
         {
-            fileName += ".json";
+            string partitionSuffix = !string.IsNullOrWhiteSpace(savePlan.PartitionCode)
+                    ? $"_{savePlan.PartitionCode}"
+                    : "";
+            string defaultName = managed
+                ? $"{projectName}_{workareaName}{partitionSuffix}_绘制航线工程.json"
+                : $"绘制航线工程{partitionSuffix}.json";
+
+            var values = PromptDialog.Show(
+                this,
+                "保存绘制航线编辑工程",
+                [
+                    new PromptField(
+                        "name",
+                        "文件名",
+                        defaultName,
+                        Required: true)
+                ],
+                note: managed
+                    ? "当前已选择项目和工区；工程文件写入受管目录。"
+                    : "当前未同时选择项目和工区；工程文件将按临时工具使用，手动选择保存位置。");
+
+            if (values is null)
+                return;
+
+            string fileName =
+                Path.GetFileName(values["name"].Trim());
+
+            if (!fileName.EndsWith(
+                    ".json",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                fileName += ".json";
+            }
+
+            path = ResolveToolOutputFilePath(
+                "route_project",
+                "保存绘制航线编辑工程",
+                fileName,
+                "JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+                ".json");
+
         }
 
-        string path = ResolveToolOutputFilePath(
-            "route_project",
-            "保存绘制航线编辑工程",
-            fileName,
-            "JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
-            ".json");
-
-        string routeOutput = RequireRouteOutput();
+        string rememberedOutput = _routeWorkspace.GetOutputPath();
+        string routeOutput = openedPath is not null && !string.IsNullOrWhiteSpace(rememberedOutput)
+            ? rememberedOutput : RequireRouteOutput();
         _routeWorkspace.SetOutputPath(
             routeOutput);
 
-        _routePlanningWorkflow.SaveProject(
+        string? expectedRevision = _openedRouteProject is { } opened &&
+            string.Equals(Path.GetFullPath(path), opened.Path, StringComparison.OrdinalIgnoreCase)
+                ? opened.Revision : null;
+        string savedRevision = _routePlanningWorkflow.SaveProject(
             path,
             savePlan,
             routeOutput,
@@ -4119,7 +4164,10 @@ public sealed partial class MainForm
             _routeWorkspace.GetCoordModeText(),
             _routeWorkspace.GetStartDirectionText(),
             _routeWorkspace.GetPartitionStartSideText(),
-            CaptureRouteSubdivisionWorkspace(savePlan));
+            CaptureRouteSubdivisionWorkspace(savePlan),
+            expectedRevision);
+
+        RememberOpenedRouteProject(path, savedRevision, savePlan.SourcePath, savePlan.PartitionManifestPath);
 
         if (IsProjectInitialized())
             _userContext.SaveLastRouteProject(Root, path);
@@ -4159,7 +4207,7 @@ public sealed partial class MainForm
                 Title = "载入绘制航线工程"
             };
             fileHistory.Prepare(dialog);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
             filePath = dialog.FileName;
         }
 
@@ -4167,7 +4215,7 @@ public sealed partial class MainForm
             throw new InvalidDataException("请选择有效的航线工程 JSON。");
 
         if (!ResolveSiteDraft("载入工程")) return;
-        if (RouteWorkspaceHasUnsavedChanges &&
+        if ((RouteWorkspaceHasUnsavedChanges || HasTieLineDraft) &&
             !ConfirmContextSwitch(
                 "载入航线工程并替换当前未保存航线"))
         {
@@ -4179,7 +4227,9 @@ public sealed partial class MainForm
             fileHistory.InputSucceeded(filePath);
             if (IsProjectInitialized()) _userContext.SaveLastRouteProject(Root, filePath);
         }
-        RouteProjectFile project = _routePlanningWorkflow.LoadProject(filePath);
+        var snapshot = _routePlanningWorkflow.OpenProjectSnapshot(filePath);
+        RouteProjectFile project = snapshot.Project;
+        CloseTieLineDesigner();
         // Startup cache restoration must never solicit a new spatial-reference
         // decision or promote the cached route value to project authority.
         if (restoringCachedProject && RouteCentralMeridianPolicy.ConfirmedProjectValue(
@@ -4194,6 +4244,7 @@ public sealed partial class MainForm
             _routeWorkspace.SetOutputPath(project.OutputDirectory);
             _routeWorkspace.SelectHeaderlessOrderText(project.HeaderlessOrder);
             RestoreRouteSubdivisionWorkspace(subdivision);
+            RememberOpenedRouteProject(filePath, snapshot.Revision, project.CsvPath, project.PartitionManifestPath);
             if (!restoringCachedProject) RememberOpenedProject();
             SetStatus($"已恢复完整分区工程：{subdivision.Partitions.Count} 个子区（保留各自人工编辑）；来源变化见分区状态。");
             return;
@@ -4287,6 +4338,7 @@ public sealed partial class MainForm
         SetStatus(sourceChanged
             ? $"航线工程已载入，但原始端点 CSV 已发生变化，请重新生成并核对：{filePath}"
             : $"航线工程已载入：{filePath}");
+        RememberOpenedRouteProject(filePath, snapshot.Revision, project.CsvPath, project.PartitionManifestPath);
         if (!restoringCachedProject) RememberOpenedProject();
     }
 

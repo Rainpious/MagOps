@@ -62,7 +62,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     private readonly TextBox _coordParameterDetails = new() { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both,
         WordWrap = true, Dock = DockStyle.Fill };
     private readonly DataGridView _coordResults = GridFactory.Create();
-    private readonly TabControl _coordDisplayTabs = new();
+    private readonly TabControl _coordDisplayTabs = new SectionTabs();
     private readonly CoordinatePreviewPanel _coordPreview = new();
     private readonly TextBox _coordMeasurement = new() { ReadOnly = true, Multiline = true,
         ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Height = 108 };
@@ -157,11 +157,9 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        root.Controls.Add(UiComponents.PageHeader(
-            "坐标与空间",
-            "进入页面时优先读取当前工区已有坐标成果；输入、投影参数、结果预览和导出按工作流分区。"), 0, 0);
+        root.Controls.Add(UiComponents.PageHeader("坐标与空间"), 0, 0);
 
-        var sections = new TabControl { Dock = DockStyle.Fill, Multiline = false };
+        var sections = new SectionTabs { Dock = DockStyle.Fill, Multiline = false };
         _sections = sections;
         var converterTab = new TabPage("坐标转换") { Padding = new Padding(6), AutoScroll = true };
         var recordsTab = new TabPage("坐标记录 / 空间审计") { Padding = new Padding(6), AutoScroll = true };
@@ -181,62 +179,35 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
-        converterBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        converterBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        converterBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        converterBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
 
         var left = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 20,
+            RowCount = 21,
             AutoScroll = true,
             Padding = new Padding(6),
             Margin = new Padding(0, 0, 4, 0)
         };
-        left.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         int row = 0;
-        left.Controls.Add(new Label
-        {
-            Text = "1  输入与项目成果",
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Margin = new Padding(3, 0, 3, 7)
-        }, 0, row);
-        left.SetColumnSpan(left.GetControlFromPosition(0, row)!, 2);
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        row++;
-
-        var projectSourceRow = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-            Margin = new Padding(3, 0, 3, 6),
-            Padding = Padding.Empty
-        };
-        projectSourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        projectSourceRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _coordProjectSourceSummary.Text = "项目成果：进入本页时自动检查当前工区。";
         _coordProjectSourceSummary.AutoSize = true;
         _coordProjectSourceSummary.ForeColor = UiTheme.TextSecondary;
         _coordProjectSourceSummary.MaximumSize = new Size(420, 0);
-        _coordProjectSourceSummary.Margin = new Padding(0, 6, 8, 0);
-        projectSourceRow.Controls.Add(_coordProjectSourceSummary, 0, 0);
-        projectSourceRow.Controls.Add(UiComponents.Button(
-            "重新读取项目成果",
-            (_, _) => _actions.ReloadProjectResult(),
-            UiButtonRole.Subtle,
-            minimumHeight: 32), 1, 0);
-        left.Controls.Add(projectSourceRow, 0, row);
-        left.SetColumnSpan(projectSourceRow, 2);
+        _coordProjectSourceSummary.Margin = new Padding(3, 0, 3, 6);
+        _coordProjectSourceSummary.Visible = false;
+        left.Controls.Add(_coordProjectSourceSummary, 0, row);
+        left.SetColumnSpan(_coordProjectSourceSummary, 2);
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         row++;
 
         AddCoordinateWorkbenchField(left, row++, "输入格式", _coordMode);
         _coordMode.DropDownStyle = ComboBoxStyle.DropDownList;
-        _coordMode.Items.AddRange(["度分秒", "小数格式（十进制度）", "XY"]);
+        _coordMode.Items.AddRange(["度分秒", "小数格式", "XY"]);
         _coordMode.SelectedIndex = 0;
         _coordMode.SelectedIndexChanged += (_, _) =>
         {
@@ -256,30 +227,27 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         _coordInput.ScrollBars = ScrollBars.Both;
         _coordInput.WordWrap = false;
         _coordInput.Dock = DockStyle.Fill;
-        _coordInput.PlaceholderText = "支持 DMS、十进制度、XY；可粘贴“点号 / 经度 / 纬度”表格，也兼容无表头“点号→经度→纬度”每三行一组。";
+        _coordInput.PlaceholderText = "粘贴点号和坐标，每行一个点";
         left.Controls.Add(_coordInput, 1, row);
         left.RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
         row++;
 
-        var inputHint = new Label
-        {
-            Text = "度分秒兼容完整两字段、三列表格、无表头每三行一组、六列 D/M/S、自定义分隔符和半球标记；检测到 °/分秒符号时会自动切换为度分秒。",
-            AutoSize = true,
-            MaximumSize = new Size(520, 0),
-            Margin = new Padding(3, 2, 3, 6)
-        };
-        left.Controls.Add(inputHint, 0, row);
-        left.SetColumnSpan(inputHint, 2);
+        var inputHelp = new ToolTip();
+        Disposed += (_, _) => inputHelp.Dispose();
+        inputHelp.SetToolTip(_coordMode, "小数格式按十进制度输入经纬度。");
+        inputHelp.SetToolTip(_coordInput, "可粘贴点号、经度、纬度三列，也可每点分三行输入。度分秒支持半球标记、自定义分隔符和六列 D/M/S。");
+        var convert = UiComponents.Button("转换坐标", (_, _) => _actions.ConvertCoordinates(), UiButtonRole.Primary);
+        left.Controls.Add(convert, 1, row++);
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        row++;
 
-        left.Controls.Add(new Label
+        var dmsCaption = new Label
         {
             Text = "DMS 分隔符",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Margin = new Padding(3, 7, 3, 3)
-        }, 0, row);
+        };
+        left.Controls.Add(dmsCaption, 0, row);
         var separatorActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -301,12 +269,15 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         row++;
         UpdateCoordinateSeparatorSummary();
+        void RefreshDmsOptions() => dmsCaption.Visible = separatorActions.Visible = _coordMode.SelectedIndex == 0;
+        _coordMode.SelectedIndexChanged += (_, _) => RefreshDmsOptions();
+        RefreshDmsOptions();
 
         var separator = new Panel
         {
             Dock = DockStyle.Fill,
             Height = 1,
-            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = UiTheme.Border,
             Margin = new Padding(3, 6, 3, 8)
         };
         left.Controls.Add(separator, 0, row);
@@ -316,9 +287,9 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
         var projectionTitle = new Label
         {
-            Text = "2  投影参数",
+            Text = "投影参数",
             AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
+            Font = UiTheme.SectionFont,
             Margin = new Padding(3, 0, 3, 7)
         };
         left.Controls.Add(projectionTitle, 0, row);
@@ -343,7 +314,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         AddCoordinateWorkbenchField(left, row++, "UTM带号 / 半球", utmOptions);
         AddCoordinateWorkbenchField(left, row++, "经纬度与精度", _coordProjectionNotice);
 
-        AddCoordinateWorkbenchField(left, row++, "椭球 / 基准", _coordDatum);
+        AddCoordinateWorkbenchField(left, row++, "坐标基准", _coordDatum);
         _coordDatum.DropDownStyle = ComboBoxStyle.DropDownList;
         _coordDatum.Items.AddRange(["CGCS2000", "WGS84"]);
         _coordDatum.SelectedIndex = 0;
@@ -353,10 +324,10 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         _coordAxis.Items.AddRange(["GIS：X=Easting / Y=Northing", "测绘：X=Northing / Y=Easting"]);
         _coordAxis.SelectedIndex = 0;
 
-        AddCoordinateWorkbenchField(left, row++, "中央子午线（°）", _coordCentralMeridian);
+        AddCoordinateWorkbenchField(left, row++, "中央子午线 (°)", _coordCentralMeridian);
         _coordCentralMeridian.PlaceholderText = "自动或手工，如 117";
 
-        _coordAutoMeridian.Text = "根据经纬度自动确定三度带中央子午线";
+        _coordAutoMeridian.Text = "自动确定中央子午线";
         _coordAutoMeridian.Checked = true;
         _coordAutoMeridian.AutoSize = true;
         _coordAutoMeridian.CheckedChanged += (_, _) => UpdateCoordinateModeUi();
@@ -365,20 +336,19 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         row++;
 
-        AddCoordinateWorkbenchField(left, row++, "假东（m）", _coordFalseEasting);
+        AddCoordinateWorkbenchField(left, row++, "假东 (m)", _coordFalseEasting);
         _coordFalseEasting.Text = "500000";
-        AddCoordinateWorkbenchField(left, row++, "假北（m）", _coordFalseNorthing);
+        AddCoordinateWorkbenchField(left, row++, "假北 (m)", _coordFalseNorthing);
         _coordFalseNorthing.Text = "0";
         _coordProjection.SelectedIndexChanged += (_, _) => UpdateProjectionUi();
         _coordUtmZone.ValueChanged += (_, _) => UpdateProjectionUi();
         _coordHemisphere.SelectedIndexChanged += (_, _) => UpdateProjectionUi();
-        UpdateProjectionUi();
 
         var outputSeparator = new Panel
         {
             Dock = DockStyle.Fill,
             Height = 1,
-            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = UiTheme.Border,
             Margin = new Padding(3, 6, 3, 8)
         };
         left.Controls.Add(outputSeparator, 0, row);
@@ -388,9 +358,9 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
         var outputTitle = new Label
         {
-            Text = "3  输出设置",
+            Text = "输出格式",
             AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
+            Font = UiTheme.SectionFont,
             Margin = new Padding(3, 0, 3, 7)
         };
         left.Controls.Add(outputTitle, 0, row);
@@ -417,23 +387,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         }, 0, row);
         left.Controls.Add(_coordIncludeZoneNumber, 1, row);
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        row++;
-
-        var convertActions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            WrapContents = true,
-            AutoScroll = false,
-            Margin = new Padding(0, 6, 0, 0)
-        };
-        convertActions.Controls.Add(Button("转换坐标", (_, _) => _actions.ConvertCoordinates(), UiButtonRole.Primary));
-        convertActions.Controls.Add(Button("设为工区边界", (_, _) => _actions.BindBoundary(), UiButtonRole.Subtle));
-        convertActions.Controls.Add(Button("设为筛选矩形", (_, _) => _actions.UseWorkareaRange(), UiButtonRole.Subtle));
-        left.Controls.Add(convertActions, 0, row);
-        left.SetColumnSpan(convertActions, 2);
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        row++;
+        UpdateProjectionUi();
 
         var kmlGroup = new GroupBox
         {
@@ -508,8 +462,6 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         _coordKmlTemplatePathLabel.Margin = new Padding(3, 4, 3, 5);
         kmlLayout.Controls.Add(_coordKmlTemplatePathLabel, 0, 2);
 
-        kmlLayout.Controls.Add(UiComponents.HelpLabel(
-            "这里只配置范围 KML 的显示样式；实际导出统一在右侧底部“导出”区完成。"), 0, 3);
         kmlGroup.Controls.Add(kmlLayout);
 
         _coordKmlBuiltInSky.CheckedChanged += (_, _) =>
@@ -529,9 +481,9 @@ internal sealed class CoordinateWorkspaceControl : UserControl
                 CoordinateKmlTemplateChoice.Custom,
                 _coordKmlCustom.Checked);
 
-        left.Controls.Add(kmlGroup, 0, row);
-        left.SetColumnSpan(kmlGroup, 2);
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var kmlStylePage = new TabPage("KML 样式") { Padding = new Padding(6), AutoScroll = true };
+        kmlStylePage.Controls.Add(kmlGroup);
+        sections.TabPages.Add(kmlStylePage);
 
         converterBody.Controls.Add(left, 0, 0);
 
@@ -546,7 +498,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         // Reserve two compact action rows; AutoSize flow panels can consume the
         // entire remaining height and collapse the results to one pixel.
-        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 64 * DeviceDpi / 96f));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 77 * DeviceDpi / 96f));
 
         _coordDisplayTabs.Dock = DockStyle.Fill;
         _coordDisplayTabs.Multiline = false;
@@ -564,18 +516,25 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Padding = Padding.Empty
         };
         resultLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        resultLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 100 * DeviceDpi / 96f));
+        resultLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         resultLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _coordWarning.Text = "输入或粘贴坐标后点击“转换”生成结果表。";
-        _coordWarning.AutoSize = true;
-        _coordWarning.MaximumSize = new Size(760, 0);
+        _coordWarning.AutoSize = false;
+        _coordWarning.AutoEllipsis = true;
+        _coordWarning.Dock = DockStyle.Fill;
+        _coordWarning.Height = Font.Height + 8;
         _coordWarning.Margin = new Padding(0, 2, 0, 6);
+        var warningTip = new ToolTip();
+        Disposed += (_, _) => warningTip.Dispose();
+        _coordWarning.TextChanged += (_, _) => warningTip.SetToolTip(_coordWarning, _coordWarning.Text);
         resultLayout.Controls.Add(_coordWarning, 0, 0);
 
         var parameterBox = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 2),
@@ -592,9 +551,6 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         parameterBox.Controls.Add(_coordParameterSummary, 0, 0);
         var parameterPage = new TabPage("完整参数") { Padding = new Padding(6) };
         parameterPage.Controls.Add(_coordParameterDetails);
-        var parameterDetailsButton = UiComponents.Button("查看完整参数", (_, _) => _coordDisplayTabs.SelectedTab = parameterPage,
-            UiButtonRole.Subtle, minimumHeight: 28);
-        parameterBox.Controls.Add(parameterDetailsButton, 1, 0);
         _coordParameterDetails.Text = "等待坐标输入。";
         _coordParameterSummary.TextChanged += (_, _) => _coordParameterDetails.Text = _coordParameterSummary.Text;
         resultLayout.Controls.Add(parameterBox, 0, 1);
@@ -740,7 +696,11 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
-        copyActions.Controls.Add(Button("IGRF 主场…", (_, _) => _actions.CalculateIgrfField(), UiButtonRole.Subtle));
+        var apply = UiComponents.ActionMenu("应用到工区 ▾",
+            ("设为工区边界", () => _actions.BindBoundary()),
+            ("设为筛选矩形", () => _actions.UseWorkareaRange()));
+        copyActions.Controls.Add(apply);
+        apply.Visible = false;
         var copyMenu = new ContextMenuStrip();
         copyMenu.Items.Add("复制度分秒", null, (_, _) => _actions.CopyCoordinateColumns("dms"));
         copyMenu.Items.Add("复制十进制度", null, (_, _) => _actions.CopyCoordinateColumns("decimal"));
@@ -750,6 +710,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         copyButton.Click += (_, _) => copyMenu.Show(copyButton, new Point(0, copyButton.Height));
         copyButton.Disposed += (_, _) => copyMenu.Dispose();
         copyActions.Controls.Add(copyButton);
+        copyActions.Controls.Add(UiComponents.ActionMenu("坐标工具 ▾",
+            ("IGRF 主场…", () => _actions.CalculateIgrfField())));
         resultActions.Controls.Add(copyActions, 0, 0);
 
         var exportActions = new FlowLayoutPanel
@@ -762,7 +724,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Margin = new Padding(0, 4, 0, 0),
             Padding = Padding.Empty
         };
-        exportActions.Controls.Add(Button("导出范围 KML", (_, _) => _actions.ExportKmlRange(), UiButtonRole.Primary));
+        var exportKml = Button("导出范围 KML", (_, _) => _actions.ExportKmlRange());
+        exportActions.Controls.Add(exportKml);
         var exportMenu = new ContextMenuStrip();
         exportMenu.Items.Add("导出坐标 CSV", null, (_, _) => _actions.ExportCoordinates());
         exportMenu.Items.Add("导出 Oasis PLY", null, (_, _) => _actions.ExportOasisPly());
@@ -771,6 +734,14 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         exportButton.Click += (_, _) => exportMenu.Show(exportButton, new Point(0, exportButton.Height));
         exportButton.Disposed += (_, _) => exportMenu.Dispose();
         exportActions.Controls.Add(exportButton);
+        void RefreshResultActions()
+        {
+            bool hasPoints = _coordResults.DataSource is not null && _previewPointCount > 0;
+            copyButton.Visible = exportKml.Visible = exportButton.Visible = hasPoints;
+            apply.Visible = hasPoints && _previewPointCount >= 2;
+        }
+        _coordResults.DataSourceChanged += (_, _) => RefreshResultActions();
+        RefreshResultActions();
         resultActions.Controls.Add(exportActions, 0, 1);
         right.Controls.Add(resultActions, 0, 1);
 
@@ -810,6 +781,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Margin = new Padding(0, 6, 0, 0)
         };
         recordActions.Controls.Add(Button("刷新坐标记录", (_, _) => _actions.RefreshCoordinateRecords()));
+        recordActions.Controls.Add(Button("重新读取工区坐标", (_, _) => _actions.ReloadProjectResult(), UiButtonRole.Subtle));
         recordActions.Controls.Add(Button("登记当前转换结果", (_, _) => _actions.RegisterCoordinates()));
         var importCoordinateCsv = Button("导入坐标 CSV", (_, _) => _actions.ImportCoordinateCsv(null));
         FileDropSupport.EnableSingle(
@@ -886,8 +858,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         bool gk = GetProjectionKind() == CoordinateProjectionKind.GaussKruger;
         bool xy =
             _coordMode.SelectedIndex == 2;
-        _coordAutoMeridian.Enabled =
-            gk && !xy;
+        _coordAutoMeridian.Enabled = _coordAutoMeridian.Visible = gk && !xy;
         _coordCentralMeridian.Enabled =
             gk && (xy || !_coordAutoMeridian.Checked);
         _coordDmsSeparators.Enabled =
@@ -897,6 +868,14 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             _coordAutoMeridian.Checked = false;
     }
 
+    private static void SetCoordinateFieldVisible(Control field, bool visible)
+    {
+        if (field.Parent is not TableLayoutPanel layout) return;
+        field.Visible = visible;
+        if (layout.GetControlFromPosition(0, layout.GetRow(field)) is { } caption)
+            caption.Visible = visible;
+    }
+
     private void UpdateProjectionUi()
     {
         bool gk = GetProjectionKind() == CoordinateProjectionKind.GaussKruger;
@@ -904,6 +883,13 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         _coordUtmZone.Enabled = _coordHemisphere.Enabled = utm;
         _coordDatum.Enabled = _coordFalseEasting.Enabled = _coordFalseNorthing.Enabled = gk;
         _coordIncludeZoneNumber.Enabled = gk;
+        if (_coordUtmZone.Parent is { } utmOptions) SetCoordinateFieldVisible(utmOptions, utm);
+        SetCoordinateFieldVisible(_coordProjectionNotice, !gk);
+        SetCoordinateFieldVisible(_coordDatum, gk);
+        SetCoordinateFieldVisible(_coordCentralMeridian, gk);
+        SetCoordinateFieldVisible(_coordFalseEasting, gk);
+        SetCoordinateFieldVisible(_coordFalseNorthing, gk);
+        SetCoordinateFieldVisible(_coordIncludeZoneNumber, gk);
         if (!gk)
         {
             if (!_coordDatum.Items.Contains("Kertau (RSO)")) _coordDatum.Items.Add("Kertau (RSO)");
@@ -973,8 +959,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         using var dialog =
             new CoordinateSeparatorDialog(
                 _coordDmsSeparators.Text);
-        if (dialog.ShowDialog(this) !=
-            DialogResult.OK)
+        if (NativeWpf.NativeSpatialDialog.Show(dialog, this) != DialogResult.OK)
         {
             throw new OperationCanceledException();
         }
@@ -1288,11 +1273,10 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     internal string GetDmsSeparators() =>
         _coordDmsSeparators.Text;
 
-    internal void SetProjectSourceSummary(
-        string text)
+    internal void SetProjectSourceSummary(string text, bool showNotice = true)
     {
-        _coordProjectSourceSummary.Text =
-            text;
+        _coordProjectSourceSummary.Text = text;
+        _coordProjectSourceSummary.Visible = showNotice && !string.IsNullOrWhiteSpace(text);
     }
 
     internal void SetWarning(
@@ -1333,8 +1317,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             "输入坐标，或进入本页读取当前工区已有成果。";
         _coordParameterSummary.Text =
             "等待坐标输入。";
-        _coordProjectSourceSummary.Text =
-            "项目成果：等待读取当前工区。";
+        SetProjectSourceSummary("");
     }
 
     internal void ShowConversionResults(
@@ -1373,18 +1356,32 @@ internal sealed class CoordinateWorkspaceControl : UserControl
                 [nameof(CoordinateConversionGridRow.PointId)] =
                     "输入点号",
                 [nameof(CoordinateConversionGridRow.Longitude)] =
-                    "经度（小数）",
+                    "经度（°）",
                 [nameof(CoordinateConversionGridRow.Latitude)] =
-                    "纬度（小数）",
+                    "纬度（°）",
                 [nameof(CoordinateConversionGridRow.LongitudeDms)] =
                     "经度（度分秒）",
                 [nameof(CoordinateConversionGridRow.LatitudeDms)] =
                     "纬度（度分秒）",
                 [nameof(CoordinateConversionGridRow.X)] =
-                    "X",
+                    "X（m）",
                 [nameof(CoordinateConversionGridRow.Y)] =
-                    "Y"
+                    "Y（m）"
             });
+
+        if (_coordResults.Columns[nameof(CoordinateConversionGridRow.PointId)] is { } pointId)
+            pointId.Visible = rows.Any(point => !string.IsNullOrWhiteSpace(point.PointId));
+        foreach (string name in new[]
+                 {
+                     nameof(CoordinateConversionGridRow.Longitude), nameof(CoordinateConversionGridRow.Latitude),
+                     nameof(CoordinateConversionGridRow.LongitudeDms), nameof(CoordinateConversionGridRow.LatitudeDms),
+                     nameof(CoordinateConversionGridRow.X), nameof(CoordinateConversionGridRow.Y)
+                 })
+        {
+            if (_coordResults.Columns[name] is not { } column) continue;
+            column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            column.DefaultCellStyle.Padding = new Padding(3, 0, 6, 0);
+        }
     }
 
     private void InvalidateMeasurement()
@@ -1409,7 +1406,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         {
             using var dialog = new OpenFileDialog { Title = "选择完整工区边界（含全部区域及孔洞）", Filter = "KML 边界|*.kml" };
             FileInteractions.For(this, "coordinate-boundary").Prepare(dialog);
-            if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, FindForm()) != DialogResult.OK) return;
             LoadBoundaryMeasurement(dialog.FileName);
         }, UiButtonRole.Primary);
         importBoundary.AccessibleDescription = "可拖入一个KML边界文件，与点击选择使用同一测量流程。";

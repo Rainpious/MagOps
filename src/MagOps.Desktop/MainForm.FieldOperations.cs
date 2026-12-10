@@ -1,4 +1,4 @@
-﻿using MagOps.Application;
+using MagOps.Application;
 using System.Globalization;
 using System.Drawing.Imaging;
 using MagOps.Core.Domain;
@@ -13,6 +13,9 @@ public sealed partial class MainForm
 {
     private readonly ComboBox _fieldRouteScope = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, DropDownWidth = 240,
         AccessibleName = "任务进度航线范围" };
+    private CancellationTokenSource? _fieldCacheRestore;
+    private FieldMagIncrementalCacheSummary? _fieldScanSummary;
+
     private void BuildFieldOperationsTab()
     {
         FileDropSupport.EnableDirectory(_fieldDataFolder, AdoptFieldDataDirectory,
@@ -20,6 +23,7 @@ public sealed partial class MainForm
         _toolTip.SetToolTip(_fieldDataFolder, "可拖入一个外业数据目录；只设置路径，不自动扫描。");
         var page = new TabPage("外业管理") { Padding = Padding.Empty };
         _fieldOperationsPage = page;
+        Disposed += (_, _) => CancelFieldCacheRestore();
 
         var root = new TableLayoutPanel
         {
@@ -34,7 +38,7 @@ public sealed partial class MainForm
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.Controls.Add(BuildFieldOperationsTopHeader(), 0, 0);
 
-        var tabs = new TabControl
+        var tabs = new SectionTabs
         {
             Dock = DockStyle.Fill,
             Multiline = false,
@@ -44,10 +48,10 @@ public sealed partial class MainForm
         tabs.TabPages.Add(BuildFieldDataWorkspacePage());
         tabs.TabPages.Add(BuildFieldProgressWorkspacePage());
         tabs.TabPages.Add(BuildFieldRecordHubPage());
+        tabs.TabPages.Add(BuildDiurnalQualityPage());
         tabs.TabPages.Add(BuildGroundMagPage());
         tabs.TabPages.Add(BuildIntermediateTablePage());
         tabs.TabPages.Add(BuildExternalPackagesPage());
-        tabs.TabPages.Add(BuildDiurnalQualityPage());
         tabs.TabPages.Add(BuildMotherLineProductionPage());
         root.Controls.Add(tabs, 0, 1);
 
@@ -70,7 +74,7 @@ public sealed partial class MainForm
         };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 3; i++) top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        top.Controls.Add(UiComponents.PageHeader("外业管理", "按项目、工区和作业日核对数据、任务进度与现场记录。"), 0, 0);
+        top.Controls.Add(UiComponents.PageHeader("外业管理"), 0, 0);
         var sources = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         _fieldDataFolder.Dock = DockStyle.None;
         _fieldDataFolder.Width = 260 * DeviceDpi / 96;
@@ -78,25 +82,22 @@ public sealed partial class MainForm
         _fieldDataFolder.Margin = new Padding(4, 8, 6, 2);
         _fieldDataFolder.ReadOnly = true;
         _fieldDataFolder.PlaceholderText = "外业数据目录：默认 05_外业记录与采集成果";
-        sources.Controls.Add(_fieldDataFolder);
         var extraGsm = Button("补充GSM（可拖入）…", (_, _) => RunUi("补充GSM", () => SelectManualGsm19TFiles()));
         FileDropSupport.EnableMultiple(extraGsm, paths => RunUi("补充GSM", () => SelectManualGsm19TFiles(paths)),
             p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn"), canImport: () => Enabled);
-        sources.Controls.Add(extraGsm);
         var extraUav = Button("补充UAV/GNSS（可拖入）…", (_, _) => RunUi("补充UAV", () => SelectManualUavFiles()));
         FileDropSupport.EnableMultiple(extraUav, paths => RunUi("补充UAV", () => SelectManualUavFiles(paths)),
             p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn", ".gpx", ".kml"), canImport: () => Enabled);
-        sources.Controls.Add(extraUav);
         _toolTip.SetToolTip(extraGsm, "补充文件用于当前进度分析；如需归档入库，请使用“导入新数据”。");
         _toolTip.SetToolTip(extraUav, "补充文件用于当前进度分析；如需归档入库，请使用“导入新数据”。");
-        sources.Controls.Add(Button("选择目录…", (_, _) => RunUi("选择项目外业数据目录", SelectFieldDataFolder), UiButtonRole.Subtle));
+        var chooseDirectory = Button("选择目录…", (_, _) => RunUi("选择项目外业数据目录", SelectFieldDataFolder), UiButtonRole.Subtle);
         var importData = Button("导入新数据（可拖入）…", (_, _) => RunUi("导入外业数据", ImportFieldDataFiles), UiButtonRole.Primary);
         FileDropSupport.EnableMultiple(importData, paths => RunUi("导入外业数据", () => ImportFieldDataFilesCore(paths)),
             p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn"),
             canImport: () => !_fieldIntakeBusy && Enabled);
         sources.Controls.Add(importData);
-        sources.Controls.Add(Button("扫描/核对", (_, _) => RunUiBusy("核对项目外业数据",
-            "正在核对外业目录、解析变化文件并更新作业日进度…", AnalyzeSelectedFieldDataAndProgress), UiButtonRole.Subtle));
+        sources.Controls.Add(Button("扫描 / 核对", (_, _) => RunUiBusy("核对项目外业数据",
+            "正在核对外业目录、解析变化文件并更新作业日进度…", AnalyzeSelectedFieldDataAndProgress)));
         _fieldDataFolder.TextChanged += (_, _) => _toolTip.SetToolTip(_fieldDataFolder, _fieldDataFolderFullPath.Length > 0 ? _fieldDataFolderFullPath : _fieldDataFolder.Text);
         top.Controls.Add(sources, 0, 1);
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
@@ -105,21 +106,38 @@ public sealed partial class MainForm
         _fieldDataImportRecursive.Checked = true;
         _fieldDataImportRecursive.Margin = new Padding(4, 8, 4, 2);
         _toolTip.SetToolTip(_fieldDataImportRecursive, "勾选时读取源文件夹所有子目录；取消后手动选择具体文件。");
-        options.Controls.Add(_fieldDataImportRecursive);
-        options.Controls.Add(Button("工区筛选 / 高级参数…", (_, _) => RunUi("工区数据筛选", EditWorkareaScreening), UiButtonRole.Subtle));
+        var screening = Button("工区筛选 / 高级参数…", (_, _) => RunUi("工区数据筛选", EditWorkareaScreening), UiButtonRole.Subtle);
         ConfigureFieldSourceStatusLabel(_fieldBaseStationStatus);
         _fieldBaseStationStatus.Text = "所选作业日：尚未登记日变站。";
-        _fieldBaseStationStatus.MaximumSize = new Size(240 * DeviceDpi / 96, 0);
+        _fieldBaseStationStatus.Dock = DockStyle.None;
+        _fieldBaseStationStatus.AutoSize = true;
+        _fieldBaseStationStatus.Margin = new Padding(3, 9, 8, 3);
+        _fieldBaseStationStatus.MaximumSize = new Size(LogicalToDeviceUnits(420), 0);
+        _fieldBaseStationStatus.TextChanged += (_, _) =>
+            _toolTip.SetToolTip(_fieldBaseStationStatus, _fieldBaseStationStatus.Text);
         options.Controls.Add(_fieldBaseStationStatus);
         var baseMenu = new ContextMenuStrip();
         baseMenu.Items.Add("登记/更新…", null, (_, _) => RunUi("登记/更新日变站", RegisterOrUpdateBaseStationForSelectedDate));
         baseMenu.Items.Add("历史记录…", null, (_, _) => RunUi("日变站记录", () => ShowFieldRecordWindow("base", "日变站记录", BuildBaseStationWorkspaceControl)));
         baseMenu.Items.Add("定位日变站", null, (_, _) => RunUi("定位日变站", LocateFieldBaseStationInPreview));
         var baseButton = Button("日变站 ▾", (_, _) => { }, UiButtonRole.Subtle);
+        baseButton.ContextMenuStrip = baseMenu;
         baseButton.Click += (_, _) => baseMenu.Show(baseButton, new Point(0, baseButton.Height));
         baseButton.Disposed += (_, _) => baseMenu.Dispose();
         options.Controls.Add(baseButton);
-        options.Controls.Add(Button("适配工区", (_, _) => RunUi("适配工区预览", FitFieldPreviewToWorkarea), UiButtonRole.Subtle));
+        var supplemental = new CheckBox { Text = "数据来源与筛选", AutoSize = true, Margin = new Padding(12, 8, 3, 0) };
+        options.Controls.Add(supplemental);
+        var fit = Button("适配工区", (_, _) => RunUi("适配工区预览", FitFieldPreviewToWorkarea), UiButtonRole.Subtle);
+        Control[] extra = [_fieldDataFolder, chooseDirectory, _fieldDataImportRecursive, extraGsm, extraUav, screening, fit];
+        foreach (Control control in extra) control.Visible = false;
+        options.Controls.AddRange(extra);
+        supplemental.CheckedChanged += (_, _) =>
+        {
+            options.SuspendLayout();
+            foreach (Control control in extra) control.Visible = supplemental.Checked;
+            options.ResumeLayout(true);
+            FitToolbarRows();
+        };
         top.Controls.Add(options, 0, 2);
         // FlowLayoutPanel's stretched cell can retain its initial preferred
         // height. Measure the actual wrapped controls rather than that cell.
@@ -306,7 +324,7 @@ public sealed partial class MainForm
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        summaryLayout.Controls.Add(UiComponents.SectionLabel("1", "项目数据识别与规范数据集"), 0, 0);
+        summaryLayout.Controls.Add(UiComponents.SectionLabel("", "数据来源"), 0, 0);
 
         ConfigureFieldSourceStatusLabel(_fieldDataFolderStatus);
         ConfigureFieldSourceStatusLabel(_fieldDataFingerprintStatus);
@@ -316,8 +334,8 @@ public sealed partial class MainForm
             "项目完整规范数据集：等待扫描。";
         summaryLayout.Controls.Add(_fieldDataFolderStatus, 0, 1);
         summaryLayout.Controls.Add(_fieldDataFingerprintStatus, 0, 2);
-        summaryLayout.Controls.Add(UiComponents.HelpLabel(
-            "项目进度按项目时区划分作业日；UAV / GSM-19T 规范数据各输出一个完整整合文件。MagOps 日变在文件内部按绝对 UTC Date 分组，不跨日插值。"), 0, 3);
+        _toolTip.SetToolTip(_fieldDataFingerprintStatus,
+            "进度按项目时区划分作业日。日变按 UTC 日期分组，同日内插值。");
 
         _fieldDataSummary.Dock = DockStyle.Fill;
         _fieldDataSummary.ReadOnly = true;
@@ -325,7 +343,7 @@ public sealed partial class MainForm
         _fieldDataSummary.MinimumSize = new Size(0, 64);
         _fieldDataSummary.ScrollBars = RichTextBoxScrollBars.Vertical;
         _fieldDataSummary.Text =
-            "等待扫描项目数据目录。UAV 依据记录自带绝对时间恢复，项目时区用于项目作业日和进度统计；Raw 原始文件按 record-level 恢复，派生/已拼接文件不重复混入。";
+            "扫描后显示机载与基站记录。";
         summaryLayout.Controls.Add(_fieldDataSummary, 0, 4);
         summaryCard.Controls.Add(summaryLayout);
         root.Controls.Add(summaryCard, 0, 0);
@@ -344,9 +362,11 @@ public sealed partial class MainForm
         dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        dateLayout.Controls.Add(UiComponents.SectionLabel("2", "作业日期分类与 19T 覆盖预览（项目时区）"), 0, 0);
+        dateLayout.Controls.Add(UiComponents.SectionLabel("", "作业日与日变覆盖"), 0, 0);
         ConfigureFieldSourceStatusLabel(_fieldCoverageStatus);
-        _fieldCoverageStatus.Text = "19T 覆盖：等待扫描。绿色 UAV 表示可生产日变，红色表示该时段没有合格 Base；蓝色 19T 表示可插值覆盖，橙色表示被生产门控排除。";
+        _fieldCoverageStatus.Text = "日变覆盖等待扫描。";
+        _toolTip.SetToolTip(_fieldCoveragePreview,
+            "绿色：可生产日变的飞行段。红色：缺合格基站数据。蓝色：可插值的基站数据。橙色：已排除的基站数据。");
         dateLayout.Controls.Add(_fieldCoverageStatus, 0, 1);
         GridFactory.SetEmptyText(_fieldDateGrid, "尚未识别到可按项目时区作业日分类的 UAV / GSM-19T 记录。");
         _fieldDateGrid.MultiSelect = false;
@@ -392,7 +412,7 @@ public sealed partial class MainForm
         };
         filesLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         filesLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        filesLayout.Controls.Add(UiComponents.SectionLabel("3", "文件识别清单"), 0, 0);
+        filesLayout.Controls.Add(UiComponents.SectionLabel("", "识别文件"), 0, 0);
         GridFactory.SetEmptyText(_fieldDataFileGrid, "尚未识别项目数据文件。\r\n日常新增数据优先使用“导入新数据…”，需要核查既有目录时使用“扫描/核对”。");
         filesLayout.Controls.Add(_fieldDataFileGrid, 0, 1);
         filesCard.Controls.Add(filesLayout);
@@ -410,7 +430,7 @@ public sealed partial class MainForm
         };
         qcLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         qcLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        qcLayout.Controls.Add(UiComponents.SectionLabel("4", "作业时间轴与质量提醒（诊断保留 UTC）"), 0, 0);
+        qcLayout.Controls.Add(UiComponents.SectionLabel("", "质量记录（UTC）"), 0, 0);
         GridFactory.SetEmptyText(_fieldDataQcGrid, "暂无 QC 结果。\r\n质量规则只标记风险，不自动删除原始记录。 ");
         qcLayout.Controls.Add(_fieldDataQcGrid, 0, 1);
         qcCard.Controls.Add(qcLayout);
@@ -433,34 +453,13 @@ public sealed partial class MainForm
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
-        actions.Controls.Add(Button(
-            "导入 DJI 飞行记录…",
-            (_, _) => RunUi(
-                "导入 DJI Pilot 2 FlightRecord",
-                ImportDjiFlightRecordFolder),
-            UiButtonRole.Subtle));
-        actions.Controls.Add(Button(
-            "登记 MCDat（不复制）…",
-            (_, _) => RunUi(
-                "登记 DJI MCDat",
-                RegisterDjiMcdatFiles),
-            UiButtonRole.Subtle));
-        actions.Controls.Add(Button(
-            "强制完整重扫",
-            (_, _) => RunUiBusy(
-                "强制完整重扫外业数据",
-                "正在忽略解析缓存并重新读取全部支持文件，请稍候…",
-                () => AnalyzeSelectedFieldDataAndProgress(
-                    forceFullScan: true)),
-            UiButtonRole.Subtle));
-        actions.Controls.Add(Button(
-            "生成完整整合数据",
-            (_, _) => RunUiBusy(
-                "生成完整磁测整合数据",
-                "正在把整个工区周期的 UAV 磁测和 GSM-19T 分别整理为单一完整压缩文档（SourceId + GZip），请稍候…",
-                ExportCanonicalFieldData),
-            UiButtonRole.Subtle));
-
+        actions.Controls.Add(UiComponents.ActionMenu("外业文件工具 ▾",
+            ("导入 DJI 飞行记录…", () => RunUi("导入 DJI Pilot 2 FlightRecord", ImportDjiFlightRecordFolder)),
+            ("登记 MCDat（不复制）…", () => RunUi("登记 DJI MCDat", RegisterDjiMcdatFiles)),
+            ("强制完整重扫", () => RunUiBusy("强制完整重扫外业数据",
+                "正在忽略解析缓存并重新读取全部支持文件…", () => AnalyzeSelectedFieldDataAndProgress(forceFullScan: true))),
+            ("生成完整整合数据", () => RunUiBusy("生成完整磁测整合数据",
+                "正在整理工区机载与基站数据…", ExportCanonicalFieldData))));
         _fieldDiurnalDatumNt.Minimum = -1000000m;
         _fieldDiurnalDatumNt.Maximum = 1000000m;
         _fieldDiurnalDatumNt.DecimalPlaces = 3;
@@ -474,46 +473,40 @@ public sealed partial class MainForm
             _fieldDiurnalDatumConfirmed.Checked = false;
             InvalidateDiurnalQuality();
         };
-        actions.Controls.Add(FieldToolbarLabel("Datum nT（默认0）"));
-        actions.Controls.Add(_fieldDiurnalDatumNt);
-        actions.Controls.Add(Button(
-            "查看 Base 统计",
-            (_, _) => RunUi(
-                "Base 统计",
-                ShowDiurnalBaseStatistics),
-            UiButtonRole.Subtle));
-
         _fieldDiurnalDatumConfirmed.AutoSize = true;
         _fieldDiurnalDatumConfirmed.Text = "确认非零 Datum";
         _fieldDiurnalDatumConfirmed.Margin = new Padding(8, 8, 4, 0);
         _fieldDiurnalDatumConfirmed.Checked = false;
         _fieldDiurnalDatumConfirmed.Enabled = false;
-        actions.Controls.Add(_fieldDiurnalDatumConfirmed);
+        var showDatum = new CheckBox { Text = "日变基值设置", AutoSize = true, Margin = new Padding(8, 7, 4, 0) };
+        var datumCaption = FieldToolbarLabel("Datum（nT）");
+        void UpdateDatumControls()
+        {
+            datumCaption.Visible = _fieldDiurnalDatumNt.Visible = showDatum.Checked;
+            _fieldDiurnalDatumConfirmed.Visible = showDatum.Checked && _fieldDiurnalDatumNt.Value != 0m;
+        }
+        actions.Controls.AddRange([showDatum, datumCaption, _fieldDiurnalDatumNt, _fieldDiurnalDatumConfirmed]);
+        showDatum.CheckedChanged += (_, _) => UpdateDatumControls();
+        _fieldDiurnalDatumNt.ValueChanged += (_, _) => UpdateDatumControls();
+        _toolTip.SetToolTip(showDatum, "默认 Datum 为 0 nT。设置非零基值后须确认。");
+        UpdateDatumControls();
 
         actions.Controls.Add(Button(
             "生成日变",
-            (_, _) => RunUiBusy("生成完整日变", "正在核对 Base 有效性并生成完整日变数据…", ExportDiurnalOnlyFieldData),
-            UiButtonRole.Primary));
-        actions.Controls.Add(Button("查看日变质量", (_, _) => ShowDiurnalQuality(), UiButtonRole.Subtle));
+            (_, _) => RunUiBusy("生成完整日变", "正在核对基站记录并生成日变数据…", ExportDiurnalOnlyFieldData)));
+        actions.Controls.Add(UiComponents.ActionMenu("日变工具 ▾",
+            ("查看日变质量", ShowDiurnalQuality),
+            ("查看基站统计", () => RunUi("Base 统计", ShowDiurnalBaseStatistics)),
+            ("导出 GEMLink 对照包", () => RunUiBusy("导出 GEMLink 黄金对照包",
+                "正在按 UTC 日期生成兼容对照数据…", ExportGemLinkBridgePackage))));
         _diurnalQualityBanner.Controls.Add(_diurnalQualityNotice);
         _diurnalQualityBanner.Controls.Add(Button("查看详情",(_,_)=>ShowDiurnalQuality(),UiButtonRole.Subtle));
         _diurnalQualityBanner.Controls.Add(Button("稍后处理",(_,_)=>_diurnalQualityBanner.Visible=false,UiButtonRole.Subtle));
         actions.Controls.Add(_diurnalQualityBanner);
         actions.Controls.Add(Button(
-            "进入分线与处理",
-            (_, _) => NavigateFeature(FeatureIds.SegmentationProcessing),
-            UiButtonRole.Subtle));
+            "进入分线核验",
+            (_, _) => NavigateFeature(FeatureIds.SegmentationProcessing)));
 
-        actions.Controls.Add(Button(
-            "导出 GEMLink 对照包",
-            (_, _) => RunUiBusy(
-                "导出 GEMLink 黄金对照包",
-                "正在按 UTC 日期生成仅用于 GEMLink 5.4.8.1 对照验证的兼容数据，请稍候…",
-                ExportGemLinkBridgePackage),
-            UiButtonRole.Subtle));
-
-        actions.Controls.Add(UiComponents.HelpLabel(
-            "生成日变保留完整 Rover 与来源记录，主通道 rigai = Rover - BaseUsed；默认 Datum=0。分线核验、IGRF、T0、dTgz 和 Oasis 处理用 CSV 位于顶部“分线与处理”。"));
         actionsCard.Controls.Add(actions);
         root.Controls.Add(actionsCard, 0, 3);
         actions.Layout += (_, _) =>
@@ -779,7 +772,7 @@ public sealed partial class MainForm
         };
         progressLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         progressLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        progressLayout.Controls.Add(UiComponents.SectionLabel("2", "任务进度"), 0, 0);
+        progressLayout.Controls.Add(UiComponents.SectionLabel("", "任务进度"), 0, 0);
         GridFactory.SetEmptyText(
             _fieldProgressGrid,
             "尚未分析所选日期。\r\n项目扫描后会按项目时区作业日逐日估算每个架次进度。");
@@ -828,7 +821,7 @@ public sealed partial class MainForm
         recommendationHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         recommendationHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         recommendationHeader.Controls.Add(
-            UiComponents.SectionLabel("3", "作业进度和后续安排"), 0, 0);
+            UiComponents.SectionLabel("", "进度地图"), 0, 0);
 
         var imageActions = new FlowLayoutPanel
         {
@@ -848,14 +841,9 @@ public sealed partial class MainForm
             Margin = new Padding(0, 6, 8, 0)
         };
         if (MagOps.Core.Routes.LaunchSitePlanning.Enabled) imageActions.Controls.Add(showRecommendations);
-        imageActions.Controls.Add(Button(
-            "复制预览图",
-            (_, _) => RunUi("复制作业进度预览", CopyFieldProgressPreviewToClipboard),
-            UiButtonRole.Subtle));
-        imageActions.Controls.Add(Button(
-            "导出 JPG",
-            (_, _) => RunUi("导出作业进度预览 JPG", ExportFieldProgressPreviewJpg),
-            UiButtonRole.Subtle));
+        imageActions.Controls.Add(UiComponents.ActionMenu("地图成果 ▾",
+            ("复制预览图", () => RunUi("复制作业进度预览", CopyFieldProgressPreviewToClipboard)),
+            ("导出 JPG", () => RunUi("导出作业进度预览 JPG", ExportFieldProgressPreviewJpg))));
         recommendationHeader.Controls.Add(imageActions, 1, 0);
         recommendationLayout.Controls.Add(recommendationHeader, 0, 0);
 
@@ -961,7 +949,7 @@ public sealed partial class MainForm
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(UiComponents.SectionLabel("4", "项目进度简报"), 0, 0);
+        layout.Controls.Add(UiComponents.SectionLabel("", "进度简报"), 0, 0);
 
         var modeRow = new FlowLayoutPanel
         {
@@ -1072,19 +1060,22 @@ public sealed partial class MainForm
                 ? "—"
                 : WorkareaRelativePathForFieldUi(_fieldDataFolderFullPath);
 
-            bool restored =
-                _fieldMagDataAnalysis is not null ||
-                TryRestoreCachedFieldAnalysis(display);
-            if (!restored)
-                ApplyCachedFieldScanSummary(display);
+            bool restored = _fieldMagDataAnalysis is not null;
+            bool hasSummary = !restored && ApplyCachedFieldScanSummary(display);
 
             RefreshFieldwork();
             RefreshFieldBaseStationContext();
 
-            SetStatus(
-                restored
-                    ? $"外业管理已恢复上次扫描结果：{display}；尚未核对源文件变化。点击“扫描/核对”可执行增量核对。"
-                    : $"外业管理已读取数据目录：{display}；暂无完整扫描快照。需要建立/更新时请点击“扫描/核对”。");
+            if (restored)
+                SetStatus($"外业管理已恢复上次扫描结果：{display}；尚未核对源文件变化。点击“扫描/核对”可执行增量核对。");
+            else if (hasSummary)
+            {
+                SetStatus($"外业管理已读取上次扫描摘要：{display}；正在恢复完整数据。");
+                if (_fieldCacheRestore is null)
+                    _ = RestoreCachedFieldAnalysisAsync(display);
+            }
+            else
+                SetStatus($"外业管理已读取数据目录：{display}；点击“扫描/核对”可建立扫描结果。");
         }
         catch (Exception ex)
         {
@@ -1122,10 +1113,10 @@ public sealed partial class MainForm
         List<BaseStationLogRecord> stations =
             _fieldwork.ListBaseStations(Root)
                 .Where(x =>
-                    x.Date.Equals(
-                        date,
-                        StringComparison.OrdinalIgnoreCase))
-                .OrderBy(x => x.UpdatedAt, StringComparer.OrdinalIgnoreCase)
+                    x.Date.Equals(date, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrEmpty(x.WorkareaRef) || x.WorkareaRef == CurrentWorkareaId))
+                .OrderBy(x => x.WorkareaRef == CurrentWorkareaId ? 1 : 0)
+                .ThenBy(x => x.UpdatedAt, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.RecordId, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -1542,7 +1533,8 @@ public sealed partial class MainForm
     {
         if (!Directory.Exists(path)) throw new DirectoryNotFoundException("外业数据目录不存在。");
         SetFieldDataFolderPath(path, persistSettings: true);
-        ApplyCachedFieldScanSummary(WorkareaRelativePathForFieldUi(_fieldDataFolderFullPath));
+        if (_fieldMagDataAnalysis is null)
+            ApplyCachedFieldScanSummary(WorkareaRelativePathForFieldUi(_fieldDataFolderFullPath));
         FileInteractions.For(this, "field-data-folder").DirectorySucceeded(path);
         SetStatus("已切换外业数据目录，尚未扫描；点击“扫描/核对”后核对变化。");
     }
@@ -1713,34 +1705,104 @@ public sealed partial class MainForm
             quietNoRoute: true);
     }
 
-    private bool TryRestoreCachedFieldAnalysis(
+    private async Task RestoreCachedFieldAnalysisAsync(string displayPath)
+    {
+        var request = new CancellationTokenSource();
+        _fieldCacheRestore = request;
+        long revision = _projectWorkareaContext.Current.Revision;
+        string source = _fieldDataFolderFullPath;
+
+        bool CanApply() =>
+            !IsDisposed && !Disposing &&
+            ReferenceEquals(_fieldCacheRestore, request) &&
+            _projectWorkareaContext.Current.Revision == revision &&
+            string.Equals(_fieldDataFolderFullPath, source, StringComparison.OrdinalIgnoreCase) &&
+            _fieldMagDataAnalysis is null &&
+            (IsFeatureActive(FeatureIds.FieldOperations) ||
+                (IsFeatureActive(FeatureIds.SegmentationProcessing) && _processingCsvInput is null));
+
+        try
+        {
+            string cacheDirectory = FieldMagDataService.ResolveIncrementalCacheDirectory(Root, source);
+            FieldMagCachedAnalysisRestoreResult? restored = await Task.Run(
+                () => FieldMagDataService.RestoreIncrementalAnalysisAsync(source, cacheDirectory, request.Token),
+                request.Token);
+            if (!CanApply()) return;
+            if (restored is null)
+            {
+                SetStatus($"保留上次扫描摘要：{displayPath}；点击“扫描/核对”可更新完整数据。");
+                return;
+            }
+
+            if (_processingReview?.HasUnsavedWorkspaceReview == true)
+            {
+                SetStatus("已读取上次扫描摘要；保存分线复核后可恢复完整数据。");
+                return;
+            }
+
+            while (CanApply())
+            {
+                FieldMagFolderAnalysis raw = WorkareaSpatialService.WithTimeZone(restored.Analysis, _projectTimeZone.Id);
+                WorkareaScreeningInput? savedScreening = _fieldSpatialScreening;
+                WorkareaScreeningInput screening = ResolveWorkareaScreeningInput(raw);
+                DemHeightOptions demOptions = _demHeightOptions;
+                PreparedFieldData data = await Task.Run(
+                    () => PrepareFieldData(raw, screening, demOptions, request.Token), request.Token);
+                if (!CanApply()) return;
+                if (!ReferenceEquals(_fieldSpatialScreening, savedScreening) ||
+                    _demHeightOptions != demOptions || _projectTimeZone.Id != raw.ProjectTimeZoneId ||
+                    ResolveWorkareaScreeningInput(raw).ContextFingerprint != screening.ContextFingerprint)
+                {
+                    continue;
+                }
+
+                if (_processingReview?.HasUnsavedWorkspaceReview == true)
+                {
+                    SetStatus("已读取上次扫描摘要；保存分线复核后可恢复完整数据。");
+                    return;
+                }
+                ApplyRestoredFieldAnalysis(restored, data, displayPath);
+                RefreshFieldBaseStationContext();
+                SetStatus($"外业管理已恢复上次扫描结果：{displayPath}；尚未核对源文件变化。点击“扫描/核对”可执行增量核对。");
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing && ReferenceEquals(_fieldCacheRestore, request))
+                SetStatus($"外业数据快照恢复未完成：{ex.Message}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_fieldCacheRestore, request))
+            {
+                _fieldCacheRestore = null;
+                if (!IsDisposed && !Disposing && IsFeatureActive(FeatureIds.SegmentationProcessing))
+                    UpdateProcessingContextStatus();
+            }
+            request.Dispose();
+        }
+    }
+
+    private void CancelFieldCacheRestore()
+    {
+        CancellationTokenSource? request = _fieldCacheRestore;
+        _fieldCacheRestore = null;
+        request?.Cancel();
+    }
+
+    private void ApplyRestoredFieldAnalysis(
+        FieldMagCachedAnalysisRestoreResult restored,
+        PreparedFieldData data,
         string displayPath)
     {
-        if (string.IsNullOrWhiteSpace(
-            _fieldDataFolderFullPath))
-        {
-            return false;
-        }
-
-        string cacheDirectory =
-            FieldMagDataService.ResolveIncrementalCacheDirectory(
-                Root,
-                _fieldDataFolderFullPath);
-        if (!FieldMagDataService.TryRestoreIncrementalAnalysis(
-            _fieldDataFolderFullPath,
-            cacheDirectory,
-            out FieldMagCachedAnalysisRestoreResult restored))
-        {
-            return false;
-        }
-
-        _fieldMagDataAnalysis = restored.Analysis;
-        _fieldDataAnalysisContextKey =
-            restored.SourceSnapshotKey;
+        _fieldDataAnalysisContextKey = restored.SourceSnapshotKey;
         _fieldAutoAnalysisContextKey = "";
         _fieldProjectTimelineContextKey = "";
-        ApplyFieldDataAnalysis(
-            restored.Analysis);
+        ApplyFieldDataAnalysis(data);
 
         DateTimeOffset beijing =
             ProjectTime.Display(restored.UpdatedAtUtc, _projectTimeZone);
@@ -1749,20 +1811,14 @@ public sealed partial class MainForm
             $"已从项目扫描快照恢复完整识别结果（{beijing:yyyy-MM-dd HH:mm:ss} 项目时区）。" +
             "本次启动尚未递归核对源文件；如现场数据有新增/修改，请点击“扫描/核对”执行增量核对。");
 
-        if (_fieldDateSelector.SelectedItem is
-            FieldDateChoice choice)
+        if (_fieldDateSelector.SelectedItem is FieldDateChoice choice)
         {
-            _fieldOperationsDate.Value =
-                choice.UtcDate;
+            _fieldOperationsDate.Value = choice.UtcDate;
             _fieldAutoAnalysisContextKey = "";
-            AnalyzeFieldOperations(
-                force: true,
-                quietNoRoute: true);
+            AnalyzeFieldOperations(force: true, quietNoRoute: true);
         }
 
-        _fieldDataFolderStatus.Text =
-            $"扫描快照已恢复：{displayPath}；源文件变化尚未核对。";
-        return true;
+        _fieldDataFolderStatus.Text = $"扫描快照已恢复：{displayPath}；源文件变化尚未核对。";
     }
 
     private void LoadFieldOperationsSettings()
@@ -1930,9 +1986,10 @@ public sealed partial class MainForm
         return "";
     }
 
-    private void ApplyCachedFieldScanSummary(
+    private bool ApplyCachedFieldScanSummary(
         string displayPath)
     {
+        _fieldScanSummary = null;
         if (string.IsNullOrWhiteSpace(
             _fieldDataFolderFullPath))
         {
@@ -1940,7 +1997,7 @@ public sealed partial class MainForm
                 "项目数据识别：尚未确定外业数据目录。";
             _fieldDataFingerprintStatus.Text =
                 "项目完整规范数据集：等待扫描。";
-            return;
+            return false;
         }
 
         string cacheDirectory =
@@ -1958,9 +2015,10 @@ public sealed partial class MainForm
             _fieldDataSummary.Text =
                 "当前只读取了外业数据目录，没有递归枚举或解析文件。\r\n" +
                 "首次点击“扫描/核对”会建立项目级文件索引和分文件解析缓存；以后扫描只解析变化文件。";
-            return;
+            return false;
         }
 
+        _fieldScanSummary = summary;
         DateTimeOffset beijing =
             ProjectTime.Display(summary.UpdatedAtUtc, _projectTimeZone);
         string fingerprint =
@@ -1978,21 +2036,35 @@ public sealed partial class MainForm
             $"上次增量扫描：发现 {summary.LastScan.DiscoveredFiles}，复用 {summary.LastScan.ReusedFiles}，" +
             $"新增 {summary.LastScan.AddedFiles}，修改 {summary.LastScan.ChangedFiles}，删除 {summary.LastScan.RemovedFiles}。\r\n" +
             "点击“扫描项目数据”后只重新解析新增/修改/缓存缺失文件；未变化文件直接复用分文件缓存。";
+        return true;
     }
 
     private void SetFieldDataFolderPath(
         string path,
         bool persistSettings = true)
     {
-        _fieldDataFolderFullPath = string.IsNullOrWhiteSpace(path)
-            ? ""
-            : Path.GetFullPath(path);
-        _fieldDataFolder.Text = string.IsNullOrWhiteSpace(_fieldDataFolderFullPath)
-            ? ""
-            : WorkareaRelativePathForFieldUi(_fieldDataFolderFullPath);
-        _fieldDataAnalysisContextKey = "";
-        _fieldAutoAnalysisContextKey = "";
-        _fieldProjectTimelineContextKey = "";
+        string full = string.IsNullOrWhiteSpace(path) ? "" : Path.GetFullPath(path);
+        if (!string.Equals(
+                Path.TrimEndingDirectorySeparator(_fieldDataFolderFullPath),
+                Path.TrimEndingDirectorySeparator(full),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            bool hadFolder = _fieldDataFolderFullPath.Length > 0;
+            CancelFieldCacheRestore();
+            _fieldDataFolderFullPath = full;
+            _fieldDataAnalysisContextKey = "";
+            _fieldAutoAnalysisContextKey = "";
+            _fieldProjectTimelineContextKey = "";
+            if (hadFolder)
+            {
+                _fieldExportAnalysisDependencies = null;
+                _fieldExportAnalysisContext = "";
+                InvalidateDiurnalQuality();
+                ClearFieldDataResults();
+            }
+        }
+
+        _fieldDataFolder.Text = full.Length == 0 ? "" : WorkareaRelativePathForFieldUi(full);
 
         if (persistSettings)
             SaveFieldOperationsSettings();
@@ -2119,6 +2191,8 @@ public sealed partial class MainForm
             return true;
         }
 
+        CancelFieldCacheRestore();
+
         string cacheDirectory =
             FieldMagDataService.ResolveIncrementalCacheDirectory(
                 Root,
@@ -2186,35 +2260,79 @@ public sealed partial class MainForm
 
     private void ApplyFieldDataAnalysis(FieldMagFolderAnalysis analysis)
     {
+        FieldMagFolderAnalysis raw = WorkareaSpatialService.WithTimeZone(analysis, _projectTimeZone.Id);
+        ApplyFieldDataAnalysis(PrepareFieldData(raw, ResolveWorkareaScreeningInput(raw), _demHeightOptions));
+    }
+
+    private static PreparedFieldData PrepareFieldData(
+        FieldMagFolderAnalysis raw,
+        WorkareaScreeningInput screeningInput,
+        DemHeightOptions demOptions,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dem = demOptions.CalculateOnImport && !string.IsNullOrWhiteSpace(demOptions.DemPath)
+            ? DemHeightService.Calculate(raw, demOptions, cancellationToken)
+            : null;
+        cancellationToken.ThrowIfCancellationRequested();
+        var screening = new WorkareaSpatialService().Screen(raw, screeningInput);
+        FieldMagFolderAnalysis analysis = WorkareaSpatialService.Apply(raw, screening);
+        cancellationToken.ThrowIfCancellationRequested();
+        var dateSummaries = FieldMagDataService.BuildProjectDateSummaries(analysis);
+        var coverage = FieldMagCoverageService.Analyze(analysis);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new PreparedFieldData(raw, analysis, screeningInput, screening.Warnings, dem, dateSummaries, coverage,
+            FieldMagDataService.ToBaseSourceSummary(analysis),
+            FieldMagDataService.ToUavSourceSummary(analysis),
+            DiurnalBaseValidityGate.Evaluate(analysis.BaseSamples));
+    }
+
+    private sealed record PreparedFieldData(
+        FieldMagFolderAnalysis Raw,
+        FieldMagFolderAnalysis Analysis,
+        WorkareaScreeningInput ScreeningInput,
+        IReadOnlyList<string> ScreeningWarnings,
+        DemHeightSnapshot? Dem,
+        IReadOnlyList<FieldMagBeijingDateSummary> Dates,
+        IReadOnlyList<FieldMagDailyCoverageSummary> Coverage,
+        FieldSourceSummary Gsm,
+        FieldSourceSummary Uav,
+        DiurnalBaseValiditySummary BaseValidity);
+
+    private void ApplyFieldDataAnalysis(PreparedFieldData data)
+    {
         InvalidateDiurnalQuality();
         if (!_preserveProcessingReview && _processingCsvInput is null) ResetProcessingReview();
-        analysis = ApplyCurrentWorkareaScreening(analysis);
-        _fieldMagDataAnalysis = analysis;
+        _fieldAutoAnalysisContextKey = "";
+        _fieldProjectTimelineContextKey = "";
+        _fieldMagRawAnalysis = data.Raw;
+        _fieldMagDataAnalysis = data.Analysis;
+        _fieldSpatialScreening = data.ScreeningInput;
+        _demHeightSnapshot = data.Dem;
+        FieldMagFolderAnalysis analysis = data.Analysis;
+        IReadOnlyList<FieldMagBeijingDateSummary> dateSummaries = data.Dates;
         SaveFieldOperationsSettings();
         _fieldDataFolderStatus.Text =
             $"项目数据识别：{analysis.Files.Count} 个文件；UAV Raw {analysis.UavRawFileCount}；GSM-19T Raw {analysis.BaseRawFileCount}；派生/已拼接 {analysis.DerivedFileCount}。";
         string fingerprint = analysis.Fingerprint.Length > 16 ? analysis.Fingerprint[..16] : analysis.Fingerprint;
         _fieldDataFingerprintStatus.Text =
-            $"项目完整规范数据集：UAV {analysis.UavSamples.Count} 条；Base {analysis.BaseSamples.Count} 条；项目时区作业日 {FieldMagDataService.BuildProjectDateSummaries(analysis).Count}；QC 风险 {analysis.WarningCount}；指纹 {fingerprint}。";
+            $"项目完整规范数据集：UAV {analysis.UavSamples.Count} 条；Base {analysis.BaseSamples.Count} 条；项目时区作业日 {dateSummaries.Count}；QC 风险 {analysis.WarningCount}；指纹 {fingerprint}。";
         _toolTip.SetToolTip(_fieldDataFolderStatus, WorkareaRelativePathForFieldUi(analysis.SourceDirectory));
         _toolTip.SetToolTip(_fieldDataFingerprintStatus, analysis.Fingerprint);
         if (_fieldMagRawAnalysis is not null && _fieldSpatialScreening is not null)
         {
-            var screening = new WorkareaSpatialService().Screen(_fieldMagRawAnalysis, _fieldSpatialScreening);
             _fieldDataFingerprintStatus.Text += $"\r\n当前工区范围：{_fieldSpatialScreening.Range?.Source ?? "未设置，保留待检查"}；" +
                 $"已排除 {_fieldMagRawAnalysis.UavSamples.Count - analysis.UavSamples.Count:N0} 个 UAV 样点，原始资料保留，可在高级参数恢复。" +
-                (screening.Warnings.Count > 0 ? " " + string.Join("；", screening.Warnings) : "");
+                (data.ScreeningWarnings.Count > 0 ? " " + string.Join("；", data.ScreeningWarnings) : "");
         }
 
         int errors = analysis.QualityIssues.Count(x => x.Severity.Equals("ERROR", StringComparison.OrdinalIgnoreCase));
         int warnings = analysis.QualityIssues.Count(x => x.Severity.Equals("WARNING", StringComparison.OrdinalIgnoreCase));
         int infos = analysis.QualityIssues.Count(x => x.Severity.Equals("INFO", StringComparison.OrdinalIgnoreCase));
-        List<DateTimeOffset> displayStamps = analysis.UavSamples.Select(p => p.TimestampUtc)
-            .Concat(analysis.BaseSamples.Select(p => p.TimestampUtc)).OrderBy(p => p).ToList();
-        string utcRange = displayStamps.Count == 0 ? "—" : FieldProjectRange(displayStamps[0], displayStamps[^1]);
-        IReadOnlyList<FieldMagBeijingDateSummary> dateSummaries =
-            FieldMagDataService.BuildProjectDateSummaries(analysis);
-        _fieldMagCoverage = FieldMagCoverageService.Analyze(analysis);
+        string utcRange = FieldProjectRange(
+            dateSummaries.Min(day => day.FirstTimeUtc),
+            dateSummaries.Max(day => day.LastTimeUtc));
+        _fieldMagCoverage = data.Coverage;
         Dictionary<DateTime, FieldMagDailyCoverageSummary> coverageByDate =
             _fieldMagCoverage.ToDictionary(x => x.BeijingDate.Date);
         int flightDates = dateSummaries.Count(x => x.HasFlightData);
@@ -2320,10 +2438,9 @@ public sealed partial class MainForm
             [nameof(FieldDataQcGridRow.Message)] = 300
         }, minimumWidth: 55);
 
-        FieldSourceSummary gsm = FieldMagDataService.ToBaseSourceSummary(analysis);
-        FieldSourceSummary uav = FieldMagDataService.ToUavSourceSummary(analysis);
-        DiurnalBaseValiditySummary baseValidity =
-            DiurnalBaseValidityGate.Evaluate(analysis.BaseSamples);
+        FieldSourceSummary gsm = data.Gsm;
+        FieldSourceSummary uav = data.Uav;
+        DiurnalBaseValiditySummary baseValidity = data.BaseValidity;
         _fieldGsm19TStatus.Text =
             $"GSM-19T：规范 {gsm.SampleCount} 条；生产可用 {baseValidity.AcceptedRecords} / 排除 {baseValidity.RejectedRecords}；Raw {analysis.BaseRawFileCount} 文件" + FieldTimeSuffix(gsm.FirstTime, gsm.LastTime);
         _fieldUavMagStatus.Text =
@@ -3335,7 +3452,7 @@ public sealed partial class MainForm
                 CurrentWorkareaRelativePath,
                 date,
                 preparedForDate);
-        ApplyDjiDailySummaryToRecord(
+        DjiPilotFlightRecordService.ApplyDailySummary(
             record,
             djiSummary);
 
@@ -3554,26 +3671,6 @@ public sealed partial class MainForm
 
         _fieldOperationsPreview.SelectedSortieName =
             selected;
-    }
-
-    private static void ApplyDjiDailySummaryToRecord(
-        FieldDailyProgressRecord record,
-        DjiDailyFlightSummary summary)
-    {
-        record.DjiFlightCount =
-            summary.FlightCount;
-        record.DjiFlightDistanceKm =
-            summary.TotalDistanceKm;
-        record.DjiFlightDurationSeconds =
-            summary.TotalDurationSeconds;
-        record.DjiMagMatchedFlightCount =
-            summary.MagneticMatchedFlightCount;
-        record.DjiFlightTimeRangeBeijing =
-            summary.BeijingTimeRange;
-        record.DjiFlightSessionIds =
-            summary.Sessions
-                .Select(x => x.SessionId)
-                .ToList();
     }
 
     private void ApplyDjiFlightStatus(
@@ -4025,6 +4122,7 @@ public sealed partial class MainForm
 
     private void ResetFieldOperationsContext()
     {
+        CancelFieldCacheRestore();
         _fieldExportAnalysisDependencies = null;
         _fieldExportAnalysisContext = "";
         InvalidateDiurnalQuality();
@@ -4034,8 +4132,6 @@ public sealed partial class MainForm
         _fieldProjectTimelineContextKey = "";
         _fieldPreferredRouteImportDirectory = "";
         _fieldDataAnalysisContextKey = "";
-        _fieldMagDataAnalysis = null;
-        _fieldMagRawAnalysis = null;
         _demHeightOptions = new();
         _demHeightSnapshot = null;
         _fieldSpatialScreening = null;
@@ -4051,6 +4147,19 @@ public sealed partial class MainForm
         {
             _loadingFieldOperationsSettings = false;
         }
+        ClearFieldDataResults();
+        _fieldManualGsm19TFiles.Clear();
+        _fieldManualUavFiles.Clear();
+        _fieldBaseStationStatus.Text = "所选作业日：尚未登记日变站。";
+        _fieldOperationsPreview.SetBaseStation(null, "");
+    }
+
+    private void ClearFieldDataResults()
+    {
+        _fieldMagDataAnalysis = null;
+        _fieldMagRawAnalysis = null;
+        _fieldScanSummary = null;
+        _demHeightSnapshot = null;
         _fieldDataFileGrid.DataSource = null;
         _fieldDataQcGrid.DataSource = null;
         _fieldDateGrid.DataSource = null;
@@ -4073,8 +4182,6 @@ public sealed partial class MainForm
         {
             _updatingFieldDateSelection = false;
         }
-        _fieldManualGsm19TFiles.Clear();
-        _fieldManualUavFiles.Clear();
         _fieldDailyAnalysis = null;
         _fieldDailyProgressRecord = null;
         _fieldProgressGrid.DataSource = null;
@@ -4093,8 +4200,6 @@ public sealed partial class MainForm
         _fieldRouteSourceStatus.Text = "设计航线：进入外业管理页后自动读取当前工区设计成果。";
         _fieldGsm19TStatus.Text = "GSM-19T：等待读取完整规范数据。";
         _fieldUavMagStatus.Text = "无人机磁测：等待读取完整规范数据。";
-        _fieldBaseStationStatus.Text = "所选作业日：尚未登记日变站。";
-        _fieldOperationsPreview.SetBaseStation(null, "");
         _fieldReportSummary.Text =
             "等待生成项目时区项目进度。\r\n可在“当天简报 / 总进度简报”之间切换预览。";
     }

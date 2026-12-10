@@ -94,7 +94,14 @@ public sealed class FileInteractionHistoryService
         return Update(doc => doc.Directories[DirectoryKey(scope, operation, direction)] = full, out warning);
     }
     public bool RememberResult(FileInteractionScope scope, string operation, string path, bool directory,
-        string artifactId, out string? warning)
+        string artifactId, out string? warning) =>
+        RememberPath(scope, operation, path, directory, artifactId, isOutput: true, out warning);
+
+    public bool RememberReference(FileInteractionScope scope, string operation, string path, out string? warning) =>
+        RememberPath(scope, operation, path, false, "", isOutput: false, out warning);
+
+    private bool RememberPath(FileInteractionScope scope, string operation, string path, bool directory,
+        string artifactId, bool isOutput, out string? warning)
     {
         warning = null;
         if (!(directory ? Directory.Exists(path) : File.Exists(path))) return true;
@@ -109,9 +116,12 @@ public sealed class FileInteractionHistoryService
         var result = new RecentFileResult(stored, relative, directory, artifactId);
         return Update(doc =>
         {
-            doc.Results[scope.Key] = result;
             doc.Results[scope.Key + "|" + operation] = result;
-            doc.Directories[DirectoryKey(scope, operation, "output")] = directory ? full : Path.GetDirectoryName(full)!;
+            if (isOutput)
+            {
+                doc.Results[scope.Key] = result;
+                doc.Directories[DirectoryKey(scope, operation, "output")] = directory ? full : Path.GetDirectoryName(full)!;
+            }
         }, out warning);
     }
     public RecentFileResult? LastResult(FileInteractionScope scope, string operation = "")

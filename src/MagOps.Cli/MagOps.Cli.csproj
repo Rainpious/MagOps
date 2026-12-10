@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MagOps.Application\MagOps.Application.csproj" />
+    <ProjectReference Include="..\MagOps.Reporting\MagOps.Reporting.csproj" />
   </ItemGroup>
 </Project>

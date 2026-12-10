@@ -120,18 +120,20 @@ public sealed class RoutePlanningWorkflow
         return result;
     }
 
-    public void SaveProject(
+    public string SaveProject(
         string path, RoutePlanResult plan, string outputDirectory,
         string headerlessOrder, string coordModeText,
         string startDirectionText, string partitionStartSideText,
-        RouteSubdivisionWorkspace? subdivisionWorkspace = null)
+        RouteSubdivisionWorkspace? subdivisionWorkspace = null, string? expectedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        _projects.Save(path, plan, outputDirectory, headerlessOrder,
-            coordModeText, startDirectionText, partitionStartSideText, subdivisionWorkspace);
+        return _projects.Save(path, plan, outputDirectory, headerlessOrder,
+            coordModeText, startDirectionText, partitionStartSideText, subdivisionWorkspace, expectedRevision);
     }
 
     public RouteProjectFile LoadProject(string path) => _projects.Load(path);
+
+    public RouteProjectSnapshot OpenProjectSnapshot(string path) => _projects.ReadSnapshot(path);
 
     public RouteWorkflowExportResult Export(RoutePlanResult plan, RouteExportRequest request)
     {

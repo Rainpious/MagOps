@@ -146,8 +146,7 @@ internal sealed class CoordinateSeparatorDialog : Form
             "取消",
             (_, _) =>
             {
-                DialogResult = DialogResult.Cancel;
-                Close();
+                NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);
             },
             UiButtonRole.Subtle,
             minimumWidth: 92);
@@ -185,12 +184,12 @@ internal sealed class CoordinateSeparatorDialog : Form
         {
             if (char.IsLetterOrDigit(value))
             {
-                MessageBox.Show(
-                    this,
-                    "字母和数字容易与坐标值、N/E/S/W 半球标记冲突，请改用符号类分隔符。",
-                    "分隔符不适用",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                const string message = "字母和数字容易与坐标值、N/E/S/W 半球标记冲突，请改用符号类分隔符。";
+                if (NativeWpf.NativeSpatialDialog.Owner(this) is { } owner)
+                    System.Windows.MessageBox.Show(owner, message, "分隔符不适用",
+                        System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                else
+                    MessageBox.Show(this, message, "分隔符不适用", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
         }
@@ -248,8 +247,7 @@ internal sealed class CoordinateSeparatorDialog : Form
     private void ApplyAndClose()
     {
         Separators = string.Concat(_values.Select(value => value == '\t' ? "\\t" : value.ToString()));
-        DialogResult = DialogResult.OK;
-        Close();
+        NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK);
     }
 
     internal static string DisplaySeparator(char value) => value switch

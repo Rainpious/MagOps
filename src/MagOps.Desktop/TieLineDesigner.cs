@@ -1,22 +1,27 @@
-using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using MagOps.Core.Routes;
 using MagOps.Infrastructure.Services;
 using P = MagOps.Core.SurveyPlanning.SurveyBoundaryPoint;
 
 namespace MagOps.Desktop;
 
-internal sealed partial class TieLineDesigner : Form
+internal sealed partial class TieLineDesigner : UserControl
 {
     private readonly TieLineWorkspace context;
     private readonly List<RouteCheckLine> lines;
     private readonly Canvas map = new() { Dock = DockStyle.Fill, BackColor = Color.White };
-    private readonly ListBox list = new() { Dock = DockStyle.Fill, HorizontalScrollbar = true };
-    private readonly ListBox net = new() { Dock = DockStyle.Fill, HorizontalScrollbar = true };
+    private readonly ListBox list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly ListBox net = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
     private readonly Label lineCaption = new() { AutoSize = true };
     private readonly Label coverageLabel = new() { AutoSize = true };
     private readonly Label info = new() { AutoSize = true };
-    private readonly bool initiallySaved;
+    private readonly Action<IReadOnlyList<RouteCheckLine>> applyDesign;
+    private readonly Label actionStatus = new() { AutoSize = true, AccessibleName = "操作状态" };
+    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
+    private Control? details;
+    private Control? returnFocus;
+    private bool detailsChanged;
+    private bool saved;
+    internal event EventHandler? DraftStateChanged;
     private readonly Button centerPair = new() { Text = "居中布设", AutoSize = true };
     private readonly Button saveDesign = new() { AutoSize = true };
     private readonly Button exportFlight = new() { Text = "按架次导出 KML", AutoSize = true };
@@ -36,21 +41,60 @@ internal sealed partial class TieLineDesigner : Form
     private string error = "";
     private bool loading;
     private double xmin, ymax, scale;
-    internal IReadOnlyList<RouteCheckLine> Lines => lines;
-    internal bool Changed { get; private set; }
+    internal bool Changed
+    {
+        get => changed;
+        private set
+        {
+            if (changed == value) return;
+            changed = value;
+            DraftStateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+    private bool changed;
+    internal bool HasUnsavedChanges => Changed || detailsChanged;
+
+    private void SetDetailsChanged(bool value)
+    {
+        if (detailsChanged == value) return;
+        detailsChanged = value;
+        DraftStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private sealed class Canvas : Panel { public Canvas() { DoubleBuffered = true; ResizeRedraw = true; } }
     private static NumericUpDown Number(decimal min, decimal max, decimal value) => new() { Minimum = min, Maximum = max, Value = value, DecimalPlaces = 2, Width = 100 };
 
-    public TieLineDesigner(TieLineWorkspace context, List<RouteCheckLine> draft, double step, bool saved, Func<IReadOnlyList<RouteCheckLine>, string, string> export, Func<IReadOnlyList<TieSortie>, string> exportKml)
+    public TieLineDesigner(TieLineWorkspace context, string workareaName, List<RouteCheckLine> draft, double step,
+        bool saved, bool pendingChanges, Action<IReadOnlyList<RouteCheckLine>> applyDesign, Action back,
+        Func<IReadOnlyList<RouteCheckLine>, string, string> export, Func<IReadOnlyList<TieSortie>, string> exportKml)
     {
-        initiallySaved = saved;
-        this.context = context; lines = draft; Text = $"切割线设计 · {Path.GetFileName(context.BoundaryPath)} · {context.Datum} / 中央经线 {context.Meridian}° · 待生成子区 {context.PendingPartitions}"; Width = 1230; Height = 780; MinimumSize = new(870, 560);
-        StartPosition = FormStartPosition.CenterParent;
+        this.context = context;
+        this.applyDesign = applyDesign;
+        this.saved = saved;
+        changed = pendingChanges;
+        lines = draft;
+        this.workareaName = workareaName;
+        returnToRoute = back;
+        Text = "切割线设计";
+        AccessibleName = Text;
+        Dock = DockStyle.Fill;
+        Padding = UiTheme.PagePadding;
+        var header = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        header.Controls.Add(UiComponents.SectionLabel("", "切割线设计"));
+        header.Controls.Add(UiComponents.HelpLabel($"{workareaName} · {Path.GetFileName(context.BoundaryPath)} · {context.Datum} / 中央经线 {context.Meridian}°"
+            + (context.PendingPartitions > 0 ? $" · 待生成子区 {context.PendingPartitions}" : "")));
+        layout.Controls.Add(header, 0, 0);
+        layout.RowStyles.Add(new(SizeType.AutoSize));
+        map.AccessibleName = "切割线和当前架次地图";
+        map.AccessibleDescription = "在架次列表或地图上切换架次。拖动图中菱形可移动整组切割线。";
+        list.AccessibleName = "切割线列表";
+        net.AccessibleName = "主测线交会列表";
         var bounds = context.Region.Rings().SelectMany(r => r).ToArray();
         east.Value = (decimal)bounds.Average(p => p.X); north.Value = (decimal)bounds.Average(p => p.Y);
         azimuth.Value = (decimal)context.Bearing; spacing.Value = (decimal)Math.Clamp(step, .01, 100000); left.Value = right.Value = Math.Min(left.Maximum, 4 * spacing.Value);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
-        layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
+        layout.RowStyles.Add(new(SizeType.Percent, 100));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         var inputs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         inputs.SizeChanged += (_, _) => { foreach (var child in inputs.Controls.OfType<FlowLayoutPanel>()) child.MaximumSize = new(Math.Max(200, inputs.ClientSize.Width - 12), 0); };
@@ -62,35 +106,34 @@ internal sealed partial class TieLineDesigner : Form
         standard.Items.AddRange([TieLineDesign.IndustryStandard, TieLineDesign.RegionalStandard]);
         standard.SelectedItem = draft.LastOrDefault(l => l.Design != null)?.Design?.Standard ?? TieLineDesign.IndustryStandard;
         Input("布设依据", standard); Input("设计说明", designNote);
-        inputs.Controls.Add(Step("1", "布设线组"));
         BuildPairTools(inputs, advanced);
         inputs.Controls.Add(advanced);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        var output = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        static Label Step(string number, string title)
-        {
-            var label = UiComponents.SectionLabel(number, title);
-            label.Margin = new Padding(6, 6, 9, 3);
-            return label;
-        }
         void Bind(FlowLayoutPanel row, Button button, Action action)
         {
-            button.Click += (_, _) => { try { action(); } catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); } };
+            button.Click += (_, _) =>
+            {
+                try { action(); }
+                catch (OperationCanceledException) { actionStatus.Text = "已取消操作。"; }
+                catch (Exception ex) { actionStatus.Text = $"{button.Text}失败 · {ex.Message}"; }
+            };
             row.Controls.Add(button);
         }
-        void Act(string title, Action action) => Bind(actions, new Button { Text = title, AutoSize = true }, action);
-        actions.Controls.Add(Step("2", "核对设计"));
-        Act("架次与续航…", FlightDetails); Act("母线切点…", EditMotherCuts);
+        void Act(FlowLayoutPanel row, string title, Action action) => Bind(row, new Button { Text = title, AutoSize = true }, action);
+        Act(actions, "架次与续航…", FlightDetails);
+        Act(actions, "母线切点…", EditMotherCuts);
         AddTool(advanced, "添加单线", () => Put(false)); AddTool(advanced, "修改单线", () => Put(true));
-        Act("查看本线交点", () =>
+        Act(advanced, "查看本线交点", () =>
         {
             if (list.SelectedIndex < 0 || lines[list.SelectedIndex].Design is not { } d)
                 throw new InvalidOperationException("请在清单选择切割线。");
-            using var detail = new Form { Text = lines[list.SelectedIndex].Name + " · 主测线交点", Width = 580, Height = 410, StartPosition = FormStartPosition.CenterParent };
+            var detail = CreateDetails(lines[list.SelectedIndex].Name + " · 主测线交点", out var close);
             var table = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
             table.Columns.Add("main", "主测线"); table.Columns.Add("east", "东坐标 m"); table.Columns.Add("north", "北坐标 m");
             foreach (var hit in d.Crossings) table.Rows.Add(hit.Label, hit.Point.X.ToString("F2"), hit.Point.Y.ToString("F2"));
-            detail.Controls.Add(table); detail.ShowDialog(this);
+            detail.Controls.Add(table, 0, 1);
+            detail.Controls.Add(close, 0, 2);
+            ShowDetails(detail, close);
         });
         AddTool(advanced, "登记选中原线作控制线", () =>
         {
@@ -103,49 +146,47 @@ internal sealed partial class TieLineDesigner : Form
             lines.Add(control with { Design = control.Design with { Standard = standard.SelectedItem!.ToString()!, DesignNote = designNote.Text.Trim() } });
             Changed = true; RefreshLists();
         });
-        Act("移除所选线组或单线", RemoveSelection);
-        output.Controls.Add(Step("3", "保存与导出"));
-        void ShowExport(string directory)
-        {
-            exportDirectory = directory;
-            openExport.Visible = true;
-            openExport.AccessibleDescription = directory;
-        }
-        Bind(output, exportFlight, () => ShowExport(exportKml(flights)));
-        Bind(advanced, new Button { Text = "导出设计参考资料", AutoSize = true }, () =>
-            ShowExport(export(lines, Changed || !saved ? "草稿" : "已保存设计")));
-        Bind(output, openExport, () => Process.Start(new ProcessStartInfo(exportDirectory!) { UseShellExecute = true }));
+        Act(advanced, "移除所选线组或单线", RemoveSelection);
+        exportFlight.AccessibleDescription = "每架次一个作业 KML，包含执行测段和线间连接。";
+        showFlightExport = () => ShowExport(exportKml(flights));
         saveDesign.Text = context.Mains.Length == 0 ? "保存工区草稿" : "确认到工程";
-        Bind(output, saveDesign, () => { RouteCheckLines.Validate(lines); TieFlightPlanner.Build(lines, context.Version, context.MaxSortieM, context.Bearing); DialogResult = DialogResult.OK; });
-        Bind(output, new Button { Text = "取消", AutoSize = true }, () => DialogResult = DialogResult.Cancel);
-        output.Controls.Add(UiComponents.HelpLabel("每架次一个作业 KML，含执行段和线间连接。"
-            + (context.Mains.Length == 0 ? "草稿可在本工区重开。" : "确认到工程后，请在主界面保存工程。")));
-        var split = new SplitContainer { Dock = DockStyle.Fill, Width = 1150, SplitterDistance = 772 }; split.Panel1.Controls.Add(map);
+        Bind(actions, saveDesign, SaveChanges);
+        Bind(actions, exportFlight, showFlightExport);
+        Bind(advanced, new Button { Text = "导出设计参考资料", AutoSize = true }, () =>
+            ShowExport(export(lines, Changed || !this.saved ? "草稿" : "已保存设计")));
+        Bind(actions, new Button { Text = "返回航线绘制", AutoSize = true }, back);
+        Bind(actions, openExport, OpenExportDirectory);
+        Bind(actions, returnToWpf, () =>
+        {
+            CancelWpfMapGesture();
+            ShowWpfPresentationRequested?.Invoke(this, EventArgs.Empty);
+        });
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2 };
+        footer.Controls.Add(actionStatus, 0, 0);
+        footer.Controls.Add(actions, 0, 1);
+        var split = new SplitContainer { Dock = DockStyle.Fill, Width = 900, SplitterDistance = 540 };
+        split.Panel1.Controls.Add(map);
         var side = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
-        foreach (var pct in new[] { 0, 21, 0, 0, 29, 0, 50 }) side.RowStyles.Add(pct == 0 ? new(SizeType.AutoSize) : new(SizeType.Percent, pct));
+        foreach (var pct in new[] { 0, 40, 0, 0, 30, 0, 30 }) side.RowStyles.Add(pct == 0 ? new(SizeType.AutoSize) : new(SizeType.Percent, pct));
         BuildFlightDisplay(side);
         side.Controls.Add(lineCaption, 0, 3); side.Controls.Add(list, 0, 4);
         side.Controls.Add(coverageLabel, 0, 5); side.Controls.Add(net, 0, 6); split.Panel2.Controls.Add(side);
-        layout.Controls.Add(inputs, 0, 0); layout.Controls.Add(split, 0, 1); layout.Controls.Add(info, 0, 2); layout.Controls.Add(actions, 0, 3); layout.Controls.Add(output, 0, 4); Controls.Add(layout);
+        layout.Controls.Add(inputs, 0, 1);
+        layout.Controls.Add(split, 0, 2);
+        layout.Controls.Add(info, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
+        Controls.Add(layout);
+        layout.SizeChanged += (_, _) =>
+        {
+            var max = new Size(Math.Max(0, layout.ClientSize.Width - 12), 0);
+            info.MaximumSize = actionStatus.MaximumSize = max;
+        };
         foreach (var c in new[] { left, right, azimuth, east, north, spacing }) c.ValueChanged += (_, _) => UpdatePreview();
         standard.SelectedIndexChanged += (_, _) => UpdatePreview();
         twoPoints.CheckedChanged += (_, _) => { if (twoPoints.Checked) perpendicular.Checked = false; first = null; UpdatePreview(); };
         InstallMapLegend();
-        map.Paint += PaintMap; map.MouseDown += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Left || scale <= 0) return;
-            var p = new P(xmin + e.X / scale, ymax - e.Y / scale);
-            if (PairMouseDown(e.Location, p, advanced.Visible)) return;
-            loading = true;
-            if (twoPoints.Checked && first is { } a)
-            {
-                if (Math.Abs(p.X - a.X) + Math.Abs(p.Y - a.Y) > 0.01)
-                    azimuth.Value = (decimal)((Math.Atan2(p.X - a.X, p.Y - a.Y) * 180 / Math.PI + 360) % 360);
-                first = null;
-            }
-            else { east.Value = (decimal)p.X; north.Value = (decimal)p.Y; if (twoPoints.Checked) first = p; }
-            loading = false; UpdatePreview();
-        };
+        map.Paint += PaintMap;
+        map.MouseDown += (_, e) => HandleMapMouseDown(e, advanced.Visible);
         list.SelectedIndexChanged += (_, _) =>
         {
             if (list.SelectedIndex >= 0 && list.SelectedIndex < lines.Count && lines[list.SelectedIndex] is { } l && l.Design is { } d)
@@ -160,11 +201,140 @@ internal sealed partial class TieLineDesigner : Form
                 flightChoice.SelectedIndex = flights.FindIndex(f => f.Legs.Any(leg => leg.MotherId == selected.Id));
             UpdateFlightDisplay();
         };
-        map.MouseMove += (_, e) => { if (dragOrigin is not null) { dragPoint = MapPoint(e.Location); map.Invalidate(); } };
+        map.MouseMove += (_, e) => HandleMapMouseMove(e);
         map.MouseUp += (_, e) => EndPairDrag(e);
         net.SelectedIndexChanged += (_, _) => map.Invalidate();
         RefreshLists();
         if (lines.Count > 0 && list.SelectedIndex < 0) list.SelectedIndex = 0;
+    }
+
+    private void HandleMapMouseDown(MouseEventArgs e, bool advanced)
+    {
+        if (e.Button != MouseButtons.Left || scale <= 0) return;
+        var p = MapPoint(e.Location);
+        if (PairMouseDown(e.Location, p, advanced)) return;
+        loading = true;
+        try
+        {
+            if (twoPoints.Checked && first is { } a)
+            {
+                if (Math.Abs(p.X - a.X) + Math.Abs(p.Y - a.Y) > 0.01)
+                    azimuth.Value = (decimal)((Math.Atan2(p.X - a.X, p.Y - a.Y) * 180 / Math.PI + 360) % 360);
+                first = null;
+            }
+            else
+            {
+                east.Value = (decimal)p.X;
+                north.Value = (decimal)p.Y;
+                if (twoPoints.Checked) first = p;
+            }
+        }
+        finally { loading = false; }
+        UpdatePreview();
+    }
+
+    private void HandleMapMouseMove(MouseEventArgs e)
+    {
+        if (dragOrigin is not null)
+        {
+            dragPoint = MapPoint(e.Location);
+            map.Invalidate();
+        }
+    }
+
+    internal void SaveChanges()
+    {
+        if (detailsChanged)
+            throw new InvalidOperationException("请先采用或应用切割线详情中的修改，或返回切割线设计放弃本次详情修改。");
+        if (!Changed) return;
+        RouteCheckLines.Validate(lines);
+        TieFlightPlanner.Build(lines, context.Version, context.MaxSortieM, context.Bearing);
+        applyDesign(lines);
+        saved = true;
+        Changed = false;
+        RefreshActionGuide();
+    }
+
+    private void RefreshActionGuide()
+    {
+        saveDesign.Enabled = Changed;
+        UiComponents.SetButtonRole(centerPair, !Changed && lines.Count == 0 ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        UiComponents.SetButtonRole(saveDesign, Changed ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        exportFlight.Enabled = flights.Count > 0;
+        UiComponents.SetButtonRole(exportFlight, !Changed && exportFlight.Enabled ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        actionStatus.Text = Changed
+            ? $"切割线有未应用的修改。下一步：{saveDesign.Text}。"
+            : lines.Count == 0
+                ? "下一步：居中布设或在地图上指定线位。"
+                : saved
+                    ? (context.Mains.Length == 0 ? "工区草稿已保存。" : "切割线已应用到航线工程。")
+                      + (exportFlight.Enabled ? " 可按架次导出 KML。" : "")
+                    : "已生成切割线。可按架次导出，每架次一个 KML。";
+        NotifyPresentationChanged();
+    }
+
+    private static void AddField(FlowLayoutPanel host, string title, Control field)
+    {
+        var group = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        group.Controls.Add(new Label { Text = title, AutoSize = true, Margin = new(4, 8, 0, 0) });
+        field.AccessibleName = title;
+        group.Controls.Add(field);
+        host.Controls.Add(group);
+    }
+
+    private TableLayoutPanel CreateDetails(string title, out Button close)
+    {
+        var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        page.RowStyles.Add(new(SizeType.AutoSize));
+        page.RowStyles.Add(new(SizeType.Percent, 100));
+        page.RowStyles.Add(new(SizeType.AutoSize));
+        page.Controls.Add(UiComponents.SectionLabel("", "切割线设计 / " + title), 0, 0);
+        close = UiComponents.Button("返回切割线设计", (_, _) => CloseDetails(), UiButtonRole.Subtle);
+        return page;
+    }
+
+    private void ShowDetails(Control page, Control focus)
+    {
+        returnFocus = FindForm()?.ActiveControl;
+        while (returnFocus is ContainerControl container && container.ActiveControl is { } child)
+            returnFocus = child;
+        layout.Visible = false;
+        details = page;
+        Controls.Add(page);
+        focus.Select();
+    }
+
+    private void CloseDetails()
+    {
+        details?.Dispose();
+        details = null;
+        SetDetailsChanged(false);
+        layout.Visible = true;
+        returnFocus?.Select();
+        returnFocus = null;
+        if (returnToWpfAfterDetail)
+        {
+            returnToWpfAfterDetail = false;
+            ShowWpfPresentationRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            if (details != null)
+            {
+                CloseDetails();
+                return true;
+            }
+            if (pick != Pick.None || dragOrigin != null)
+            {
+                CancelWpfMapGesture();
+                return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void UpdatePreview()
@@ -180,6 +350,7 @@ internal sealed partial class TieLineDesigner : Form
              $"；一般切割线距 {spacing.Value * (standard.SelectedIndex == 1 ? 10 : 5):0.##}～{spacing.Value * (standard.SelectedIndex == 1 ? 30 : 15):0.##} m；相对默认垂线偏角 {Math.Abs(Math.IEEERemainder((double)azimuth.Value - context.Bearing, 180)):0.##}°");
         if (!advancedOpen || pick != Pick.None) info.Text = PairStatus();
         map.Invalidate();
+        NotifyPresentationChanged();
     }
 
     private void Put(bool replace)
@@ -201,11 +372,18 @@ internal sealed partial class TieLineDesigner : Form
 
     private void RefreshLists()
     {
-        bool hasLines = lines.Count > 0;
-        UiComponents.SetButtonRole(centerPair, hasLines ? UiButtonRole.Neutral : UiButtonRole.Primary);
-        UiComponents.SetButtonRole(saveDesign, Changed || (hasLines && !initiallySaved) ? UiButtonRole.Primary : UiButtonRole.Neutral);
         list.Items.Clear(); net.Items.Clear();
-        foreach (var l in lines) list.Items.Add(l.Design is { } d ? $"{l.Name}  {d.InsideM:F1} / {d.ExtensionM:F1} / {d.TotalM:F1}  · {(d.Version != context.Version ? "来源待核" : d.ExtensionsRecommended ? "外延正常" : "外延待核")}" : l.Name + "（旧版待核）");
+        foreach (var line in lines)
+        {
+            if (line.Design is not { } d)
+            {
+                list.Items.Add(line.Name + "（旧版待核）");
+                continue;
+            }
+
+            string state = d.Version != context.Version ? " · 来源待核" : d.ExtensionsRecommended ? "" : " · 外延待核";
+            list.Items.Add($"{line.Name} · {d.InsideM:F1} / {d.ExtensionM:F1} / {d.TotalM:F1}{state}");
+        }
         var counts = mainCoverage = TieLineDesign.Coverage(context.Mains, lines, context.Version);
         coverageLabel.Text = counts.Count == 0 ? "交会待载入正式测线" : $"达到两次交会 {counts.Values.Count(n => n >= 2)}/{counts.Count} 条";
         try
@@ -214,8 +392,7 @@ internal sealed partial class TieLineDesigner : Form
             coverageLabel.Text += $" · {flights.Count} 架次";
         }
         catch (InvalidDataException ex) { flights = []; coverageLabel.Text += " · " + ex.Message; }
-        exportFlight.Enabled = flights.Count > 0;
-        UiComponents.SetButtonRole(exportFlight, exportFlight.Enabled ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        RefreshActionGuide();
         displayedMains = context.Mains.DistinctBy(m => m.LineId).Where(m => counts.ContainsKey(m.LineId))
             .OrderBy(m => counts[m.LineId] >= 2).ThenBy(m => m.Label.Length).ThenBy(m => m.Label, StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var m in displayedMains)

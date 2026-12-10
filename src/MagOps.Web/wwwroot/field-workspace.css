@@ -1,0 +1,19 @@
+.field-body { display:grid; gap:13px; margin-top:13px; }
+.field-tab-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.field-tab-row .management-actions { margin-right:auto; }
+.field-tab-row [aria-pressed=true] { border-color:var(--accent); background:var(--wash); color:var(--accent-dark); }
+.field-tab-row input { border:1px solid var(--line); border-radius:6px; padding:6px; background:white; }
+.field-cover { display:grid; gap:6px; border-top:1px solid var(--line); padding-top:8px; }
+.field-cover progress { width:min(100%,420px); accent-color:var(--accent); }
+.field-cover[data-covered="false"] progress { accent-color:#b97b33; }
+.field-days { display:flex; gap:5px; flex-wrap:wrap; margin:4px 0; }
+.field-days .button { min-height:30px; padding:4px 8px; }
+.field-days [aria-pressed=true] { border-color:var(--accent); background:var(--wash); }
+.field-evidence { display:grid; gap:4px; max-height:145px; overflow:auto; padding:4px 2px; }
+.field-evidence label { display:flex; gap:5px; align-items:start; overflow-wrap:anywhere; }
+.field-evidence input { margin-top:3px; }
+#field-output { flex-wrap:wrap; }
+#field-output p { flex-basis:100%; }
+#field-catalog { max-height:370px; }
+#field-scan-issues { max-height:190px; overflow:auto; }
+#field-progress-result p { margin:6px 0; }

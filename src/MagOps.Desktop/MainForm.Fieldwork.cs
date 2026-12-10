@@ -23,24 +23,20 @@ public sealed partial class MainForm
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        root.Controls.Add(UiComponents.PageHeader(
-            "出发整备",
-            "维护项目、人员和设备报告资料，登记设备并完成清点、测试与放行判断；飞行架次、日变站、每日日志和现场问题位于“外业管理 → 现场记录”。"), 0, 0);
+        root.Controls.Add(UiComponents.PageHeader("出发整备"), 0, 0);
 
         var card = UiComponents.Card(new Padding(10));
         var equipmentLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 2,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
         equipmentLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         equipmentLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        equipmentLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         equipmentLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        equipmentLayout.Controls.Add(UiComponents.SectionLabel("1", "设备与放行"), 0, 0);
 
         var buttons = new FlowLayoutPanel
         {
@@ -50,22 +46,31 @@ public sealed partial class MainForm
             AutoScroll = false,
             Margin = new Padding(0, 0, 0, 8)
         };
-        buttons.Controls.Add(Button("新增设备", (_, _) => RunUi("新增设备", AddEquipment), UiButtonRole.Primary));
-        buttons.Controls.Add(Button("删除设备", (_, _) => RunUi("删除设备", DeleteEquipment), UiButtonRole.Subtle));
-        buttons.Controls.Add(Button("打开设备清点", (_, _) => RunUi("设备清点", OpenChecklist)));
-        buttons.Controls.Add(Button("报告资料字典", (_, _) => RunUi("报告资料字典", () =>
+        var add = Button("新增设备", (_, _) => RunUi("新增设备", AddEquipment), UiButtonRole.Primary);
+        var checklist = Button("打开设备清点", (_, _) => RunUi("设备清点", OpenChecklist));
+        var maintenance = UiComponents.ActionMenu("设备操作 ▾",
+            ("删除选中设备…", () => RunUi("删除设备", DeleteEquipment)));
+        buttons.Controls.AddRange([add, checklist, maintenance]);
+        void UpdateEquipmentActions()
         {
-            if (string.IsNullOrWhiteSpace(Root)) throw new InvalidOperationException("请先打开项目。");
-            using var dialog = new ProjectReportProfileDialog(Root);
-            if (dialog.ShowDialog(this) == DialogResult.OK) SetStatus("报告资料字典已保存，可在报告编写中引用。");
-        })));
-        equipmentLayout.Controls.Add(buttons, 0, 1);
+            bool selected = _equipmentGrid.CurrentRow?.DataBoundItem is EquipmentGridRow;
+            checklist.Enabled = checklist.Visible = maintenance.Visible = selected;
+            UiComponents.SetButtonRole(add, selected ? UiButtonRole.Neutral : UiButtonRole.Primary);
+            UiComponents.SetButtonRole(checklist, selected ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        }
+        _equipmentGrid.SelectionChanged += (_, _) => UpdateEquipmentActions();
+        _equipmentGrid.DataBindingComplete += (_, _) => UpdateEquipmentActions();
+        UpdateEquipmentActions();
+        equipmentLayout.Controls.Add(buttons, 0, 0);
 
         GridFactory.SetEmptyText(
             _equipmentGrid,
             "尚未登记设备。\r\n点击“新增设备”建立设备档案，并完成出发前清点与测试。");
-        _equipmentGrid.DoubleClick += (_, _) => RunUi("设备清点", OpenChecklist);
-        equipmentLayout.Controls.Add(_equipmentGrid, 0, 2);
+        _equipmentGrid.DoubleClick += (_, _) =>
+        {
+            if (checklist.Enabled) RunUi("设备清点", OpenChecklist);
+        };
+        equipmentLayout.Controls.Add(_equipmentGrid, 0, 1);
         card.Controls.Add(equipmentLayout);
         root.Controls.Add(card, 0, 1);
         page.Controls.Add(root);
@@ -123,6 +128,11 @@ public sealed partial class MainForm
     {
         EnsureInitialized();
         RefreshFieldwork();
+        if (NativeOwner is { } owner)
+        {
+            ShowNativeFieldRecordWindow(owner, key, title);
+            return;
+        }
 
         if (!_fieldRecordWindows.TryGetValue(key, out Form? window) ||
             window.IsDisposed)
@@ -249,7 +259,7 @@ public sealed partial class MainForm
                 item.ReleaseStatus,
                 FormatUiTime(latest?.TestedAt),
                 blockReason,
-                item.Notes));
+                item.Notes, item.WorkareaRef));
         }
 
         _equipmentGrid.DataSource = null;
@@ -264,23 +274,21 @@ public sealed partial class MainForm
             [nameof(EquipmentGridRow.TestStatus)] = "测试",
             [nameof(EquipmentGridRow.ReleaseStatus)] = "放行建议",
             [nameof(EquipmentGridRow.LatestTestAt)] = "最近测试",
-            [nameof(EquipmentGridRow.BlockReason)] = "阻断/待办",
-            [nameof(EquipmentGridRow.Notes)] = "备注"
+            [nameof(EquipmentGridRow.BlockReason)] = "下一项待办",
+            [nameof(EquipmentGridRow.WorkareaRef)] = "归属工区"
         },
-        [nameof(EquipmentGridRow.EquipmentRef)]);
+        [nameof(EquipmentGridRow.EquipmentRef), nameof(EquipmentGridRow.EquipmentType),
+            nameof(EquipmentGridRow.SerialNo), nameof(EquipmentGridRow.LatestTestAt), nameof(EquipmentGridRow.Notes)]);
 
         UiLayout.ApplyFillWeights(_equipmentGrid, new Dictionary<string, float>
         {
             [nameof(EquipmentGridRow.EquipmentId)] = 65,
-            [nameof(EquipmentGridRow.Model)] = 85,
-            [nameof(EquipmentGridRow.EquipmentType)] = 70,
-            [nameof(EquipmentGridRow.SerialNo)] = 85,
+            [nameof(EquipmentGridRow.Model)] = 135,
             [nameof(EquipmentGridRow.ChecklistStatus)] = 60,
             [nameof(EquipmentGridRow.TestStatus)] = 60,
             [nameof(EquipmentGridRow.ReleaseStatus)] = 65,
-            [nameof(EquipmentGridRow.LatestTestAt)] = 100,
             [nameof(EquipmentGridRow.BlockReason)] = 140,
-            [nameof(EquipmentGridRow.Notes)] = 120
+            [nameof(EquipmentGridRow.WorkareaRef)] = 70
         }, minimumWidth: 65);
 
         var flights = _fieldwork.ListFlights(Root);
@@ -361,6 +369,12 @@ public sealed partial class MainForm
         EnsureInitialized();
 
         EquipmentCatalog catalog = _catalog.Load(Root);
+        if (NativeOwner is { } owner)
+        {
+            if (NativeRegisterEquipment(owner, catalog) is { } nativeValues)
+                RegisterEquipment(nativeValues);
+            return;
+        }
         using var dialog = new EquipmentRegistrationDialog(catalog);
         if (dialog.ShowDialog(this) != DialogResult.OK ||
             dialog.Result is not EquipmentRegistrationValues values)
@@ -368,6 +382,11 @@ public sealed partial class MainForm
             return;
         }
 
+        RegisterEquipment(values);
+    }
+
+    private void RegisterEquipment(EquipmentRegistrationValues values)
+    {
         _fieldwork.AddEquipment(
             Root,
             values.Model,
@@ -390,9 +409,19 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_equipmentGrid.CurrentRow?.DataBoundItem is not EquipmentGridRow row)
             throw new InvalidOperationException("请先选择设备。");
+        if (NativeOwner is { } owner)
+        {
+            DeleteNativeEquipment(owner, row);
+            return;
+        }
         if (MessageBox.Show(this, $"确定删除设备 {row.Model} {row.EquipmentId} 及其清点/测试记录？",
                 "删除设备", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
+        CommitEquipmentDeletion(row);
+    }
+
+    private void CommitEquipmentDeletion(EquipmentGridRow row)
+    {
         _fieldwork.DeleteEquipment(Root, row.EquipmentRef);
         RefreshFieldwork();
     }
@@ -402,6 +431,11 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_equipmentGrid.CurrentRow?.DataBoundItem is not EquipmentGridRow row)
             throw new InvalidOperationException("请先选择设备。");
+        if (NativeOwner is { } owner)
+        {
+            EditNativeEquipmentChecklist(owner, row);
+            return;
+        }
         using var form = new EquipmentChecklistForm(
             _fieldwork,
             Root,
@@ -411,6 +445,12 @@ public sealed partial class MainForm
         form.ShowDialog(this);
         RefreshFieldwork();
     }
+
+    private Dictionary<string, string>? FieldRecordPrompt(string title, IEnumerable<PromptField> fields,
+        int height = 420, string? note = null) =>
+        NativeOwner is not null && NativeWpf.WorkbenchDialogs.ActiveOwner is { } owner
+            ? NativeWpf.WorkbenchDialogs.Prompt(owner, title, fields, 620, height, note)
+            : PromptDialog.Show(this, title, fields, height: height, note: note);
 
     private static string FormatUiTime(string? value)
     {
@@ -487,7 +527,7 @@ public sealed partial class MainForm
         string defaultWorkarea = workareaRows
             .FirstOrDefault(x => x.Path.Equals(CurrentWorkareaRelativePath, StringComparison.OrdinalIgnoreCase))
             ?.DisplayName ?? "";
-        var values = PromptDialog.Show(this, "新增飞行架次",
+        var values = FieldRecordPrompt("新增飞行架次",
         [
             new("date", "日期", _fieldOperationsDate.Value.Date.ToString("yyyy-MM-dd"), Required: true),
             new("workarea", "工区", defaultWorkarea, workareas),
@@ -504,12 +544,18 @@ public sealed partial class MainForm
             new("notes", "备注", "", Multiline: true)
         ], height: 760);
         if (values is null) return;
+        string? workareaRef = workareaRows
+            .Where(area => area.DisplayName.Equals(values["workarea"], StringComparison.OrdinalIgnoreCase))
+            .Select(area => area.WorkareaId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToArray() is [var id] ? id : null;
         FlightBatchRecord saved = _fieldwork.AddFlight(
             Root, values["date"], values["workarea"], values["aircraft"],
             values["magnetometer"], values["base_station"], values["route_version"],
             values["operator"], values["start"], values["end"],
             SplitValues(values["raw_artifacts"]), "", SplitValues(values["issues"]),
-            values["status"], values["notes"]);
+            values["status"], values["notes"], workareaRef);
         ExportFlightSnapshot(saved);
         RefreshFieldwork();
     }
@@ -519,7 +565,13 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_flightGrid.CurrentRow?.DataBoundItem is not FlightBatchRecord row)
             throw new InvalidOperationException("请先选择飞行架次。");
-        var values = PromptDialog.Show(this, $"更新架次 - {row.BatchId}",
+        UpdateFlight(row);
+    }
+
+    private void UpdateFlight(FlightBatchRecord row)
+    {
+        EnsureInitialized();
+        var values = FieldRecordPrompt($"更新架次 - {row.BatchId}",
         [
             new("status", "状态", row.Status, AppConstants.FlightStatuses),
             new("start", "开始时间", row.Start),
@@ -550,15 +602,13 @@ public sealed partial class MainForm
         BaseStationLogRecord? existing =
             _fieldwork.ListBaseStations(Root)
                 .Where(x =>
-                    x.Date.Equals(
-                        selectedDate,
-                        StringComparison.OrdinalIgnoreCase))
+                    x.Date.Equals(selectedDate, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(x.WorkareaRef ?? "", CurrentWorkareaId, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(x => x.UpdatedAt, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.RecordId, StringComparer.OrdinalIgnoreCase)
                 .LastOrDefault();
 
-        var values = PromptDialog.Show(
-            this,
+        var values = FieldRecordPrompt(
             existing is null
                 ? "登记日变站"
                 : $"更新日变站 - {existing.RecordId}",
@@ -603,7 +653,7 @@ public sealed partial class MainForm
                     values["end"],
                     SplitValues(values["artifacts"]),
                     values["status"],
-                    values["notes"])
+                    values["notes"], string.IsNullOrEmpty(CurrentWorkareaId) ? null : CurrentWorkareaId)
                 : _fieldwork.UpdateBaseStation(
                     Root,
                     existing.RecordId,
@@ -630,7 +680,7 @@ public sealed partial class MainForm
     private void SaveDailyLog()
     {
         EnsureInitialized();
-        var values = PromptDialog.Show(this, "新增/更新每日日志",
+        var values = FieldRecordPrompt("新增/更新每日日志",
         [
             new("date", "日期", _fieldOperationsDate.Value.Date.ToString("yyyy-MM-dd"), Required: true),
             new("weather", "天气"),
@@ -646,7 +696,7 @@ public sealed partial class MainForm
         DailyLogRecord saved = _fieldwork.SaveDailyLog(
             Root, values["date"], values["weather"], values["site"],
             values["completed"], values["new_files"], values["anomalies"], values["next_actions"],
-            values["handoff"], values["notes"]);
+            values["handoff"], values["notes"], string.IsNullOrEmpty(CurrentWorkareaId) ? null : CurrentWorkareaId);
         ExportDailyLogSnapshot(saved);
         RefreshFieldwork();
     }
@@ -654,7 +704,7 @@ public sealed partial class MainForm
     private void RunDailyQc()
     {
         EnsureInitialized();
-        var values = PromptDialog.Show(this, "执行当日 QC",
+        var values = FieldRecordPrompt("执行当日 QC",
         [
             new("date", "日期", _fieldOperationsDate.Value.Date.ToString("yyyy-MM-dd"), Required: true),
             new("required_route_checks", "必需航线/QC命令", "", Multiline: true),
@@ -690,14 +740,13 @@ public sealed partial class MainForm
                 result.Checks.Select(x => (x.Status, x.Name, x.Detail))), projectLevel: true)) return;
 
         string detail = string.Join("\r\n", result.Checks.Select(x => $"[{UiText.Display(x.Status)}] {x.Name}: {x.Detail}"));
-        MessageBox.Show(this, $"当日 QC：{UiText.Display(result.Status)}\r\n\r\n{detail}", "外业 QC", MessageBoxButtons.OK,
-            result.Status == "PASSED" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        ShowProjectInformation($"当日 QC：{UiText.Display(result.Status)}\r\n\r\n{detail}", "外业 QC", warning: result.Status != "PASSED");
     }
 
     private void AddIssue()
     {
         EnsureInitialized();
-        var values = PromptDialog.Show(this, "新增问题",
+        var values = FieldRecordPrompt("新增问题",
         [
             new("title", "问题标题", Required: true),
             new("severity", "严重程度", "MEDIUM", AppConstants.IssueSeverities),
@@ -719,7 +768,13 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_issueGrid.CurrentRow?.DataBoundItem is not IssueRecord row)
             throw new InvalidOperationException("请先选择问题记录。");
-        var values = PromptDialog.Show(this, $"更新问题 - {row.IssueId}",
+        UpdateIssue(row);
+    }
+
+    private void UpdateIssue(IssueRecord row)
+    {
+        EnsureInitialized();
+        var values = FieldRecordPrompt($"更新问题 - {row.IssueId}",
         [
             new("status", "状态", row.Status, AppConstants.IssueStatuses),
             new("evidence", "解决证据", string.Join(Environment.NewLine, row.ResolutionEvidence), Multiline: true),
@@ -744,5 +799,6 @@ internal sealed record EquipmentGridRow(
     string ReleaseStatus,
     string LatestTestAt,
     string BlockReason,
-    string Notes);
+    string Notes,
+    string? WorkareaRef);
 

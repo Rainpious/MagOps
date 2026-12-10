@@ -75,6 +75,10 @@ internal static class UiText
 
             // Artifact QA / tracking
             ["UNREVIEWED"] = "未复核",
+            ["UNVERIFIED"] = "待验证",
+            ["CURRENT"] = "有效",
+            ["NOT_APPLICABLE"] = "不适用",
+            ["route_export"] = "航线导出",
             ["STALE"] = "已过期，需重算",
             ["NEW"] = "新增",
             ["UNCHANGED"] = "未变化",

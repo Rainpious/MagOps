@@ -20,6 +20,9 @@ internal static class PromptDialog
         int height = 420,
         string? note = null)
     {
+        if ((NativeWpf.NativeSpatialDialog.Owner(owner) ?? NativeWpf.WorkbenchDialogs.ActiveOwner) is { } nativeOwner)
+            return NativeWpf.WorkbenchDialogs.Prompt(nativeOwner, title, fields, width, height, note);
+
         var items = fields.ToList();
 
         using var form = new Form

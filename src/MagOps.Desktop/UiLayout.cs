@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Text;
 using MagOps.Infrastructure.Services;
 
@@ -11,16 +11,34 @@ namespace MagOps.Desktop;
 /// </summary>
 internal static class UiLayout
 {
-    public static void Normalize(Control root)
+    public static void Normalize(Control root) => NormalizeWorkspace(root, null);
+
+    internal static void NormalizeWorkspace(Control root, TabControl? workspaceTabs)
     {
         if (root is Form form)
             FitFormToWorkingArea(form);
 
-        NormalizeRecursive(root);
+        NormalizeRecursive(root, workspaceTabs);
         root.PerformLayout();
     }
 
-    private static void NormalizeRecursive(Control parent)
+    private static void NormalizeRecursive(Control parent, TabControl? workspaceTabs)
+    {
+        if (parent.Controls.Count == 0)
+            return;
+
+        parent.SuspendLayout();
+        try
+        {
+            NormalizeChildren(parent, workspaceTabs);
+        }
+        finally
+        {
+            parent.ResumeLayout();
+        }
+    }
+
+    private static void NormalizeChildren(Control parent, TabControl? workspaceTabs)
     {
         foreach (Control child in parent.Controls)
         {
@@ -36,13 +54,14 @@ internal static class UiLayout
 
             if (child is TabControl tabs)
             {
-                if (!Equals(tabs.Tag, "AllowMultilineTabs")) tabs.Multiline = false;
+                if (tabs is not WorkflowPageTabs && !Equals(tabs.Tag, "AllowMultilineTabs")) tabs.Multiline = false;
                 if (tabs.Dock == DockStyle.None)
                     tabs.Dock = DockStyle.Fill;
             }
 
             if (child is Button button)
             {
+                UiComponents.FitButtonHeight(button);
                 Size preferred = button.GetPreferredSize(Size.Empty);
                 int safeHeight = Math.Max(
                     preferred.Height,
@@ -100,18 +119,21 @@ internal static class UiLayout
                 label.AutoEllipsis = true;
             }
 
-            NormalizeRecursive(child);
+            if (parent != workspaceTabs || child == workspaceTabs?.SelectedTab)
+                NormalizeRecursive(child, workspaceTabs);
         }
     }
 
-    public static IReadOnlyList<string> Audit(Control root)
+    public static IReadOnlyList<string> Audit(Control root) => AuditWorkspace(root, null);
+
+    internal static IReadOnlyList<string> AuditWorkspace(Control root, TabControl? workspaceTabs)
     {
         var issues = new List<string>();
-        AuditRecursive(root, issues, root.Name.Length > 0 ? root.Name : root.GetType().Name);
+        AuditRecursive(root, issues, root.Name.Length > 0 ? root.Name : root.GetType().Name, workspaceTabs);
         return issues;
     }
 
-    private static void AuditRecursive(Control parent, List<string> issues, string path)
+    private static void AuditRecursive(Control parent, List<string> issues, string path, TabControl? workspaceTabs)
     {
         bool parentAutoScroll = parent is ScrollableControl scrollable && scrollable.AutoScroll;
         if (parent.ClientSize.Width > 0 && parent.ClientSize.Height > 0 && !parentAutoScroll)
@@ -171,12 +193,12 @@ internal static class UiLayout
         }
 
         foreach (Control child in parent.Controls)
-            AuditRecursive(child, issues, $"{path}/{Describe(child)}");
+            if (parent != workspaceTabs || child == workspaceTabs?.SelectedTab)
+                AuditRecursive(child, issues, $"{path}/{Describe(child)}", workspaceTabs);
     }
 
-    public static void AuditAndLog(Control root, string? projectRoot, string context)
+    internal static void LogAuditIssues(IReadOnlyList<string> issues, string? projectRoot, string context)
     {
-        IReadOnlyList<string> issues = Audit(root);
         if (issues.Count == 0)
             return;
 

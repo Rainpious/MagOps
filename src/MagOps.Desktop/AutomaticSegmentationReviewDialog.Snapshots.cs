@@ -72,7 +72,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
         var problems = SnapshotProblems(snapshot);
         string revision = WorkspaceReviewFingerprint();
         using var dialog = new ReviewSnapshotDifferenceDialog(BuildReviewedRequest(), snapshot, problems);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK) return;
         try
         {
             // Re-read exactly the reviewed file; a newer or altered file requires a new comparison.

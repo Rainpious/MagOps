@@ -60,10 +60,10 @@ public sealed partial class MainForm : Form
     private readonly ComboBox _projectSelector = new();
     private readonly ComboBox _headerWorkareaSelector = new();
     private readonly Label _statusLabel = new();
-    private readonly TabControl _mainTabs = new();
+    private readonly WorkflowPageTabs _mainTabs = new();
     private readonly ToolTip _toolTip = new();
     private readonly ToolStripStatusLabel _dirtyStateStatus = new();
-    private readonly Button _globalCentralMeridian = new();
+    private readonly ToolStripMenuItem _globalCentralMeridian = new();
     private readonly Button _openLatestGeneratedArtifact = new();
     private readonly ToolStripMenuItem _openCurrentWorkareaDirectory = new("打开当前工区目录");
     private string _lastGeneratedBusinessFile = "";
@@ -207,6 +207,9 @@ public sealed partial class MainForm : Form
     private bool _syncingProjectSelector;
     private bool _syncingHeaderWorkareaSelector;
     private string _lastUiLayoutAuditSignature = "";
+    private readonly Dictionary<TabPage, (Size ClientSize, int Dpi, long ContextRevision)> _normalizedPageLayouts = [];
+    private bool _uiLayoutReady;
+    private bool _uiLayoutQueued;
 
     public MainForm()
     {
@@ -446,11 +449,8 @@ public sealed partial class MainForm : Form
                         () => ChooseRouteKml(
                             path)),
                 BindBoundary: path => RunUi("确认工区边界", () => BindRouteBoundary(path)),
-                LoadProjectKml: () =>
-                    RunUi(
-                        "读取项目 KML",
-                        () => TryAutoLoadRouteKml(
-                            force: true)),
+                LoadWorkareaBoundary: () =>
+                    RunUi("使用工区边界", UseCurrentWorkareaRouteBoundary),
                 ChooseCsv: path =>
                     RunUi(
                         "航线载入",
@@ -526,6 +526,8 @@ public sealed partial class MainForm : Form
                 ManageTerrainLibrary: () => RunUi("设置默认地形库", ConfigureDefaultTerrainLibrary),
                 MatchTerrainTiles: () => RunUi("匹配地形瓦片", MatchRouteTerrainTiles),
                 PackageTerrainTiles: () => RunUi("打包地形瓦片", PackageRouteTerrainTiles),
+                RevealOutputDirectory: path =>
+                    RunUi("打开航线成果", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true })),
                 ExportAllAndRegister: () =>
                     RunUi(
                         "统一导出航线",
@@ -607,23 +609,35 @@ public sealed partial class MainForm : Form
         MinimumSize = new Size(640, 480);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
+        Font = UiTheme.BodyFont;
         KeyPreview = true;
 
-        BuildShell();
-        BuildProjectTab();
-        BuildArtifactTab();
-        BuildFieldworkTab();
-        BuildCoordinateTab();
-        BuildRouteTab();
-        BuildFieldOperationsTab();
-        BuildSegmentationProcessingTab();
-        BuildReportTab();
-        BuildQualityCheckTab();
-        BuildExcelTab();
-        BuildOasisMapTab();
-        BuildAnalysisTab();
-        BuildExperimentalToolsTab();
-        UiTheme.Apply(this);
+        SuspendLayout();
+        _mainTabs.SuspendLayout();
+        try
+        {
+            BuildShell();
+            BuildProjectTab();
+            BuildArtifactTab();
+            BuildFieldworkTab();
+            BuildCoordinateTab();
+            BuildRouteTab();
+            BuildFieldOperationsTab();
+            BuildSegmentationProcessingTab();
+            BuildQualityCheckTab();
+            BuildOasisMapTab();
+            BuildReportTab();
+            // Keep these entry points suspended while the tools are reviewed.
+            // BuildExcelTab();
+            // BuildAnalysisTab();
+            // BuildExperimentalToolsTab();
+            UiTheme.Apply(this);
+        }
+        finally
+        {
+            _mainTabs.ResumeLayout(false);
+            ResumeLayout(true);
+        }
 
         Shown += (_, _) =>
         {
@@ -631,20 +645,18 @@ public sealed partial class MainForm : Form
             WindowState = FormWindowState.Maximized;
             BeginInvoke((Action)(() =>
             {
-                NormalizeUiLayout();
-                RefreshProjectSelector();
                 TryRestoreLastProjectAndRoute();
                 _projectSelector.Focus();
                 _toolTip.SetToolTip(_projectRootValue, Root);
                 RefreshWorkareaContextSelectors();
+                _uiLayoutReady = true;
+                NormalizeUiLayout();
             }));
         };
-        DpiChanged += (_, _) => BeginInvoke((Action)NormalizeUiLayout);
-        SizeChanged += (_, _) =>
-        {
-            if (WindowState != FormWindowState.Minimized)
-                NormalizeUiLayout();
-        };
+        DpiChanged += (_, _) => QueueUiLayoutNormalization();
+        SizeChanged += (_, _) => QueueUiLayoutNormalization();
+        _featureHost.ActiveFeatureChanged += (_, _) => QueueUiLayoutNormalization();
+        _projectWorkareaContext.Changed += (_, _) => QueueUiLayoutNormalization();
         FormClosing += (_, e) =>
         {
             if (e.CloseReason is CloseReason.UserClosing or CloseReason.MdiFormClosing &&
@@ -709,20 +721,22 @@ public sealed partial class MainForm : Form
         {
             Text = "MagOps",
             AutoSize = true,
-            Font = new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif, 12F, FontStyle.Bold),
+            Font = UiTheme.BrandFont,
             ForeColor = UiTheme.Accent,
-            Margin = new Padding(3, 6, 18, 3)
+            Margin = new Padding(3, 6, 9, 3)
         });
         projectBar.Controls.Add(new Label
         {
             Text = "项目",
+            Font = UiTheme.CaptionFont,
+            ForeColor = UiTheme.TextSecondary,
             AutoSize = true,
             Margin = new Padding(3, 8, 8, 3)
         });
 
         _projectSelector.DropDownStyle = ComboBoxStyle.DropDownList;
-        _projectSelector.Width = 250;
-        _projectSelector.MinimumSize = new Size(220, 0);
+        _projectSelector.Width = 195;
+        _projectSelector.AccessibleName = "当前项目";
         _projectSelector.Margin = new Padding(0, 3, 6, 3);
         _projectSelector.SelectedIndexChanged += (_, _) =>
         {
@@ -747,28 +761,18 @@ public sealed partial class MainForm : Form
         };
         projectBar.Controls.Add(_projectSelector);
 
-        var newProject = Button("新建项目", (_, _) => RunUi("新建项目", CreateNewProject));
-        UiComponents.SetButtonRole(newProject, UiButtonRole.Primary);
-        newProject.Margin = new Padding(0, 2, 12, 2);
-        projectBar.Controls.Add(newProject);
-        projectBar.Controls.Add(Button("工作目录…", (_, _) => RunUi("工作目录设置", () => {
-            using var dialog = new WorkspaceSettingsDialog(); dialog.ShowDialog(this);
-        })));
-        var saveElsewhere = new CheckBox { Text = "另存到…", AutoSize = true, Margin = new Padding(3, 8, 8, 3) };
-        saveElsewhere.CheckedChanged += (_, _) => _saveElsewhere = saveElsewhere.Checked;
-        _toolTip.SetToolTip(saveElsewhere, "勾选后导出时选择自定义位置；取消恢复自动归档。草稿仍保存在所属工程。");
-        projectBar.Controls.Add(saveElsewhere);
-
         projectBar.Controls.Add(new Label
         {
-            Text = "当前工区",
+            Text = "工区",
+            Font = UiTheme.CaptionFont,
+            ForeColor = UiTheme.TextSecondary,
             AutoSize = true,
             Margin = new Padding(3, 8, 8, 3)
         });
 
         _headerWorkareaSelector.DropDownStyle = ComboBoxStyle.DropDownList;
-        _headerWorkareaSelector.Width = 235;
-        _headerWorkareaSelector.MinimumSize = new Size(205, 0);
+        _headerWorkareaSelector.Width = 164;
+        _headerWorkareaSelector.AccessibleName = "当前工区";
         _headerWorkareaSelector.Margin = new Padding(0, 3, 6, 3);
         _headerWorkareaSelector.SelectedIndexChanged += (_, _) =>
         {
@@ -786,38 +790,14 @@ public sealed partial class MainForm : Form
         };
         projectBar.Controls.Add(_headerWorkareaSelector);
 
-        var newWorkarea = Button("新建工区", (_, _) => RunUi("新建工区", CreateNewWorkarea));
-        UiComponents.SetButtonRole(newWorkarea, UiButtonRole.Primary);
-        newWorkarea.Margin = new Padding(0, 2, 6, 2);
-        projectBar.Controls.Add(newWorkarea);
-
-        var openWorkarea = Button(
-            "打开工区文件夹…",
-            (_, _) => RunUi("打开工区文件夹", OpenExistingWorkareaFolder),
-            UiButtonRole.Subtle);
-        openWorkarea.Margin = new Padding(0, 2, 12, 2);
-        _toolTip.SetToolTip(
-            openWorkarea,
-            "直接选择磁盘上的工区文件夹。可自动向上识别项目根目录，并用于项目/上级目录改名后的重新定位。");
-        projectBar.Controls.Add(openWorkarea);
-
-        var browseProject = Button("选择其他项目…", (_, _) => ChooseProject());
-        UiComponents.SetButtonRole(browseProject, UiButtonRole.Subtle);
+        var browseProject = Button("打开项目…", (_, _) => ChooseProject(), UiButtonRole.Primary);
         browseProject.Margin = new Padding(0, 2, 6, 2);
         projectBar.Controls.Add(browseProject);
-
-        var refreshProject = Button("刷新", (_, _) => RunUi("刷新", RefreshAll), UiButtonRole.Subtle);
-        refreshProject.Margin = new Padding(0, 2, 6, 2);
-        projectBar.Controls.Add(refreshProject);
-
-        var scanArtifacts = Button("扫描资料", async (_, _) =>
-            await RunUiAsync("扫描资料", () => ScanArtifactsAsync(false)));
-        scanArtifacts.Margin = new Padding(0, 2, 6, 2);
-        projectBar.Controls.Add(scanArtifacts);
 
         _openLatestGeneratedArtifact.Text = "定位最近成果";
         _openLatestGeneratedArtifact.AutoSize = true;
         _openLatestGeneratedArtifact.Enabled = false;
+        _openLatestGeneratedArtifact.Visible = false;
         _openLatestGeneratedArtifact.Margin = new Padding(0, 2, 6, 2);
         _openLatestGeneratedArtifact.Click += (_, _) =>
             RunUi("定位最近成果", OpenLatestGeneratedArtifact);
@@ -825,14 +805,23 @@ public sealed partial class MainForm : Form
         projectBar.Controls.Add(_openLatestGeneratedArtifact);
 
         var projectToolsMenu = new ContextMenuStrip();
+        projectToolsMenu.Items.Add("打开项目…", null, (_, _) => ChooseProject());
+        projectToolsMenu.Items.Add("新建项目…", null, (_, _) => RunUi("新建项目", CreateNewProject));
+        projectToolsMenu.Items.Add("新建工区…", null, (_, _) => RunUi("新建工区", CreateNewWorkarea));
+        projectToolsMenu.Items.Add("从工区文件夹打开…", null, (_, _) => RunUi("打开工区文件夹", OpenExistingWorkareaFolder));
         _openCurrentWorkareaDirectory.Enabled = false;
         _openCurrentWorkareaDirectory.ToolTipText = "请先选择当前工区。";
         _openCurrentWorkareaDirectory.Click += (_, _) =>
             RunUi("打开当前工区目录", OpenCurrentWorkareaDirectory);
         projectToolsMenu.Items.Add(_openCurrentWorkareaDirectory);
+        _globalCentralMeridian.Text = "工区中央经线 · 未确认";
+        _globalCentralMeridian.Enabled = false;
+        _globalCentralMeridian.Click += (_, _) => RunUi("修改工区中央经线", EditWorkareaCentralMeridian);
+        projectToolsMenu.Items.Add(_globalCentralMeridian);
         projectToolsMenu.Items.Add(new ToolStripSeparator());
-        projectToolsMenu.Items.Add("初始化当前目录", null, (_, _) =>
-            RunUi("初始化项目", InitializeProject));
+        projectToolsMenu.Items.Add("刷新项目", null, (_, _) => RunUi("刷新", RefreshAll));
+        projectToolsMenu.Items.Add("扫描资料", null, async (_, _) =>
+            await RunUiAsync("扫描资料", () => ScanArtifactsAsync(false)));
         projectToolsMenu.Items.Add("完整哈希扫描", null, async (_, _) =>
             await RunUiAsync("完整哈希扫描", () => ScanArtifactsAsync(true)));
         projectToolsMenu.Items.Add(new ToolStripSeparator());
@@ -850,49 +839,58 @@ public sealed partial class MainForm : Form
         projectToolsMenu.Items.Add("生成交接摘要", null, (_, _) =>
             RunUi("生成交接摘要", WriteHandoff));
 
-        var projectTools = Button("项目工具 ▾", (_, _) => { }, UiButtonRole.Subtle);
+        projectToolsMenu.Items.Add(new ToolStripSeparator());
+        projectToolsMenu.Items.Add("初始化当前目录", null, (_, _) => RunUi("初始化项目", InitializeProject));
+        projectToolsMenu.Items.Add("工作目录设置…", null, (_, _) => RunUi("工作目录设置", () =>
+        {
+            using var dialog = new WorkspaceSettingsDialog();
+            dialog.ShowDialog(this);
+        }));
+        var saveElsewhere = new ToolStripMenuItem("导出时选择自定义目录") { CheckOnClick = true };
+        saveElsewhere.CheckedChanged += (_, _) => _saveElsewhere = saveElsewhere.Checked;
+        projectToolsMenu.Items.Add(saveElsewhere);
+        projectToolsMenu.Opening += (_, _) => saveElsewhere.Checked = _saveElsewhere;
+
+        var projectTools = Button("项目与工区 ▾", (_, _) => { }, UiButtonRole.Subtle);
         projectTools.Margin = new Padding(0, 2, 6, 2);
         projectTools.ContextMenuStrip = projectToolsMenu;
+        projectTools.Disposed += (_, _) => projectToolsMenu.Dispose();
         projectTools.Click += (_, _) =>
             projectToolsMenu.Show(projectTools, new Point(0, projectTools.Height));
         FileDropSupport.EnableSingle(
             projectTools,
             path => RunUi("导入航线结果", () => ImportRouteResult(path)),
             path => FileDropSupport.HasExtension(path, ".json"));
-        _toolTip.SetToolTip(projectTools,
-            "低频项目操作；也可将航线结果 JSON 拖放到此按钮导入。");
+        _toolTip.SetToolTip(projectTools, "新建、管理和设置项目或工区。可以拖入航线结果 JSON。");
         projectBar.Controls.Add(projectTools);
-        _globalCentralMeridian.Text = "中央经线：未确认 · 设置…";
-        _globalCentralMeridian.AutoSize = true;
-        _globalCentralMeridian.Margin = new Padding(0, 2, 6, 2);
-        _globalCentralMeridian.Click += (_, _) => RunUi("修改工区中央经线", EditWorkareaCentralMeridian);
-        projectBar.Controls.Add(_globalCentralMeridian);
+        void UpdateOpenProjectVisibility() =>
+            browseProject.Visible = !_projectWorkareaContext.Current.HasProject;
+        _projectWorkareaContext.Changed += (_, _) => UpdateOpenProjectVisibility();
 
-
-        _mainTabs.Dock = DockStyle.Fill;
-        _mainTabs.Margin = Padding.Empty;
-        _mainTabs.Multiline = false;
-        _mainTabs.SizeMode = TabSizeMode.Normal;
+        var workspace = new WorkflowNavigation(_mainTabs, NavigateFeature);
+        _featureHost.ActiveFeatureChanged += (_, _) => workspace.SelectFeature(_featureHost.ActiveFeatureId);
+        Shown += (_, _) =>
+        {
+            if (_mainTabs.SelectedTab is { } initialPage)
+                workspace.SelectFeature(initialPage.Name);
+        };
 
         shell.Controls.Add(projectBar, 0, 0);
-        shell.Controls.Add(_mainTabs, 0, 1);
+        shell.Controls.Add(workspace, 0, 1);
 
         var status = new StatusStrip
         {
             Dock = DockStyle.Fill,
             SizingGrip = false
         };
-        status.Items.Add(new ToolStripStatusLabel("状态："));
-        var host = new ToolStripControlHost(_statusLabel)
+        var activity = new ToolStripStatusLabel
         {
-            AutoSize = true,
-            Margin = new Padding(0, 3, 0, 0)
+            Spring = true, TextAlign = ContentAlignment.MiddleLeft, AutoToolTip = true
         };
-        status.Items.Add(host);
-        status.Items.Add(new ToolStripStatusLabel
-        {
-            Spring = true
-        });
+        _statusLabel.TextChanged += (_, _) => activity.Text = _statusLabel.Text;
+        status.Disposed += (_, _) => _statusLabel.Dispose();
+        status.ShowItemToolTips = true;
+        status.Items.Add(activity);
         _dirtyStateStatus.Text = "";
         _dirtyStateStatus.Visible = false;
         _dirtyStateStatus.ForeColor = UiTheme.Warning;
@@ -903,38 +901,61 @@ public sealed partial class MainForm : Form
         Controls.Add(shell);
     }
 
+    private void QueueUiLayoutNormalization()
+    {
+        if (!_uiLayoutReady || _uiLayoutQueued || IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        _uiLayoutQueued = true;
+        BeginInvoke((Action)(() =>
+        {
+            _uiLayoutQueued = false;
+            if (!IsDisposed && !Disposing && WindowState != FormWindowState.Minimized)
+                NormalizeUiLayout();
+        }));
+    }
+
     private void NormalizeUiLayout()
     {
+        TabPage? page = _featureHost.ActivePage;
+        var layout = (ClientSize, DeviceDpi, _projectWorkareaContext.Current.Revision);
+        if (page is not null && _normalizedPageLayouts.TryGetValue(page, out var previous) && previous == layout)
+            return;
+
         _mainTabs.Dock = DockStyle.Fill;
         _mainTabs.BringToFront();
 
-        foreach (TabPage page in _mainTabs.TabPages)
+        if (page is not null && page.Controls.Count == 1)
         {
-            if (page.Controls.Count == 1)
-            {
-                Control root = page.Controls[0];
-                if (root.Dock == DockStyle.None)
-                    root.Dock = DockStyle.Fill;
-            }
+            Control root = page.Controls[0];
+            if (root.Dock == DockStyle.None)
+                root.Dock = DockStyle.Fill;
         }
 
-        _routeWorkspace.NormalizeLayout();
-        NormalizeSplitter(_projectDataSplit, vertical: true, preferredRatio: 0.46);
-        NormalizeSplitter(_projectDashboardSplit, vertical: false, preferredRatio: 0.80);
-        _artifactWorkspace.NormalizeLayout();
+        switch (page?.Name)
+        {
+            case FeatureIds.RouteDesign:
+                _routeWorkspace.NormalizeLayout();
+                break;
+            case FeatureIds.ProjectDashboard:
+                NormalizeSplitter(_projectDataSplit, vertical: true, preferredRatio: 0.46);
+                break;
+            case FeatureIds.ArtifactWorkspace:
+                _artifactWorkspace.NormalizeLayout();
+                break;
+        }
 
-        UiLayout.Normalize(this);
-        PerformLayout();
+        UiLayout.NormalizeWorkspace(this, _mainTabs);
+        if (page is not null)
+            _normalizedPageLayouts[page] = layout;
 
-        // Runtime regression guard: layout problems are recorded once per unique
-        // signature instead of silently reappearing in later versions/DPI settings.
-        IReadOnlyList<string> issues = UiLayout.Audit(this);
+        IReadOnlyList<string> issues = UiLayout.AuditWorkspace(this, _mainTabs);
         string signature = string.Join("\n", issues);
         if (issues.Count > 0 && !signature.Equals(_lastUiLayoutAuditSignature, StringComparison.Ordinal))
         {
             _lastUiLayoutAuditSignature = signature;
-            UiLayout.AuditAndLog(
-                this,
+            UiLayout.LogAuditIssues(
+                issues,
                 Directory.Exists(Root) ? Root : null,
                 "UI_LAYOUT_GUARD");
         }
@@ -1001,8 +1022,8 @@ public sealed partial class MainForm : Form
     private void RefreshAll()
     {
         EnsureInitialized();
-        RefreshProject();
         RefreshArtifacts();
+        RefreshProjectSummary();
         RefreshFieldwork();
         RefreshCoordinateRecords();
         RefreshWorkareaContextSelectors();
@@ -1017,30 +1038,58 @@ public sealed partial class MainForm : Form
         EnsureInitialized();
         string projectRoot = Root;
         long revision = _projectWorkareaContext.Current.Revision;
-        bool wasEnabled = Enabled;
-        bool wasWaitCursor = UseWaitCursor;
-        Enabled = false;
-        UseWaitCursor = true;
+        if (!_artifactScansInProgress.Add(projectRoot))
+        {
+            SetStatus("当前项目已有资料扫描或来源复核正在进行。");
+            return;
+        }
+
+        bool prepareArtifactModel = !_artifactPreparedRoot.Equals(projectRoot, StringComparison.OrdinalIgnoreCase);
+        bool IsCurrentContext() =>
+            !IsDisposed && !Disposing && _projectWorkareaContext.Current.Revision == revision &&
+            Root.Equals(projectRoot, StringComparison.OrdinalIgnoreCase);
+
         SetStatus(withHash ? "正在执行完整哈希扫描…" : "正在扫描资料…");
         try
         {
-            ArtifactScanResult result = await Task.Run(() =>
-                _artifacts.Scan(projectRoot, withHash));
-            if (IsDisposed || Disposing || _projectWorkareaContext.Current.Revision != revision ||
-                !Root.Equals(projectRoot, StringComparison.OrdinalIgnoreCase)) return;
-            RefreshArtifacts();
-            RefreshProject();
-            SetStatus(
-                $"资料扫描完成：{result.ScannedCount} 个现存文件，" +
-                $"{result.MissingCount} 个缺失记录。");
+            ArtifactScanResult result = await RunArtifactRegistryWorker(() =>
+            {
+                IndependentArtifactTransaction.Recover(projectRoot, _store);
+                if (prepareArtifactModel)
+                    _artifacts.EnsureV03Metadata(projectRoot);
+                return _artifacts.Scan(projectRoot, withHash);
+            });
+
+            string completed = $"资料扫描完成：{result.ScannedCount} 个现存文件，{result.MissingCount} 个缺失记录。";
+            string checking = completed + " 正在后台复核成果来源…";
+            if (IsCurrentContext())
+            {
+                _artifactPreparedRoot = projectRoot;
+                ReloadArtifactsAfterScan();
+                SetStatus(checking);
+            }
+
+            IReadOnlyList<ArtifactRecord> changed = await RunArtifactRegistryWorker(() =>
+                _artifacts.RefreshFreshnessStatus(projectRoot));
+            if (!IsCurrentContext())
+            {
+                // The ledger is project-wide. Re-read it through the new workarea's filters.
+                if (!IsDisposed && !Disposing && Root.Equals(projectRoot, StringComparison.OrdinalIgnoreCase))
+                    ReloadArtifactsAfterScan();
+                return;
+            }
+            if (changed.Count > 0)
+                ReloadArtifactsAfterScan();
+            if (_statusLabel.Text == UiText.LocalizeStatusSentence(checking))
+                SetStatus(completed);
+        }
+        catch (Exception ex) when (!IsCurrentContext())
+        {
+            LogService.LogException(projectRoot, ex, "后台资料扫描");
         }
         finally
         {
-            if (!IsDisposed)
-            {
-                UseWaitCursor = wasWaitCursor;
-                Enabled = wasEnabled;
-            }
+            _artifactScansInProgress.Remove(projectRoot);
         }
     }
 
@@ -1116,6 +1165,16 @@ public sealed partial class MainForm : Form
         string message,
         Action action)
     {
+        if (NativeOwner is { } owner)
+        {
+            SetStatus(message);
+            var previous = owner.Cursor;
+            owner.Cursor = System.Windows.Input.Cursors.Wait;
+            try { action(); }
+            finally { owner.Cursor = previous; }
+            return;
+        }
+
         bool previousWaitCursor = UseWaitCursor;
         UseWaitCursor = true;
         SetStatus(message);
@@ -1154,9 +1213,7 @@ public sealed partial class MainForm : Form
         {
             string log = LogService.LogException(Directory.Exists(Root) ? Root : null, ex, context);
             SetStatus($"操作失败：{ex.Message}");
-            MessageBox.Show(this,
-                $"{ex.Message}\r\n\r\n{DescribeErrorLog(log)}",
-                context, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ShowOperationError(context, ex, log);
         }
     }
 
@@ -1177,13 +1234,18 @@ public sealed partial class MainForm : Form
                 ex,
                 context);
             SetStatus($"操作失败：{ex.Message}");
-            MessageBox.Show(
-                this,
-                $"{ex.Message}\r\n\r\n{DescribeErrorLog(log)}",
-                context,
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            ShowOperationError(context, ex, log);
         }
+    }
+
+    private void ShowOperationError(string context, Exception ex, string log)
+    {
+        string message = $"{ex.Message}\r\n\r\n{DescribeErrorLog(log)}";
+        if (NativeOwner is { } owner)
+            System.Windows.MessageBox.Show(owner, message, context,
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+        else
+            MessageBox.Show(this, message, context, MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private static string DescribeErrorLog(string log) => string.IsNullOrWhiteSpace(log)

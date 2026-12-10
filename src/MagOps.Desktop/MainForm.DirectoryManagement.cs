@@ -5,7 +5,7 @@ namespace MagOps.Desktop;
 
 public sealed partial class MainForm
 {
-    private readonly TabControl _projectWorkspaceTabs = new();
+    private readonly TabControl _projectWorkspaceTabs = new SectionTabs();
     private readonly ComboBox _directoryWorkarea = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox _directoryName = new();
     private readonly TextBox _directoryDetails = new()

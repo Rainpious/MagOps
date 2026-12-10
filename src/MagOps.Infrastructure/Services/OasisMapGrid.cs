@@ -4,8 +4,11 @@ namespace MagOps.Infrastructure.Services;
 
 public sealed record OasisMapGrid(int Width, int Height, double X, double Y, double Cell, float[] Values)
 {
-    public static OasisMapGrid Read(string grd, string xyz)
+    public static OasisMapGrid Read(string grd, string xyz) => Read(grd, xyz, CancellationToken.None);
+
+    public static OasisMapGrid Read(string grd, string xyz, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         using var header = new BinaryReader(File.OpenRead(grd));
         header.ReadInt32(); header.ReadInt32();
         int width = header.ReadInt32(), height = header.ReadInt32(), order = header.ReadInt32();
@@ -18,13 +21,18 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
         int valid = 0;
         foreach (string line in File.ReadLines(xyz))
         {
-            var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length == 0) continue;
-            if (fields.Length != 3) throw new InvalidDataException("Oasis 节点导出列数不符。");
-            double Number(int i) => double.Parse(fields[i], CultureInfo.InvariantCulture);
-            int col = (int)Math.Round((Number(0) - x) / dx), row = (int)Math.Round((Number(1) - y) / dy);
+            token.ThrowIfCancellationRequested();
+            var remaining = line.AsSpan().Trim();
+            if (remaining.IsEmpty) continue;
+            var colField = ReadField(ref remaining);
+            var rowField = ReadField(ref remaining);
+            var valueField = ReadField(ref remaining);
+            if (rowField.IsEmpty || valueField.IsEmpty || !remaining.IsEmpty)
+                throw new InvalidDataException("Oasis 节点导出列数不符。");
+            int col = (int)Math.Round((double.Parse(colField, CultureInfo.InvariantCulture) - x) / dx);
+            int row = (int)Math.Round((double.Parse(rowField, CultureInfo.InvariantCulture) - y) / dy);
             if ((uint)col >= width || (uint)row >= height) throw new InvalidDataException("XYZ 节点超出 GRD 范围。");
-            var value = (float)Number(2);
+            var value = (float)double.Parse(valueField, CultureInfo.InvariantCulture);
             if (!float.IsFinite(value) || value < -1e30) continue;
             int index = row * width + col;
             if (float.IsFinite(values[index])) throw new InvalidDataException("Oasis 节点坐标精度不足，存在重复格点。");
@@ -35,6 +43,15 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
         return new(width, height, x, y, dx, values);
     }
 
+    private static ReadOnlySpan<char> ReadField(ref ReadOnlySpan<char> remaining)
+    {
+        int end = 0;
+        while (end < remaining.Length && !char.IsWhiteSpace(remaining[end])) end++;
+        var field = remaining[..end];
+        remaining = remaining[end..].TrimStart();
+        return field;
+    }
+
     private bool HasData(double x, double y)
     {
         int col = (int)Math.Round((x - X) / Cell), row = (int)Math.Round((y - Y) / Cell);
@@ -42,7 +59,11 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
     }
 
     // Compare only stretches where both adjacent tracks were actually sampled.
-    public (double LongestGapM, int ComparedSections) InspectGaps(OasisSurveyInput input, double spacing, double azimuth, double minimumOverlap)
+    public (double LongestGapM, int ComparedSections) InspectGaps(OasisSurveyInput input, double spacing, double azimuth,
+        double minimumOverlap) => InspectGaps(input, spacing, azimuth, minimumOverlap, CancellationToken.None);
+
+    public (double LongestGapM, int ComparedSections) InspectGaps(OasisSurveyInput input, double spacing, double azimuth,
+        double minimumOverlap, CancellationToken token)
     {
         double sin = Math.Sin(azimuth * Math.PI / 180), cos = Math.Cos(azimuth * Math.PI / 180);
         var sections = new SortedDictionary<int, Dictionary<int, double>>();
@@ -51,6 +72,7 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
             var points = input.Lines[id].Points;
             for (int i = 1; i < points.Count; i++)
             {
+                token.ThrowIfCancellationRequested();
                 var a = points[i - 1]; var b = points[i];
                 double da = (a.X - X) * sin + (a.Y - Y) * cos, db = (b.X - X) * sin + (b.Y - Y) * cos;
                 if (da == db || double.Hypot(b.X - a.X, b.Y - a.Y) > spacing) continue;
@@ -71,6 +93,7 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
         int compared = 0, longest = 0;
         foreach (var (bin, observations) in sections)
         {
+            token.ThrowIfCancellationRequested();
             var current = new Dictionary<(int Left, int Right, int Probe), int>();
             if (previousBin != bin - 1) previous.Clear();
             var tracks = observations.OrderBy(o => o.Value).ToArray();

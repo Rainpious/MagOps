@@ -186,7 +186,7 @@ public static class RouteCoordinateMath
             return explicitCm;
 
         string fold = (sourcePath ?? "").ToLowerInvariant();
-        // A project/folder identifier is not a CRS parameter. 020537 used to
+        // A project/folder identifier is not a CRS parameter. A historical folder hint used to
         // force 99E here, which could silently override the actual project CM.
         foreach (string token in new[] { "22603", "22610", "22624" })
             if (fold.Contains(token))

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,7 +8,11 @@ namespace MagOps.Reporting;
 
 public sealed record QualityColumns(int? Magnetic = null, int? Segment = null, int? RelativeSeconds = null,
     int? Longitude = null, int? Latitude = null, int? Altitude = null,
-    int? Timestamp = null, int? Date = null, int? Mother = null, int? Task = null, int? Source = null, int? SourceRecord = null);
+    int? Timestamp = null, int? Date = null, int? Mother = null, int? Task = null, int? Source = null, int? SourceRecord = null)
+{
+    public int? Easting { get; init; }
+    public int? Northing { get; init; }
+}
 public sealed record QualityRouteMapping(string Segment, string Placemark)
 {
     public string KmlPath { get; init; } = "";
@@ -31,6 +35,7 @@ public sealed record QualityCheckRequest
     public string TrialConditions { get; init; } = "";
     public bool FilterGradient { get; init; }
     public double GradientLimitNtKm { get; init; } = 600;
+    public int? DynamicGradientEpsg { get; init; }
     public bool Wgs84Confirmed { get; init; }
     public string KmlPath { get; init; } = "";
     public string OffsetReferenceMode { get; init; } = "DESIGN_KML";
@@ -243,10 +248,15 @@ public sealed partial class QualityCheckService
             }
             Need(metric != "STATIC" || !string.IsNullOrWhiteSpace(request.TrialConditions), "静态验算须记录试验设备与运行条件。");
             bool gradient = metric == "DYNAMIC" && request.FilterGradient;
+            int epsg = request.DynamicGradientEpsg ?? 4326;
+            int? xColumn = epsg == 4326 ? columns.Longitude : columns.Easting;
+            int? yColumn = epsg == 4326 ? columns.Latitude : columns.Northing;
             if (gradient)
             {
-                ValidateColumns(columns.Longitude, columns.Latitude);
-                Need(columns.Longitude is not null && columns.Latitude is not null && request.Wgs84Confirmed, "梯度筛选须映射WGS84经纬度并确认坐标含义。");
+                ValidateColumns(xColumn, yColumn);
+                Need(QualityHorizontalCoordinates.Supports(epsg), "梯度筛选支持 EPSG:4326、3375 或 3168。");
+                Need(xColumn is not null && yColumn is not null && (request.Wgs84Confirmed || epsg != 4326),
+                    "梯度筛选须确认水平坐标系并映射对应的坐标列。");
                 Need(double.IsFinite(request.GradientLimitNtKm) && request.GradientLimitNtKm > 0, "梯度阈值须为正有限数值。");
             }
             var differences = new List<double>();
@@ -256,19 +266,22 @@ public sealed partial class QualityCheckService
             if (gradient)
                 foreach (var run in Runs(metric))
                 {
-                    // Invalid coordinates or magnetic values also delimit gradient evidence.
+                    // Convert once per original row. Missing coordinates or magnetic values delimit gradient evidence.
+                    var samples = run.Select(r => (
+                        Mag: Number(r, columns.Magnetic),
+                        Position: Number(r, xColumn) is { } x && Number(r, yColumn) is { } y
+                            ? QualityHorizontalCoordinates.ToWgs84(x, y, epsg) : null)).ToArray();
                     int start = 0;
-                    bool Valid(Row r) => Number(r, columns.Magnetic) is not null &&
-                        Number(r, columns.Longitude) is >= -180 and <= 180 && Number(r, columns.Latitude) is >= -90 and <= 90;
-                    while (start < run.Length)
+                    bool Valid(int i) => samples[i].Mag is not null && samples[i].Position is not null;
+                    while (start < samples.Length)
                     {
-                        if (!Valid(run[start])) { start++; continue; }
+                        if (!Valid(start)) { start++; continue; }
                         int end = start + 1;
-                        while (end < run.Length && Valid(run[end])) end++;
-                        var part = run[start..end];
-                        var g = DynamicNoiseService.PointGradients(part.Select(r => Number(r, columns.Magnetic)!.Value).ToArray(),
-                            part.Select(r => Number(r, columns.Longitude)!.Value).ToArray(), part.Select(r => Number(r, columns.Latitude)!.Value).ToArray(), "geographic");
-                        for (int j = 0; j < part.Length; j++) grads[part[j].Record - request.FirstRecord] = g[j];
+                        while (end < samples.Length && Valid(end)) end++;
+                        var part = samples[start..end];
+                        var g = DynamicNoiseService.PointGradients(part.Select(r => r.Mag!.Value).ToArray(),
+                            part.Select(r => r.Position!.Value.Lon).ToArray(), part.Select(r => r.Position!.Value.Lat).ToArray(), "geographic");
+                        for (int j = 0; j < part.Length; j++) grads[run[start + j].Record - request.FirstRecord] = g[j];
                         start = end;
                     }
                 }
@@ -276,7 +289,7 @@ public sealed partial class QualityCheckService
             {
                 int high = gradient ? grads.Count(g => double.IsFinite(g) && g > request.GradientLimitNtKm) : 0;
                 int unavailable = gradient ? Enumerable.Range(0, rows.Length).Count(i => Number(rows[i], columns.Magnetic) is not null && !double.IsFinite(grads[i])) : 0;
-                warnings.Add($"动态梯度筛选：{(gradient ? "开启；WGS84经纬度；阈值" + request.GradientLimitNtKm.ToString("G8", CultureInfo.InvariantCulture) + " nT/km" : "关闭")}；超限点{high}；梯度不可用点{unavailable}。配置与窗口采用原因已留存。");
+                warnings.Add($"动态梯度筛选：{(gradient ? $"开启；输入EPSG:{epsg}；按WGS84经纬度计算距离；阈值" + request.GradientLimitNtKm.ToString("G8", CultureInfo.InvariantCulture) + " nT/km" : "关闭")}；超限点{high}；梯度不可用点{unavailable}。配置与窗口采用原因已留存。");
             }
             int[] metricRuns = metric == "DYNAMIC" ? dynamicRunIds : runIds;
             for (int i = 0; i + 4 < rows.Length; i++)
@@ -535,7 +548,7 @@ public sealed partial class QualityCheckService
         CsvFile("观测与窗口明细.csv", Row("指标", "起始记录", "结束记录", "采集段或母线身份", "数值", "处理原因", "连续段号", "处理原因代码"),
             result.Details.Select(d => Row(d.Metric, d.FirstRecord, d.LastRecord, d.Segment, d.Value, d.Reason, d.RunId, d.ReasonCode)));
         CsvFile("分组统计.csv", Row("指标", "分组类型", "分组名称", "状态", "参考值", "最小值", "最大值", "有效数量", "剔除数量", "单位", "计算说明"),
-            result.Groups.Select(g => Row(g.Metric, g.GroupKind, g.Group, g.Status, g.Value, g.Minimum, g.Maximum, g.ValidCount, g.RejectedCount, g.Unit, g.Method)));
+            GroupsInDisplayOrder(result.Groups).Select(g => Row(g.Metric, g.GroupKind, g.Group, g.Status, g.Value, g.Minimum, g.Maximum, g.ValidCount, g.RejectedCount, g.Unit, g.Method)));
         CsvFile("报告参数清单.csv", Row("指标", "范围", "统计口径", "数值", "单位", "状态", "依据"),
             ReportParameters(result).Select(p => Row(p.Metric, p.Scope, p.Statistic, p.Value, p.Unit, p.Status, p.Evidence)));
         WriteDynamicLines(directory, result);

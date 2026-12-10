@@ -11,6 +11,67 @@ namespace MagOps.Desktop;
 public sealed partial class MainForm
 {
     private RouteDesignBasis? _routeDesignBasis;
+    private TieLineDesigner? _tieLineDesigner;
+
+    private bool HasTieLineDraft => _tieLineDesigner?.HasUnsavedChanges == true;
+
+    private void ShowTieLineDesigner(TieLineDesigner editor, TieLineWorkspace? context = null)
+    {
+        CloseTieLineDesigner();
+        _tieLineDesigner = editor;
+        editor.DraftStateChanged += (_, _) => _dirtyStateCoordinator.NotifyChanged();
+        var frontend = context is not null && IsProjectInitialized() && CurrentWorkareaId.Length > 0
+            ? MakeTieFrontendActions(editor, context) : null;
+        if (!_routeWorkspace.ShowNativeTie(editor, frontend))
+            _routeWorkspace.ShowTieLineDesigner(editor);
+        _dirtyStateCoordinator.NotifyChanged();
+    }
+
+    private void CloseTieLineDesigner()
+    {
+        if (_tieLineDesigner is not { } editor) return;
+        _tieLineDesigner = null;
+        if (_routeWorkspace.CloseNativeTie(editor))
+            editor.Dispose();
+        else
+            _routeWorkspace.CloseTieLineDesigner(editor);
+        _dirtyStateCoordinator.NotifyChanged();
+    }
+
+    private void ReturnFromTieLineDesigner()
+    {
+        if (HasTieLineDraft && NativeWpf.NativeSpatialDialog.Message(this, "返回航线绘制并放弃尚未应用的切割线修改？",
+            "返回航线绘制", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        CloseTieLineDesigner();
+    }
+
+    private Action CaptureTieLineSourceCheck(TieLineWorkspace context)
+    {
+        var original = _projectWorkareaContext.Current;
+        var originalPlan = _routePlan;
+        string boundaryHash = GeneratedArtifactIdentity.Hash(context.BoundaryPath);
+        var originalBoundary = original.HasWorkarea
+            ? _workspace.GetWorkareas(original.ProjectRoot)
+                .First(a => a.WorkareaId == original.WorkareaId).Boundary
+            : null;
+        double? originalMeridian = original.HasWorkarea
+            ? _workspace.ReadWorkareaSpatialContext(original.ProjectRoot, original.WorkareaRelativePath).CentralMeridian
+            : null;
+
+        return () =>
+        {
+            if (_projectWorkareaContext.Current.Revision != original.Revision || !ReferenceEquals(_routePlan, originalPlan))
+                throw new InvalidOperationException("当前工区或航线工程已变化，请重新打开切割线设计。");
+            if (original.HasWorkarea &&
+                (_workspace.GetWorkareas(original.ProjectRoot).FirstOrDefault(a => a.WorkareaId == original.WorkareaId)?.Boundary != originalBoundary ||
+                 _workspace.ReadWorkareaSpatialContext(original.ProjectRoot, original.WorkareaRelativePath).CentralMeridian != originalMeridian))
+                throw new InvalidOperationException("工区边界或中央经线已变化，请重新打开切割线设计。");
+            if (!File.Exists(context.BoundaryPath) || GeneratedArtifactIdentity.Hash(context.BoundaryPath) != boundaryHash)
+                throw new InvalidOperationException("切割线所用边界文件已变化，请重新打开切割线设计。");
+        };
+    }
+
     private void AlignRouteToBoundary()
     {
         var edges = new List<(string Label, double Azimuth, double Length)>();
@@ -46,7 +107,8 @@ public sealed partial class MainForm
         layout.Controls.Add(choices, 0, 0);
         layout.Controls.Add(new Label { Text = "按当前投影反算，0°为坐标北、90°为坐标东。仅修改设计方位；生成后才更新航线。", Dock = DockStyle.Fill }, 0, 1);
         layout.Controls.Add(ok, 0, 2); form.Controls.Add(layout);
-        if (form.ShowDialog(this) != DialogResult.OK) return;
+        form.AcceptButton = ok;
+        if (NativeWpf.NativeSpatialDialog.Show(form, this) != DialogResult.OK) return;
         _routeWorkspace.SetLineAzimuth(edges[choices.SelectedIndex].Azimuth);
         _routeDesignBasis = new(edges[choices.SelectedIndex].Azimuth, $"{edges[choices.SelectedIndex].Label}；投影坐标北顺时针");
         SetStatus("已按选中边设置坐标北方位；请重新生成并核对短段，短段不会自动删除。");
@@ -77,7 +139,7 @@ public sealed partial class MainForm
         }
         double[] lengths = plans.SelectMany(p => p.Sorties.SelectMany(s => Enumerable.Range(0, Math.Min(s.SourceLines.Count, s.Points.Count / 2))
             .Select(i => RouteCoordinateMath.RouteLength([s.Points[2 * i], s.Points[2 * i + 1]], p.Mode, p.CentralMeridian)))).Order().ToArray();
-        MessageBox.Show(this, $"已生成子区 {plans.Length}；架次 {plans.Sum(p => p.Sorties.Count)}\r\n设计航线长度（含内部连接）{km:0.###} km\r\n{area}\r\n人工日产能 {capacity:0.###} km/日；估算 {km / capacity:0.##} 作业日，向上取整 {Math.Ceiling(km / capacity)} 日。\r\n" +
+        NativeWpf.NativeSpatialDialog.Message(this, $"已生成子区 {plans.Length}；架次 {plans.Sum(p => p.Sorties.Count)}\r\n设计航线长度（含内部连接）{km:0.###} km\r\n{area}\r\n人工日产能 {capacity:0.###} km/日；估算 {km / capacity:0.##} 作业日，向上取整 {Math.Ceiling(km / capacity)} 日。\r\n" +
             $"最短测段 {(lengths.Length == 0 ? "未知" : lengths[0].ToString("0.###"))} m；待生成子区 {_routePartitionContexts.Values.Count(c => c.Plan is null)}。\r\n长度来自已生成快照，面积来自当前边界；边界更新后请先重新生成。未含天气、转场和起降往返；短段仅提示，不删除。", "设计工作量");
     }
 
@@ -89,12 +151,7 @@ public sealed partial class MainForm
 
     private string ExportTieFlightKml(TieLineWorkspace context, IReadOnlyList<TieSortie> flights)
     {
-        var plan = new RoutePlanResult
-        {
-            Mode = "geographic", SourcePath = context.BoundaryPath, CentralMeridian = context.Meridian,
-            Options = new() { MaxSortieKm = context.MaxSortieM / 1000 },
-            Sorties = flights.Select(context.ToWorkRoute).ToList()
-        };
+        var plan = context.CreateWorkPlan(flights);
         bool elevated = _routeWorkspace.GetUseTerrain();
         double height = elevated ? ParseRouteNumber(_routeWorkspace.GetAglText(), "目标 AGL") : 0;
         string? terrain = elevated ? RequireTerrainForPlans([plan]) : null;
@@ -128,26 +185,41 @@ public sealed partial class MainForm
         var cm = _workspace.ReadWorkareaSpatialContext(Root, area.Path).CentralMeridian ?? throw new InvalidOperationException("请先确认工区中央经线。");
         var context = new TieLineWorkspace(boundary, [], area.Boundary?.Projection?.Datum ?? "WGS84",
             projectMaxM: ParseRoutePositive(_routeWorkspace.GetMaxSortieKmText(), "最大单架次长度") * 1000, boundaryMeridian: cm);
+        var checkSource = CaptureTieLineSourceCheck(context);
         string path = TieDraftPath(context);
         string? initial = File.Exists(path) ? File.ReadAllText(path) : null;
         var lines = initial == null ? [] : ReadTieDraft(path);
         double step = lines.FirstOrDefault()?.Design?.Spacing ?? (double.TryParse(_routeWorkspace.GetLineSpacingText(), out double spacing) && spacing > 0 ? spacing : 100);
-        using var editor = new TieLineDesigner(context, lines, step, initial != null, (draft, _) =>
+        ShowTieLineDesigner(new TieLineDesigner(context, CurrentRouteWorkareaName(), lines, step,
+            initial != null, false, Save, ReturnFromTieLineDesigner, (draft, _) =>
         {
+            checkSource();
             string folder = Path.Combine(RequireRouteOutput(), "切割线试画_" + Guid.NewGuid().ToString("N"));
             TieLineExport.Write(folder, context, draft, "待载入正式测线");
             SetStatus("切割线草稿已导出：" + folder);
             return folder;
-        }, flights => ExportTieFlightKml(context, flights));
-        if (editor.ShowDialog(this) != DialogResult.OK || !editor.Changed) return;
-        using var guard = MagOps.Infrastructure.Storage.WorkspaceFileLock.AcquireForRoot(Root);
-        if ((File.Exists(path) ? File.ReadAllText(path) : null) != initial)
-            throw new IOException("其他窗口已保存新的草稿，请重开后再修改。");
-        AtomicFileWriter.Write(path, stream => JsonSerializer.Serialize(stream, editor.Lines));
-        SetStatus("工区切割线草稿已保存，交会待载入正式测线。");
+        }, flights =>
+        {
+            checkSource();
+            return ExportTieFlightKml(context, flights);
+        }));
+
+        void Save(IReadOnlyList<RouteCheckLine> draft)
+        {
+            using var guard = MagOps.Infrastructure.Storage.WorkspaceFileLock.AcquireForRoot(Root);
+            checkSource();
+            if ((File.Exists(path) ? File.ReadAllText(path) : null) != initial)
+                throw new IOException("其他窗口已保存新的草稿，请重开后再修改。");
+            byte[] next = JsonSerializer.SerializeToUtf8Bytes(draft);
+            AtomicFileWriter.Write(path, stream => stream.Write(next));
+            initial = System.Text.Encoding.UTF8.GetString(next);
+            SetStatus("工区切割线草稿已保存，交会待载入正式测线。");
+        }
     }
 
-    private void ManageRouteCheckLines()
+    private void ManageRouteCheckLines() => ManageRouteCheckLines(null);
+
+    private void ManageRouteCheckLines(string? startupBoundary)
     {
         var plan = _routePlan ?? _routePartitionContexts.Values.Select(c => c.Plan).FirstOrDefault(p => p != null);
         if (plan is null)
@@ -158,7 +230,7 @@ public sealed partial class MainForm
         var plans = _routePartitionContexts.Values.Where(c => c.Plan != null).Select(c => c.Plan!).Append(plan).Distinct().ToArray();
         var prior = plan.CheckLines.Select(l => l.Design).FirstOrDefault(d => d is not null);
         string? preferred = _routeSubdivisionPreparation?.SourceKml ?? _restoredSubdivisionSnapshot?.MotherKmlPath ?? prior?.BoundaryPath;
-        string? boundary = FindWorkareaBoundary(preferred: preferred);
+        string? boundary = startupBoundary ?? FindWorkareaBoundary(preferred: preferred);
         if (!TryGetManagedOutputContext(out _, out _, out _))
         {
             boundary ??= new[] { preferred, _routeWorkspace.GetKmlPath(), _routeWorkspace.GetPlyPath(), _routeCoveragePlyPath }
@@ -167,7 +239,7 @@ public sealed partial class MainForm
         if (boundary is null)
         {
             using var pick = new OpenFileDialog { Title = "选择整个工区的边界", Filter = "工区边界|*.ply;*.kml", InitialDirectory = ResolveRouteKmlInitialDirectory() };
-            if (pick.ShowDialog(this) != DialogResult.OK) return;
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(pick, this) != DialogResult.OK) return;
             boundary = pick.FileName;
         }
         double activeLimit = plan.Options.MaxSortieKm;
@@ -178,13 +250,14 @@ public sealed partial class MainForm
         var areaDatum = TryGetManagedOutputContext(out _, out string currentArea, out _)
             ? _workspace.GetWorkareas(Root).First(a => a.Path.Equals(currentArea, StringComparison.OrdinalIgnoreCase)).Boundary?.Projection?.Datum : null;
         var context = new TieLineWorkspace(boundary, plans, _routeSubdivisionPreparation?.Datum ?? prior?.Datum ?? _routeActivePartition?.Datum ?? areaDatum ?? "WGS84", _routePartitionContexts.Values.Count(c => c.Plan is null), networkLimit);
+        var checkSource = CaptureTieLineSourceCheck(context);
         var catalog = plans.SelectMany(p => p.CheckLines).DistinctBy(l => l.Id).ToList();
         bool imported = false;
         if (catalog.All(l => l.Design == null) && TryGetManagedOutputContext(out _, out _, out _))
         {
             var source = new TieLineWorkspace(boundary, [], context.Datum, projectMaxM: networkLimit, boundaryMeridian: context.Meridian);
             string draftPath = TieDraftPath(source);
-            if (File.Exists(draftPath) && MessageBox.Show(this, "按当前正式测线复核并带入已保存的工区切割线草稿？", "工区切割线", MessageBoxButtons.YesNo) == DialogResult.Yes)
+            if (File.Exists(draftPath) && NativeWpf.NativeSpatialDialog.Message(this, "按当前正式测线复核并带入已保存的工区切割线草稿？", "工区切割线", MessageBoxButtons.YesNo) == DialogResult.Yes)
             {
                 foreach (var old in ReadTieDraft(draftPath))
                 {
@@ -198,8 +271,10 @@ public sealed partial class MainForm
             }
         }
         double step = double.TryParse(_routeWorkspace.GetLineSpacingText(), out var spacing) && spacing > 0 ? spacing : 100;
-        using var editor = new TieLineDesigner(context, catalog, prior?.Spacing ?? step, !_routeWorkspaceDirty && !limitChanged && !imported, (lines, state) =>
+        ShowTieLineDesigner(new TieLineDesigner(context, CurrentRouteWorkareaName(), catalog, prior?.Spacing ?? step,
+            !_routeWorkspaceDirty && !limitChanged && !imported, limitChanged || imported, Save, ReturnFromTieLineDesigner, (lines, state) =>
         {
+            checkSource();
             if (lines.Count == 0) throw new InvalidOperationException("没有检查线。");
             string root = Path.Combine(RequireRouteOutput(), "检查线_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N")[..6]);
             string staging = root + ".pending";
@@ -218,25 +293,34 @@ public sealed partial class MainForm
             FileInteractions.For(this, "check-lines", "output").OutputSucceeded(root, directory: true);
             SetStatus("已导出切割线设计：" + root);
             return root;
-        }, flights => ExportTieFlightKml(context, flights));
-        if (editor.ShowDialog(this) != DialogResult.OK || (!editor.Changed && !limitChanged && !imported)) return;
-        if (limitChanged)
+        }, flights =>
         {
-            plan.Options.MaxSortieKm = activeLimit;
-            if (_routePartitionContexts.TryGetValue(plan.PartitionCode, out var current) && ReferenceEquals(current.Plan, plan))
+            checkSource();
+            return ExportTieFlightKml(context, flights);
+        }), context);
+
+        void Save(IReadOnlyList<RouteCheckLine> lines)
+        {
+            checkSource();
+            if (limitChanged)
             {
-                current.MaxSortieKm = activeLimit;
-                current.Dirty = true;
-                _routeWorkspace.UpdatePartitionOverviewEntry(current.ToOverviewEntry());
+                plan.Options.MaxSortieKm = activeLimit;
+                if (_routePartitionContexts.TryGetValue(plan.PartitionCode, out var current) && ReferenceEquals(current.Plan, plan))
+                {
+                    current.MaxSortieKm = activeLimit;
+                    current.Dirty = true;
+                    _routeWorkspace.UpdatePartitionOverviewEntry(current.ToOverviewEntry());
+                }
+                _routeWorkspace.AcceptFlightLimit();
+                limitChanged = false;
             }
-            _routeWorkspace.AcceptFlightLimit();
+            foreach (var part in plans)
+            {
+                var localIds = part.CheckLines.Select(l => l.Id).ToHashSet();
+                part.CheckLines = lines.Where(l => l.Design != null || localIds.Contains(l.Id)).ToList();
+            }
+            SetRouteWorkspaceDirty(true);
+            SetStatus("切割线已确认到工程，请保存航线工程 JSON。");
         }
-        foreach (var part in plans)
-        {
-            var localIds = part.CheckLines.Select(l => l.Id).ToHashSet();
-            part.CheckLines = editor.Lines.Where(l => l.Design != null || localIds.Contains(l.Id)).ToList();
-        }
-        SetRouteWorkspaceDirty(true);
-        SetStatus("切割线已确认到工程，请保存航线工程 JSON。");
     }
 }

@@ -63,6 +63,7 @@ public sealed partial class MainForm
     {
         _lastGeneratedBusinessFile = Path.GetFullPath(path); _lastGeneratedIsDirectory = directory;
         _openLatestGeneratedArtifact.Enabled = true;
+        _openLatestGeneratedArtifact.Visible = true;
         _openLatestGeneratedArtifact.Text = "定位最近成果";
         _toolTip.SetToolTip(_openLatestGeneratedArtifact, _lastGeneratedBusinessFile);
     }
@@ -75,7 +76,7 @@ public sealed partial class MainForm
         var raw = history.LastResult(scope, "raw-intake");
         _lastRawImportDirectory = raw is { IsDirectory: true } && Directory.Exists(raw.Path) ? raw.Path : "";
         var result = history.LastResult(scope);
-        if (result is null) return;
+        if (result is null || (result.IsDirectory ? !Directory.Exists(result.Path) : !File.Exists(result.Path))) return;
         if (File.Exists(result.Path))
         {
             var metadata = GeneratedArtifactIdentity.Inspect(result.Path).Metadata;

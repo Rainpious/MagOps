@@ -6,6 +6,21 @@ namespace MagOps.Desktop;
 
 public sealed partial class MainForm
 {
+    private Button? _projectContinueButton;
+    private Action? _projectContinue;
+
+    private void SetProjectNextAction(string detail, string? label = null, Action? action = null)
+    {
+        _projectContinue = action;
+        if (_projectContinueButton is not null)
+        {
+            _projectContinueButton.Text = label ?? "";
+            _projectContinueButton.Visible = action is not null;
+        }
+        _projectNextActionValue.Text = detail;
+        _toolTip.SetToolTip(_projectNextActionValue, detail);
+    }
+
     private void BuildProjectTab()
     {
         var page = new TabPage("项目看板")
@@ -18,7 +33,10 @@ public sealed partial class MainForm
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Horizontal,
-            SplitterWidth = 7,
+            FixedPanel = FixedPanel.Panel2,
+            IsSplitterFixed = true,
+            TabStop = false,
+            SplitterWidth = 3,
             // Do not set large Panel*MinSize values before Dock layout has assigned
             // a real client size. WinForms can otherwise throw during construction.
             Margin = Padding.Empty,
@@ -36,7 +54,7 @@ public sealed partial class MainForm
             Padding = new Padding(10, 10, 10, 5),
             BackColor = UiTheme.Workspace
         };
-        managementRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 360));
+        managementRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 252));
         managementRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var overview = UiComponents.Card(new Padding(14, 12, 14, 12));
@@ -50,10 +68,10 @@ public sealed partial class MainForm
             Padding = Padding.Empty,
             BackColor = UiTheme.Surface
         };
-        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
-        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
-        overviewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
 
         var header = new TableLayoutPanel
         {
@@ -65,7 +83,8 @@ public sealed partial class MainForm
             BackColor = UiTheme.Surface
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var identity = new TableLayoutPanel
         {
@@ -82,10 +101,7 @@ public sealed partial class MainForm
         _projectNameValue.AutoSize = false;
         _projectNameValue.AutoEllipsis = true;
         _projectNameValue.TextAlign = ContentAlignment.MiddleLeft;
-        _projectNameValue.Font = new Font(
-            SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif,
-            16F,
-            FontStyle.Bold);
+        _projectNameValue.Font = UiTheme.TitleFont;
         _projectNameValue.ForeColor = UiTheme.TextPrimary;
         _projectNameValue.Margin = Padding.Empty;
         identity.Controls.Add(_projectNameValue, 0, 0);
@@ -103,20 +119,23 @@ public sealed partial class MainForm
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 4,
+            RowCount = 3,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
             BackColor = UiTheme.Surface
         };
-        context.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+        context.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         context.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 4; i++)
-            context.RowStyles.Add(new RowStyle(SizeType.Percent, 25f));
+        for (int i = 0; i < 3; i++)
+            context.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
+
 
         static Label MetaCaption(string text) => new()
         {
             Text = text,
+            AutoSize = true,
             Dock = DockStyle.Fill,
+            Font = UiTheme.CaptionFont,
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = UiTheme.TextSecondary,
             Margin = new Padding(0, 0, 8, 0)
@@ -133,7 +152,7 @@ public sealed partial class MainForm
         PrepareMetaValue(_projectStatusValue);
         PrepareMetaValue(_projectCurrentWorkareaValue);
         PrepareMetaValue(_projectCentralMeridianValue);
-        _projectNameValue.Text = "未载入项目";
+        _projectNameValue.Text = "打开项目开始作业";
         _projectStatusValue.Text = "未载入";
         UiComponents.ApplyStatusBadge(_projectStatusValue, "PENDING");
         _projectCurrentWorkareaValue.Text = "未选择";
@@ -144,9 +163,6 @@ public sealed partial class MainForm
         context.Controls.Add(_projectCurrentWorkareaValue, 1, 1);
         context.Controls.Add(MetaCaption("中央子午线"), 0, 2);
         context.Controls.Add(_projectCentralMeridianValue, 1, 2);
-        context.Controls.Add(MetaCaption("项目时区"), 0, 3);
-        _projectTimeZoneButton.Click += (_, _) => RunUi("项目时区", EditProjectTimeZone);
-        context.Controls.Add(_projectTimeZoneButton, 1, 3);
         header.Controls.Add(context, 1, 0);
         overviewLayout.Controls.Add(header, 0, 0);
 
@@ -161,6 +177,7 @@ public sealed partial class MainForm
         };
         for (int i = 0; i < 4; i++)
             stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        stats.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         stats.Controls.Add(UiComponents.StatTile("工区", _projectWorkareaCountValue), 0, 0);
         stats.Controls.Add(UiComponents.StatTile("未完成任务", _projectOpenTaskCountValue), 1, 0);
         stats.Controls.Add(UiComponents.StatTile("资料", _projectArtifactCountValue), 2, 0);
@@ -189,16 +206,16 @@ public sealed partial class MainForm
             Padding = Padding.Empty,
             BackColor = UiTheme.Surface
         };
-        gateRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        gateRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         gateRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         gateRow.Controls.Add(new Label
         {
             Text = "作业门禁",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font(Font, FontStyle.Bold),
+            Anchor = AnchorStyles.Left | AnchorStyles.Top,
+            AutoSize = true,
+            Font = UiTheme.SectionFont,
             ForeColor = UiTheme.TextPrimary,
-            Margin = Padding.Empty
+            Margin = new Padding(0, 2, 12, 0)
         }, 0, 0);
 
         _projectGatePanel.Dock = DockStyle.Fill;
@@ -217,6 +234,7 @@ public sealed partial class MainForm
                 Padding = new Padding(7, 3, 7, 3),
                 Margin = new Padding(0, 1, 5, 1),
                 Text = $"{UiText.Display(gate)} · 待确认",
+                Font = UiTheme.CaptionFont,
                 Cursor = Cursors.Hand,
                 Tag = gate
             };
@@ -227,7 +245,7 @@ public sealed partial class MainForm
             _projectGatePanel.Controls.Add(chip);
         }
         gateRow.Controls.Add(_projectGatePanel, 1, 0);
-        overviewLayout.Controls.Add(gateRow, 0, 2);
+        overviewLayout.Controls.Add(gateRow, 0, 3);
 
         var next = new Panel
         {
@@ -239,24 +257,27 @@ public sealed partial class MainForm
         var nextLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
             BackColor = UiTheme.AccentSoft
         };
-        nextLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+        nextLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         nextLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        nextLayout.Controls.Add(new Label
+        nextLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var nextTitle = new Label
         {
             Text = "下一步",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.Accent,
-            Margin = Padding.Empty
-        }, 0, 0);
-        _projectNextActionValue.Text = "选择或新建项目后显示当前工作重点。";
+            AutoSize = true,
+            Margin = new Padding(0, 0, 8, 0)
+        };
+        nextLayout.Controls.Add(nextTitle, 0, 0);
+        _projectNextActionValue.Text = "可打开已有项目，或从「项目与工区」新建。";
         _projectNextActionValue.Dock = DockStyle.Fill;
         _projectNextActionValue.AutoSize = false;
         _projectNextActionValue.AutoEllipsis = true;
@@ -264,8 +285,18 @@ public sealed partial class MainForm
         _projectNextActionValue.ForeColor = UiTheme.TextPrimary;
         _projectNextActionValue.Margin = Padding.Empty;
         nextLayout.Controls.Add(_projectNextActionValue, 1, 0);
+        _projectContinueButton = Button("继续作业", (_, _) => _projectContinue?.Invoke(), UiButtonRole.Primary);
+        _projectContinueButton.Visible = false;
+        nextLayout.Controls.Add(_projectContinueButton, 2, 0);
+        var startProject = Button("新建项目…", (_, _) => RunUi("新建项目", CreateNewProject));
+        var startActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty
+        };
+        startActions.Controls.Add(startProject);
         next.Controls.Add(nextLayout);
-        overviewLayout.Controls.Add(next, 0, 3);
+        next.Controls.Add(startActions);
+        overviewLayout.Controls.Add(next, 0, 2);
 
         // Retain the legacy summary label as a backing/diagnostic value for code
         // compatibility, but the dashboard now presents the same data as cards.
@@ -311,25 +342,22 @@ public sealed partial class MainForm
         };
         projectButtons.Controls.Add(Button(
             "工区状态",
-            (_, _) => RunUi("修改工区状态", ChangeWorkareaStatus),
-            UiButtonRole.Primary));
-        projectButtons.Controls.Add(Button(
-            "同步工区",
-            (_, _) => RunUi("同步工区", () =>
-            {
-                _workspace.SyncWorkareas(Root);
-                _artifactPreparedRoot = "";
-                RefreshProject();
-                RefreshArtifacts();
-                RefreshWorkareaContextSelectors();
-            }),
-            UiButtonRole.Subtle));
-
+            (_, _) => RunUi("修改工区状态", ChangeWorkareaStatus)));
         var managementMenu = new ContextMenuStrip();
+        managementMenu.Items.Add("同步工区", null, (_, _) => RunUi("同步工区", () =>
+        {
+            _workspace.SyncWorkareas(Root);
+            _artifactPreparedRoot = "";
+            RefreshProject();
+            RefreshArtifacts();
+            RefreshWorkareaContextSelectors();
+        }));
         managementMenu.Items.Add("项目状态", null, (_, _) =>
             RunUi("修改项目状态", ChangeProjectStatus));
         managementMenu.Items.Add("门禁状态", null, (_, _) =>
             RunUi("修改门禁", ChangeGate));
+        _projectTimeZoneItem.Click += (_, _) => RunUi("项目时区", EditProjectTimeZone);
+        managementMenu.Items.Add(_projectTimeZoneItem);
         managementMenu.Items.Add(new ToolStripSeparator());
         managementMenu.Items.Add("数据校验", null, (_, _) =>
             RunUi("管理数据校验", ValidateManagementData));
@@ -345,6 +373,7 @@ public sealed partial class MainForm
         managementMenu.Items.Add(configurationMenu);
         var managementButton = Button("项目管理 ▾", (_, _) => { }, UiButtonRole.Subtle);
         managementButton.ContextMenuStrip = managementMenu;
+        managementButton.Disposed += (_, _) => managementMenu.Dispose();
         managementButton.Click += (_, _) =>
             managementMenu.Show(managementButton, new Point(0, managementButton.Height));
         projectButtons.Controls.Add(managementButton);
@@ -352,7 +381,14 @@ public sealed partial class MainForm
 
         GridFactory.SetEmptyText(
             _workareaGrid,
-            "尚无已登记工区。可直接点击顶部“新建工区”；登记时不会预创建业务目录。");
+            "尚无已登记工区。可在顶部“项目与工区”菜单新建。");
+        _workareaGrid.CellFormatting += (_, e) =>
+        {
+            if (e.ColumnIndex < 0 || _workareaGrid.Columns[e.ColumnIndex].DataPropertyName != nameof(WorkareaRecord.Meridian)) return;
+            e.Value = e.Value is WorkareaMeridian meridian ? $"{meridian.Value:0.########}°" : "未确认";
+            e.CellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            e.FormattingApplied = true;
+        };
         _workareaGrid.DoubleClick += (_, _) => RunUi("修改工区状态", ChangeWorkareaStatus);
         workareaLayout.Controls.Add(_workareaGrid, 0, 1);
         workareaGroup.Controls.Add(workareaLayout);
@@ -387,12 +423,14 @@ public sealed partial class MainForm
         taskButtons.Controls.Add(Button(
             "新增任务",
             (_, _) => RunUi("新增任务", AddTask),
-            UiButtonRole.Primary));
-        taskButtons.Controls.Add(Button("编辑任务", (_, _) => RunUi("编辑任务", EditTask)));
-        taskButtons.Controls.Add(Button(
-            "查看任务锁",
-            (_, _) => RunUi("查看任务锁", ShowTaskLock),
-            UiButtonRole.Subtle));
+            UiButtonRole.Neutral));
+        var editTask = Button("编辑任务", (_, _) => RunUi("编辑任务", EditTask));
+        void UpdateTaskActions() => editTask.Visible = _taskGrid.CurrentRow?.DataBoundItem is not null;
+        _taskGrid.SelectionChanged += (_, _) => UpdateTaskActions();
+        _taskGrid.DataBindingComplete += (_, _) => UpdateTaskActions();
+        UpdateTaskActions();
+        taskButtons.Controls.Add(editTask);
+        managementMenu.Items.Add("查看任务锁", null, (_, _) => RunUi("查看任务锁", ShowTaskLock));
         taskLayout.Controls.Add(taskButtons, 0, 0);
 
         GridFactory.SetEmptyText(
@@ -405,21 +443,50 @@ public sealed partial class MainForm
 
         managementRoot.Controls.Add(_projectDataSplit, 0, 1);
         _projectDashboardSplit.Panel1.AutoScroll = true;
-        _projectDashboardSplit.Panel1.SizeChanged += (_, _) =>
+        void FitProjectOverview()
         {
-            // Keep the overview and both management grids reachable when the dashboard
-            // splitter or a short window leaves less height than their usable content.
-            int minimum = (int)Math.Ceiling(managementRoot.RowStyles[0].Height) + LogicalToDeviceUnits(240);
-            managementRoot.Height = Math.Max(minimum, _projectDashboardSplit.Panel1.ClientSize.Height);
-        };
+            bool loaded = _projectWorkareaContext.Current.HasProject;
+            int gateWidth = _projectGatePanel.ClientSize.Width;
+            int gateHeight = loaded && gateWidth > 0
+                ? _projectGatePanel.GetPreferredSize(new Size(gateWidth, 0)).Height : 0;
+            if (overviewLayout.RowStyles[3].Height != gateHeight)
+                overviewLayout.RowStyles[3].Height = gateHeight;
+            int height = (int)Math.Ceiling(overviewLayout.RowStyles.Cast<RowStyle>().Sum(style => style.Height)) +
+                         overview.Padding.Vertical + overview.Margin.Vertical + 2;
+            if (managementRoot.RowStyles[0].Height != height)
+                managementRoot.RowStyles[0].Height = height;
+            int minimum = height + LogicalToDeviceUnits(210) + managementRoot.Padding.Vertical;
+            int contentHeight = Math.Max(minimum, _projectDashboardSplit.Panel1.ClientSize.Height);
+            if (managementRoot.Height != contentHeight)
+                managementRoot.Height = contentHeight;
+        }
+        _projectGatePanel.Layout += (_, _) => FitProjectOverview();
+        _projectDashboardSplit.Panel1.SizeChanged += (_, _) => FitProjectOverview();
         _projectDashboardSplit.Panel1.Controls.Add(managementRoot);
 
-        var artifactsGroup = new GroupBox
+        void RefreshOverview()
         {
-            Text = "资料与归档",
+            bool loaded = _projectWorkareaContext.Current.HasProject;
+            header.Visible = stats.Visible = gateRow.Visible = _projectDataSplit.Visible = loaded;
+            _projectDashboardSplit.Panel2Collapsed = !loaded;
+            overviewLayout.RowStyles[0].Height = loaded ? LogicalToDeviceUnits(52) : 0;
+            overviewLayout.RowStyles[1].Height = loaded ? LogicalToDeviceUnits(40) : 0;
+            bool showNext = _projectNextActionValue.Text.Length > 0;
+            startActions.Visible = !loaded;
+            nextLayout.Visible = loaded && showNext;
+            next.Visible = !loaded || showNext;
+            overviewLayout.RowStyles[2].Height = !loaded || showNext ? LogicalToDeviceUnits(49) : 0;
+            FitProjectOverview();
+        }
+        _projectWorkareaContext.Changed += (_, _) => RefreshOverview();
+        _projectNextActionValue.TextChanged += (_, _) => RefreshOverview();
+        RefreshOverview();
+
+        var artifactsGroup = new Panel
+        {
             Dock = DockStyle.Fill,
-            Padding = new Padding(12, 10, 12, 10),
-            Margin = new Padding(10, 5, 10, 10)
+            BackColor = UiTheme.Surface,
+            Padding = new Padding(12, 3, 8, 3)
         };
         var artifactsSummary = new TableLayoutPanel
         {
@@ -433,7 +500,7 @@ public sealed partial class MainForm
         artifactsSummary.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         artifactsSummary.Controls.Add(new Label
         {
-            Text = "完整资料管理已迁移为独立 Workspace。这里保留项目资料总数；原始资料导入、工区筛选、元数据、SHA 与文件定位请进入“资料与归档”。",
+            Text = "原始资料",
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
@@ -445,13 +512,23 @@ public sealed partial class MainForm
             UiComponents.Button(
                 "打开资料与归档",
                 (_, _) => NavigateFeature(FeatureIds.ArtifactWorkspace),
-                UiButtonRole.Primary,
-                150,
-                36),
+                UiButtonRole.Neutral),
             1,
             0);
         artifactsGroup.Controls.Add(artifactsSummary);
         _projectDashboardSplit.Panel2.Controls.Add(artifactsGroup);
+        void FitArchiveBar()
+        {
+            var split = _projectDashboardSplit;
+            if (split.Panel2Collapsed) return;
+            int available = split.ClientSize.Height - split.SplitterWidth;
+            int footer = LogicalToDeviceUnits(42);
+            if (available >= split.Panel1MinSize + footer &&
+                split.SplitterDistance != available - footer)
+                split.SplitterDistance = available - footer;
+        }
+        _projectDashboardSplit.SizeChanged += (_, _) => FitArchiveBar();
+        _projectDashboardSplit.DpiChangedAfterParent += (_, _) => FitArchiveBar();
 
         var overviewPage = new TabPage("概览") { BackColor = UiTheme.Workspace };
         overviewPage.Controls.Add(_projectDashboardSplit);
@@ -464,6 +541,7 @@ public sealed partial class MainForm
         };
         page.Controls.Add(_projectWorkspaceTabs);
         RegisterFeaturePage(FeatureIds.ProjectDashboard, page);
+        _projectWorkareaContext.Changed += (_, _) => FitArchiveBar();
     }
 
     private void NormalizeProjectDataSplit(int workareaCount, int taskCount)
@@ -476,7 +554,9 @@ public sealed partial class MainForm
             return;
 
         double ratio;
-        if (workareaCount == 0 && taskCount <= 3)
+        if (taskCount == 0)
+            ratio = 0.70;
+        else if (workareaCount == 0 && taskCount <= 3)
             ratio = 0.42;
         else if (workareaCount > taskCount * 2)
             ratio = 0.52;
@@ -512,7 +592,7 @@ public sealed partial class MainForm
             label.ForeColor = UiTheme.TextSecondary;
         }
         _projectStatsValue.Text = "尚无当前项目统计。";
-        _projectNextActionValue.Text = "初始化当前目录，或选择已有项目后继续。";
+        SetProjectNextAction("选择一个项目，再选择要继续作业的工区。");
         foreach ((string gate, Label label) in _projectGateLabels)
         {
             label.Text = $"{UiText.Display(gate)} · 未读取";
@@ -522,13 +602,45 @@ public sealed partial class MainForm
         foreach (DataGridView grid in new[] { _workareaGrid, _taskGrid, _equipmentGrid, _flightGrid, _baseGrid, _dailyGrid, _issueGrid })
             grid.DataSource = null;
         _projectTimeZone = ProjectTime.Beijing;
-        _projectTimeZoneButton.Text = "项目时区未读取 · 设置…";
+        _projectTimeZoneItem.Text = "项目时区…";
     }
 
     private void RefreshProject()
     {
-        IndependentArtifactTransaction.Recover(Root, _store);
-        _artifacts.RefreshFreshnessStatus(Root);
+        if (!HasArtifactRegistryWorker(Root))
+        {
+            IndependentArtifactTransaction.Recover(Root, _store);
+            _artifacts.RefreshFreshnessStatus(Root);
+        }
+        RefreshProjectSummary();
+    }
+
+    private void SuggestWorkareaAction(WorkareaRecord workarea, IReadOnlyList<ArtifactRecord> artifacts)
+    {
+        var registered = artifacts.Where(row =>
+            string.Equals(row.WorkareaRef, workarea.WorkareaId, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(row.FreshnessStatus, "STALE", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(row.ChangeStatus, "MISSING", StringComparison.OrdinalIgnoreCase));
+        bool HasStage(string operation) => registered.Any(row =>
+            row.ProcessingStage.Equals(operation, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(Path.Combine(Root, row.Path)));
+
+        if (registered.Any(row => row.Role.Equals("processing", StringComparison.OrdinalIgnoreCase) &&
+            row.Name.Contains("处理用", StringComparison.Ordinal) &&
+            (row.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ||
+             row.Name.EndsWith(".csv.gz", StringComparison.OrdinalIgnoreCase)) &&
+            File.Exists(Path.Combine(Root, row.Path))))
+            SetProjectNextAction("当前工区已有处理用 CSV，可核对来源后成图。", "进入 Oasis 成图", () => NavigateFeature(FeatureIds.OasisProcessing));
+        else if (HasStage("route_export"))
+            SetProjectNextAction("当前工区已有航线导出，可导入或核对实飞数据。", "进入外业管理", () => NavigateFeature(FeatureIds.FieldOperations));
+        else if (workarea.Boundary is { } boundary && File.Exists(Path.Combine(Root, boundary.RelativePath)))
+            SetProjectNextAction($"工区边界已登记 · {Path.GetFileName(boundary.RelativePath)}", "进入航线设计", () => NavigateFeature(FeatureIds.RouteDesign));
+        else
+            SetProjectNextAction("可在坐标与空间查看已有边界或导入拐点。", "核对工区边界", () => NavigateFeature(FeatureIds.Coordinates));
+    }
+
+    private void RefreshProjectSummary()
+    {
         EnsureRememberedWorkareaContextLoaded();
         var ws =
             _workspace.ReadWorkareaSpatialContext(Root, CurrentWorkareaRelativePath);
@@ -541,7 +653,7 @@ public sealed partial class MainForm
 
         _projectNameValue.Text = ws.DisplayName;
         _projectTimeZone = WorkspaceService.ResolveProjectTimeZone(ws);
-        _projectTimeZoneButton.Text = ProjectTime.Label(_projectTimeZone) + " · 设置…";
+        _projectTimeZoneItem.Text = "项目时区 · " + ProjectTime.Label(_projectTimeZone) + "…";
         _projectStatusValue.Text = UiText.Display(ws.Status);
         UiComponents.ApplyStatusBadge(_projectStatusValue, ws.Status);
         _projectRootValue.Text = Root;
@@ -609,17 +721,21 @@ public sealed partial class MainForm
         });
         TaskRecord? nextTask = tasks.FirstOrDefault(x =>
             !x.Status.Equals("DONE", StringComparison.OrdinalIgnoreCase));
-        _projectNextActionValue.Text = openIssues > 0
-            ? $"优先处理 {openIssues} 个未解决问题。"
-            : attentionGate is not null
-                ? $"处理“{UiText.Display(attentionGate)}”门禁，再继续后续作业。"
-                : nextTask is not null
-                    ? $"继续任务：{nextTask.Title}"
-                    : workareas.Count == 0
-                        ? "创建工区并建立当前作业上下文。"
-                        : string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath)
-                            ? "选择当前工区，再进入坐标、航线或外业管理流程。"
-                            : "当前没有明显阻塞项，可继续当前工区作业。";
+        if (openIssues > 0)
+            SetProjectNextAction($"项目有 {openIssues} 个现场问题待处理。", "查看外业记录", () => NavigateFeature(FeatureIds.FieldOperations));
+        else if (attentionGate is not null)
+            SetProjectNextAction($"请核对“{UiText.Display(attentionGate)}”作业确认项。");
+        else if (nextTask is not null)
+            SetProjectNextAction($"继续任务：{nextTask.Title}。可在下方任务列表查看。");
+        else if (currentWorkarea is null)
+        {
+            if (workareas.Count == 0)
+                SetProjectNextAction("先登记工区，再导入边界。", "新建工区…", () => RunUi("新建工区", CreateNewWorkarea));
+            else
+                SetProjectNextAction("在顶栏选择要继续作业的工区。", "选择工区", () => _headerWorkareaSelector.Focus());
+        }
+        else
+            SuggestWorkareaAction(currentWorkarea, artifacts);
 
         foreach (string gate in AppConstants.GateNames)
         {
@@ -630,6 +746,8 @@ public sealed partial class MainForm
             {
                 label.Text = $"{UiText.Display(gate)} · {UiText.Display(status)}";
                 UiComponents.ApplyStatusBadge(label, status);
+                if (status.Equals("PENDING", StringComparison.OrdinalIgnoreCase) && !SystemInformation.HighContrast)
+                    label.BackColor = UiTheme.Surface;
                 string tooltip = $"{UiText.Display(gate)}门禁：{UiText.Display(status)}";
                 if (ws.GateRecords.TryGetValue(gate, out GateRecord? record))
                 {
@@ -650,15 +768,26 @@ public sealed partial class MainForm
         {
             [nameof(WorkareaRecord.DisplayName)] = "工区",
             [nameof(WorkareaRecord.Status)] = "状态",
+            [nameof(WorkareaRecord.Meridian)] = "中央经线",
             [nameof(WorkareaRecord.Path)] = "路径",
             [nameof(WorkareaRecord.Notes)] = "备注",
             [nameof(WorkareaRecord.UpdatedAt)] = "更新时间"
         },
         [nameof(WorkareaRecord.EntityType), nameof(WorkareaRecord.WorkareaId), nameof(WorkareaRecord.SubareaId),
-         nameof(WorkareaRecord.Gates), nameof(WorkareaRecord.Extra)]);
+         nameof(WorkareaRecord.Gates), nameof(WorkareaRecord.Extra),
+         nameof(WorkareaRecord.Boundary), nameof(WorkareaRecord.PreviousDisplayNames)]);
+        string[] workareaColumns =
+        [
+            nameof(WorkareaRecord.DisplayName), nameof(WorkareaRecord.Status), nameof(WorkareaRecord.Meridian),
+            nameof(WorkareaRecord.Notes), nameof(WorkareaRecord.Path), nameof(WorkareaRecord.UpdatedAt)
+        ];
+        for (int index = 0; index < workareaColumns.Length; index++)
+            if (_workareaGrid.Columns[workareaColumns[index]] is { } column) column.DisplayIndex = index;
 
         _taskGrid.DataSource = null;
         _taskGrid.DataSource = tasks;
+        _taskGrid.ColumnHeadersVisible = tasks.Count > 0;
+        _taskGrid.ScrollBars = tasks.Count > 0 ? ScrollBars.Both : ScrollBars.None;
         GridHeaders.Apply(_taskGrid, new Dictionary<string, string>
         {
             [nameof(TaskRecord.TaskId)] = "任务编号",
@@ -712,25 +841,17 @@ public sealed partial class MainForm
             }
         }
 
-        MessageBox.Show(
-            this,
-            string.Join(Environment.NewLine, lines),
-            $"{UiText.Display(gate)}门禁详情",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        ShowProjectInformation(string.Join(Environment.NewLine, lines), $"{UiText.Display(gate)}门禁详情");
     }
 
     private void ValidateManagementData()
     {
         EnsureInitialized();
         var result = _migration.Validate(Root);
-        MessageBox.Show(this,
-            result.Status == "PASS"
+        ShowProjectInformation(result.Status == "PASS"
                 ? $"管理数据校验通过。数据版本：{result.SchemaVersion}"
                 : $"管理数据校验失败：\r\n{string.Join("\r\n", result.Errors)}",
-            "管理数据校验",
-            MessageBoxButtons.OK,
-            result.Status == "PASS" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            "管理数据校验", warning: result.Status != "PASS");
     }
 
     private void CreateManagementSnapshot()
@@ -742,9 +863,8 @@ public sealed partial class MainForm
         ]);
         if (values is null) return;
         string? path = _snapshots.Create(Root, values["reason"]);
-        MessageBox.Show(this,
-            path is null ? "当前没有可快照的管理文件。" : $"管理数据快照已创建：\r\n{path}",
-            "管理快照", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        ShowProjectInformation(
+            path is null ? "当前没有可快照的管理文件。" : $"管理数据快照已创建：\r\n{path}", "管理快照");
     }
 
     private void ChangeProjectStatus()
@@ -784,7 +904,12 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_workareaGrid.CurrentRow?.DataBoundItem is not WorkareaRecord row)
             throw new InvalidOperationException("请先在工区表中选择一行。");
+        ChangeWorkareaStatus(row);
+    }
 
+    private void ChangeWorkareaStatus(WorkareaRecord row)
+    {
+        EnsureInitialized();
         var values = PromptDialog.Show(this, $"修改工区状态 - {row.DisplayName}",
         [
             new("status", "目标状态", row.Status, AppConstants.ProjectStatuses),
@@ -820,7 +945,12 @@ public sealed partial class MainForm
         EnsureInitialized();
         if (_taskGrid.CurrentRow?.DataBoundItem is not TaskRecord task)
             throw new InvalidOperationException("请先选择一条任务。");
+        EditTask(task);
+    }
 
+    private void EditTask(TaskRecord task)
+    {
+        EnsureInitialized();
         var workareas = _workspace.GetWorkareas(Root).Select(x => x.DisplayName).Prepend("").ToArray();
         var values = PromptDialog.Show(this, $"编辑任务 - {task.TaskId}",
         [
@@ -849,9 +979,9 @@ public sealed partial class MainForm
     {
         EnsureInitialized();
         var info = _workspace.ReadTaskLock(Root);
-        MessageBox.Show(this,
+        ShowProjectInformation(
             $"状态：{UiText.Display(info.Status)}\r\n任务编号：{info.TaskId}\r\n对话线：{info.DialogueLine}\r\n对话标识：{info.DialogueId}\r\n允许写入范围：{info.AllowedWriteScope}\r\n交接状态：{UiText.Display(info.HandoffStatus)}\r\n\r\n{info.Path}",
-            "当前任务锁", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            "当前任务锁");
     }
 
     private static List<string> SplitValues(string value) =>
@@ -870,6 +1000,11 @@ internal static class GridHeaders
         {
             if (names.TryGetValue(column.DataPropertyName, out string? title))
                 column.HeaderText = title;
+            if (column.ValueType is { } valueType &&
+                Type.GetTypeCode(Nullable.GetUnderlyingType(valueType) ?? valueType) is
+                    TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or
+                    TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Single or TypeCode.Double or TypeCode.Decimal)
+                column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
         }
 
         if (hidden is not null)

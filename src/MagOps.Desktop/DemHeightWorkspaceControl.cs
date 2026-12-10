@@ -57,7 +57,7 @@ internal sealed class DemHeightWorkspaceControl : UserControl
         _calculate = UiComponents.Button("计算离地高度", async (_, _) => await CalculateAsync(), UiButtonRole.Primary);
         _export = UiComponents.Button("导出明细", async (_, _) => await ExportAsync());
         actions.Controls.AddRange([_calculate, _export, _automatic]);
-        actions.Controls.Add(UiComponents.Button("下载地形", (_, _) => { if (downloadTerrain is not null) downloadTerrain(); else { using var dialog = new Aw3d30DownloadDialog(); dialog.ShowDialog(this); } }));
+        actions.Controls.Add(UiComponents.Button("下载地形", (_, _) => { if (downloadTerrain is not null) downloadTerrain(); else { using var dialog = new Aw3d30DownloadDialog(); dialog.ShowTerrainDialog(this); } }));
         actions.Controls.Add(UiComponents.HelpLabel("基于 DEM 的估计；不依赖分线、KML 或磁通道，不改变原始海拔和测线归属。"));
         var choose = UiComponents.Button("选择 DEM（可拖入）…", (_, _) => ChooseDem());
         foreach (var target in new Control[] { choose, _path })
@@ -164,14 +164,14 @@ internal sealed class DemHeightWorkspaceControl : UserControl
                 using var folder=new FolderBrowserDialog{Description="设置默认公共地形资料库",ShowNewFolderButton=true};
                 var libraryHistory = FileInteractions.For(this, "terrain-library", projectLevel: true, global: true);
                 libraryHistory.Prepare(folder, current: library.Settings().DefaultDirectory);
-                if(folder.ShowDialog(this)!=DialogResult.OK)return;library.SetDefault(folder.SelectedPath);
+                if(NativeWpf.NativeSpatialDialog.ShowSystem(folder, this)!=DialogResult.OK)return;library.SetDefault(folder.SelectedPath);
                 libraryHistory.DirectorySucceeded(folder.SelectedPath);
             }
             if (paths is null)
             {
                 using var dialog = new OpenFileDialog { Filter = "地形瓦片或集合|*.terrain.json;*.tif;*.tiff", CheckFileExists = true, Multiselect=true };
                 files.Prepare(dialog, business: library.Settings().DefaultDirectory);
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
                 paths = dialog.FileNames;
             }
             if (paths.Count == 0) return;
@@ -181,7 +181,7 @@ internal sealed class DemHeightWorkspaceControl : UserControl
             else {
                 if(paths.Any(p=>p.EndsWith(".json",StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("瓦片集合请单独选择。");
                 using var choose=new TerrainTileSelectionDialog(library.Import(paths));
-                if(choose.ShowDialog(this)!=DialogResult.OK)return;
+                if(NativeWpf.NativeSpatialDialog.Show(choose, this)!=DialogResult.OK)return;
                 selection=library.Select(choose.SelectedAssets,true);
             }
             string manifest=Path.Combine(Path.GetDirectoryName(TerrainLibraryService.SettingsPath)!,"selections",Guid.NewGuid().ToString("N")+".terrain.json");
@@ -193,7 +193,7 @@ internal sealed class DemHeightWorkspaceControl : UserControl
             files.InputSucceeded(paths.ToArray());
         }
         catch(Exception ex) when(ex is IOException or InvalidOperationException or UnauthorizedAccessException) {
-            MessageBox.Show(this,ex.Message,"地形导入失败",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            NativeWpf.NativeSpatialDialog.Message(this,ex.Message,"地形导入失败",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         }
     }
     private async Task CalculateAsync()

@@ -270,7 +270,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         var input = _seedRequest.SpatialScreening ?? new WorkareaScreeningInput(
             WorkareaSpatialService.FromTasks("", _tasks), new());
         using var dialog = new WorkareaScreeningDialog(_analysis, input);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReviewedInput is null) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK || dialog.ReviewedInput is null) return;
         string oldFingerprint = _seedRequest.ScreeningFingerprint;
         _seedRequest = _seedRequest with { SpatialScreening = dialog.ReviewedInput };
         RefreshScreening();
@@ -392,7 +392,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
 
         var modeBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         modeBar.Controls.Add(UiComponents.Button("识别模式 / KML / CSV / 方向", (_, _) => EditRecognitionMode()));
@@ -400,13 +400,9 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         modeBar.Controls.Add(UiComponents.Button("已知起降点…", (_, _) => EditTakeoffPositions()));
         modeBar.Controls.Add(UiComponents.Button("任务范围…", (_, _) => ToggleTaskScope(root)));
         modeBar.Controls.Add(_scopeBadge);
-        modeBar.Controls.Add(new Label
-        {
-            AutoSize = true, Padding = new Padding(0, 8, 0, 0),
-            Text = "左侧待选，添加到右侧即整段纳入。未归属可手动添加；Ctrl / Shift 多选。",
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = UiTheme.TextSecondary
-        });
+        var reviewTips = new ToolTip();
+        Disposed += (_, _) => reviewTips.Dispose();
+        reviewTips.SetToolTip(_scopeBadge, "从左侧添加航段到右侧即可整段纳入。Ctrl 或 Shift 可多选。");
         root.Controls.Add(modeBar, 0, 0);
 
         var setup = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 690 };
@@ -554,10 +550,10 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         };
         review.Panel2.Controls.Add(BuildLegSelectionPanel());
         var reviewActions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-        reviewActions.Controls.Add(MenuButton("筛选 / 排除…",
+        reviewActions.Controls.Add(MenuButton("航段操作 ▾",
             ("工区筛选 / 恢复…", EditScreening), ("排除选中窗口", ExcludeWindow),
-            ("排除选中航段", ExcludeLeg), ("恢复手动排除", RestoreManualExclusions)));
-        reviewActions.Controls.Add(MenuButton("窗口候选…", ("添加所选窗口作业候选", AddWindowMatchedLegs)));
+            ("排除选中航段", ExcludeLeg), ("恢复手动排除", RestoreManualExclusions),
+            ("添加所选窗口作业候选", AddWindowMatchedLegs)));
         var showDesign = new CheckBox { Text = "显示设计线", AutoSize = true, Checked = true };
         showDesign.CheckedChanged += (_, _) => _map.ShowDesignLines = showDesign.Checked;
         reviewActions.Controls.Add(showDesign);
@@ -583,9 +579,9 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         reviewActions.Controls.Add(_automaticAssessment);
         _automaticAssessment.CheckedChanged += (_, _) =>
         { if (_automaticAssessment.Checked && IsHandleCreated) SaveFlightQualityAssessment(false); };
-        reviewActions.Controls.Add(new Label { Text = ProjectTime.Label(_timeZone), AutoSize = true });
+        reviewTips.SetToolTip(_timeline, ProjectTime.Label(_timeZone));
         review.Panel2.Controls.Add(reviewActions);
-        _reviewWorkspaces = new TabControl { Dock = DockStyle.Fill, Name = "ReviewWorkspaces" };
+        _reviewWorkspaces = new SectionTabs { Dock = DockStyle.Fill, Name = "ReviewWorkspaces" };
         var reviewPage = new TabPage("航段核验");
         reviewPage.Controls.Add(review);
         _reviewWorkspaces.TabPages.Add(reviewPage);
@@ -600,35 +596,37 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         }
         root.Controls.Add(_reviewWorkspaces, 0, 2);
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 3 };
+        var footer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty
+        };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        _productionStatus.Dock = DockStyle.Fill;
-        _productionStatus.TextAlign = ContentAlignment.MiddleLeft;
-        footer.Controls.Add(_productionStatus, 0, 2);
-        footer.SetColumnSpan(_productionStatus, 5);
-        _status.Dock = DockStyle.Fill;
-        _status.AutoEllipsis = true;
-        _status.TextAlign = ContentAlignment.MiddleLeft;
-        footer.Controls.Add(_status, 0, 0);
-        Button addWindow = new() { Text = "添加窗口", AutoSize = true };
-        addWindow.Click += (_, _) => AddWindow();
-        footer.Controls.Add(addWindow, 1, 0);
-        Button load = new() { Text = "载入核验输入…", AutoSize = true };
-        load.Click += (_, _) => LoadRequest();
-        footer.Controls.Add(load, 2, 0);
-        Button analyze = new() { Text = "重新分析", AutoSize = true };
-        analyze.Click += (_, _) => AnalyzeExecution();
-        footer.Controls.Add(analyze, 3, 0);
-        Button save = new() { Text = "保存核验输出", AutoSize = true };
-        save.Click += (_, _) => SaveRequest();
-        footer.Controls.Add(save, 4, 0);
+        for (int row = 0; row < 3; row++) footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+
+        void AddStatus(Label label, int row)
+        {
+            label.Dock = DockStyle.Fill;
+            label.AutoSize = false;
+            label.AutoEllipsis = true;
+            label.Font = UiTheme.CaptionFont;
+            label.Height = label.Font.Height + 5;
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            void RefreshStatus()
+            {
+                label.Visible = !string.IsNullOrWhiteSpace(label.Text);
+                reviewTips.SetToolTip(label, label.Text);
+            }
+            label.TextChanged += (_, _) => RefreshStatus();
+            RefreshStatus();
+            footer.Controls.Add(label, 0, row);
+        }
+        AddStatus(_status, 0);
+        AddStatus(_productionStatus, 2);
+        footer.Controls.Add(actions, 0, 1);
+        actions.Controls.Add(UiComponents.ActionMenu("核验工具 ▾",
+            ("添加窗口", AddWindow), ("载入核验输入…", LoadRequest), ("重新分析", AnalyzeExecution)));
+        actions.Controls.Add(UiComponents.Button("保存核验输出", (_, _) => SaveRequest()));
         _includeUnresolved.Text = "全部未选轨迹也纳入草稿（含转场）";
         _includeUnresolved.AutoSize = true;
         _includeUnresolved.Checked = _seedRequest.IncludeUnconfirmedSamples;
@@ -641,16 +639,39 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         };
         _includeUnresolved.Checked = false;
         _includeUnresolved.Visible = false;
-        Button cancel = new() { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
-        footer.Controls.Add(cancel, 3, 1);
-        // CommitReview owns closing. A modal spatial workspace must remain open after export or validation failure.
-        Button proceed = new() { Text = _spatialOnly ? "导出空间分线 CSV" : "生成右侧航段 CSV", AutoSize = true, DialogResult = DialogResult.None };
-        proceed.Click += (_, _) => CommitReview();
-        footer.Controls.Add(proceed, 4, 1);
+        // CommitReview owns closing. A modal spatial workspace stays open after export or validation failure.
+        var proceed = UiComponents.Button(_spatialOnly ? "导出空间分线 CSV" : "生成右侧航段 CSV",
+            (_, _) => CommitReview(), UiButtonRole.Primary);
+        var cancel = UiComponents.Button("取消", (_, _) => { }, UiButtonRole.Subtle);
+        cancel.DialogResult = DialogResult.Cancel;
+        actions.Controls.AddRange([proceed, cancel]);
         AcceptButton = proceed;
         CancelButton = cancel;
         root.Controls.Add(footer, 0, 3);
         Controls.Add(root);
+        void FitFooter()
+        {
+            int lineHeight = UiTheme.CaptionFont.Height + 6;
+            int statusHeight = string.IsNullOrWhiteSpace(_status.Text) ? 0 : lineHeight;
+            int selectionHeight = string.IsNullOrWhiteSpace(_productionStatus.Text) ? 0 : lineHeight;
+            int actionHeight = actions.Controls.Cast<Control>().Where(control => control.Visible)
+                .Select(control => control.Bottom + control.Margin.Bottom).DefaultIfEmpty(0).Max();
+            if (actionHeight <= 0) return;
+            // Size the footer to its wrapped controls so it leaves the remaining height to both leg lists.
+            int total = statusHeight + actionHeight + selectionHeight;
+            if (footer.RowStyles[0].Height == statusHeight && footer.RowStyles[1].Height == actionHeight &&
+                footer.RowStyles[2].Height == selectionHeight && root.RowStyles[3].Height == total) return;
+            footer.SuspendLayout();
+            footer.RowStyles[0].Height = statusHeight;
+            footer.RowStyles[1].Height = actionHeight;
+            footer.RowStyles[2].Height = selectionHeight;
+            root.RowStyles[3].Height = total;
+            footer.ResumeLayout(true);
+        }
+        actions.Layout += (_, _) => FitFooter();
+        _status.TextChanged += (_, _) => FitFooter();
+        _productionStatus.TextChanged += (_, _) => FitFooter();
+        Shown += (_, _) => FitFooter();
     }
 
     private static void FitSplit(SplitContainer split, double leftFraction)
@@ -1330,6 +1351,11 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        InitializePresentedReview();
+    }
+
+    internal void InitializePresentedReview()
+    {
         if (_initialShownCompleted) return;
         _initialShownCompleted = true;
         if (_deferInitialAnalysis)
@@ -1346,7 +1372,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
     private void EditFlightQualitySettings()
     {
         using var dialog = new FlightQualitySettingsDialog(_seedRequest.FlightQualityOptions ?? new(), _analysis.UavSamples);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedOptions is null) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK || dialog.SelectedOptions is null) return;
         _seedRequest = _seedRequest with { FlightQualityOptions = dialog.SelectedOptions };
         SaveFlightQualityAssessment(false);
     }

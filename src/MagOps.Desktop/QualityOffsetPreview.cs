@@ -29,7 +29,17 @@ internal sealed class QualityOffsetPreview : Control
         _panX = _panY = 0; Invalidate();
     }
     protected override void OnResize(EventArgs e) { base.OnResize(e); Fit(); }
-    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { Focus(); _drag = e.Location; Capture = true; } }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        _drag = e.Location;
+        if (!NativeWpf.NativeSpatialProjection.OwnsLegacyPointer(this))
+        {
+            Focus();
+            Capture = true;
+        }
+    }
     protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _drag = null; Capture = false; }
     protected override void OnMouseMove(MouseEventArgs e)
     {

@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO.Compression;
@@ -10,8 +11,11 @@ namespace MagOps.Desktop;
 
 public static class OasisMapImage
 {
-    public static void Export(OasisMapProduct product)
+    public static void Export(OasisMapProduct product) => Export(product, CancellationToken.None);
+
+    public static void Export(OasisMapProduct product, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var (_, _, _, name, unit, grid, _, _, title) = product;
         double limit = product.ColourLimit ?? grid.Values.Where(float.IsFinite).Max(v => Math.Abs((double)v));
         if (limit == 0) limit = 1;
@@ -23,7 +27,7 @@ public static class OasisMapImage
             double boundary = limit * ((i - 128) / (i < 128 ? 128d : 127d));
             zones.Add(FormattableString.Invariant($"{boundary:G17} {255 - c.R} {255 - c.G} {255 - c.B}"));
         }
-        string nativePath = OasisMapJob.DrawNative(product, zones);
+        string nativePath = OasisMapJob.DrawNative(product, zones, token);
         using var native = new Bitmap(nativePath);
         var bounds = XDocument.Load(nativePath + ".xml").Descendants().First(e => e.Name.LocalName == "extent2d");
         double Bound(string key) => (double)bounds.Attribute(key)!;
@@ -40,6 +44,7 @@ public static class OasisMapImage
             var row = new int[grid.Width];
             for (int r = 0; r < grid.Height; r++)
             {
+                token.ThrowIfCancellationRequested();
                 for (int c = 0; c < grid.Width; c++)
                 {
                     float z = grid.Values[(grid.Height - 1 - r) * grid.Width + c];
@@ -54,11 +59,50 @@ public static class OasisMapImage
 
         var legend = product.Legend ?? new OasisMapLegend(name, title, unit, limit, "全量程", grid.Values.Count(float.IsFinite), 0);
         OasisMapSheets.Single(product, legend, raster);
-        WriteOverlay(product, legend, raster);
+        WriteOverlay(product, legend, raster, token);
+        token.ThrowIfCancellationRequested();
         if (product.Comparison.Length > 0) OasisMapSheets.Compare(product);
     }
 
-    private static void WriteOverlay(OasisMapProduct product, OasisMapLegend legend, Bitmap raster)
+    public static byte[] PreviewOverlay(string path)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        var tiles = new List<(ZipArchiveEntry Entry, int Row, int Column)>();
+        foreach (var entry in zip.Entries.Where(item => item.FullName.StartsWith("tiles/", StringComparison.Ordinal) &&
+            item.FullName.EndsWith(".png", StringComparison.Ordinal)))
+        {
+            string[] index = Path.GetFileNameWithoutExtension(entry.Name).Split('_');
+            if (index.Length != 2 || !int.TryParse(index[0], out int row) || !int.TryParse(index[1], out int column) ||
+                row is < 0 or > 12000000 || column is < 0 or > 12000000 || row % 256 != 0 || column % 256 != 0)
+                throw new InvalidDataException("KMZ 的栅格分块位置无效。");
+            tiles.Add((entry, row, column));
+        }
+        if (tiles.Count == 0 || zip.GetEntry("doc.kml") is null) throw new InvalidDataException("此 KMZ 没有可预览的覆盖图。");
+        int width = 0, height = 0;
+        foreach (var (entry, row, column) in tiles)
+        {
+            using var stream = entry.Open();
+            using var tile = new Bitmap(stream);
+            if (tile.Width > 256 || tile.Height > 256) throw new InvalidDataException("KMZ 的栅格分块尺寸无效。");
+            width = Math.Max(width, column + tile.Width);
+            height = Math.Max(height, row + tile.Height);
+        }
+        if ((long)width * height > 12000000) throw new InvalidDataException("KMZ 的预览范围超过 1200 万格点。");
+        using var preview = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(preview);
+        graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+        foreach (var (entry, row, column) in tiles)
+        {
+            using var stream = entry.Open();
+            using var tile = new Bitmap(stream);
+            graphics.DrawImageUnscaled(tile, column, row);
+        }
+        using var data = new MemoryStream();
+        preview.Save(data, ImageFormat.Png);
+        return data.ToArray();
+    }
+
+    private static void WriteOverlay(OasisMapProduct product, OasisMapLegend legend, Bitmap raster, CancellationToken token)
     {
         var (_, _, folder, name, unit, grid, cm, _, title) = product;
         double limit = legend.Limit;
@@ -70,6 +114,7 @@ public static class OasisMapImage
         for (int top = 0; top < grid.Height; top += 256)
             for (int left = 0; left < grid.Width; left += 256)
             {
+                token.ThrowIfCancellationRequested();
                 int w = Math.Min(256, grid.Width - left), h = Math.Min(256, grid.Height - top);
                 string href = $"tiles/{top}_{left}.png";
                 using (var tile = raster.Clone(new Rectangle(left, top, w, h), PixelFormat.Format32bppArgb))

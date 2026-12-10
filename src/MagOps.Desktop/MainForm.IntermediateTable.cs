@@ -53,7 +53,7 @@ public sealed partial class MainForm
             // A small margin includes neighbours needed near tile edges without resampling.
             using var dialog = new Aw3d30DownloadDialog(Math.Max(-180, points.Min(p => p.Longitude!.Value) - .001), Math.Max(-90, points.Min(p => p.Latitude!.Value) - .001),
                 Math.Min(180, points.Max(p => p.Longitude!.Value) + .001), Math.Min(90, points.Max(p => p.Latitude!.Value) + .001));
-            dialog.ShowDialog(this);
+            dialog.ShowTerrainDialog(this);
         })));
         actions.Controls.Add(Button("保存读取快照", (_, _) => RunUi("保存中间表格快照", () =>
         {

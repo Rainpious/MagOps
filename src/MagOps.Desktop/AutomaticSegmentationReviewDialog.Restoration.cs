@@ -158,7 +158,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
             return;
         }
         using var dialog = new MotherLineRestorationDialog(state, _audit, _displayAnalysis);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK) return;
         ApplyMotherLineCommand(dialog);
     }
 
@@ -217,7 +217,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
     {
         if (_seedRequest.MotherLineRestoration is not { } state) return;
         using var dialog = new MotherLineRestoreOptionsDialog(state.Options);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK) return;
         _seedRequest = BuildReviewedRequest() with { MotherLineRestoration = state with { Options = dialog.Result!, CheckedKey = "" } };
         RefreshReviewedExecution();
     }

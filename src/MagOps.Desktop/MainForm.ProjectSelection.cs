@@ -207,32 +207,30 @@ public sealed partial class MainForm
                 });
             }
 
-            _projectSelector.Items.Clear();
-            _projectSelector.Items.Add(new ProjectChoice("", "请选择项目"));
-            foreach (RecentProjectEntry row in rows)
-            {
-                _projectSelector.Items.Add(new ProjectChoice(
-                    Path.GetFullPath(row.Root),
-                    string.IsNullOrWhiteSpace(row.DisplayName)
-                        ? new DirectoryInfo(row.Root).Name
-                        : row.DisplayName));
-            }
+            var choices = new List<ProjectChoice> { new("", "请选择项目") };
+            choices.AddRange(rows.Select(row => new ProjectChoice(
+                Path.GetFullPath(row.Root),
+                string.IsNullOrWhiteSpace(row.DisplayName)
+                    ? new DirectoryInfo(row.Root).Name
+                    : row.DisplayName)));
 
-            int selected = 0;
-            if (current.Length > 0)
+            if (!_projectSelector.Items.Cast<ProjectChoice>().SequenceEqual(choices))
             {
-                for (int i = 1; i < _projectSelector.Items.Count; i++)
+                _projectSelector.BeginUpdate();
+                try
                 {
-                    if (_projectSelector.Items[i] is ProjectChoice choice &&
-                        Path.GetFullPath(choice.Root).Equals(current, StringComparison.OrdinalIgnoreCase))
-                    {
-                        selected = i;
-                        break;
-                    }
+                    _projectSelector.Items.Clear();
+                    _projectSelector.Items.AddRange(choices.ToArray());
+                }
+                finally
+                {
+                    _projectSelector.EndUpdate();
                 }
             }
 
-            _projectSelector.SelectedIndex = Math.Clamp(selected, 0, Math.Max(0, _projectSelector.Items.Count - 1));
+            int selected = Math.Max(0, choices.FindIndex(choice => choice.Root.Equals(current, StringComparison.OrdinalIgnoreCase)));
+            if (_projectSelector.SelectedIndex != selected)
+                _projectSelector.SelectedIndex = selected;
             if (_projectSelector.SelectedItem is ProjectChoice selectedChoice &&
                 !string.IsNullOrWhiteSpace(selectedChoice.Root))
             {

@@ -1,3 +1,4 @@
+using MagOps.Infrastructure.Services;
 using System.Drawing.Drawing2D;
 using MagOps.Core.Routes;
 using P = MagOps.Core.SurveyPlanning.SurveyBoundaryPoint;
@@ -7,22 +8,21 @@ namespace MagOps.Desktop;
 internal sealed partial class TieLineDesigner
 {
     private Dictionary<string,int> mainCoverage = [];
-    private readonly ListBox flightChoice = new() { Dock = DockStyle.Fill, IntegralHeight = false, FormattingEnabled = true, HorizontalScrollbar = true, AccessibleName = "架次列表" };
+    private readonly ListBox flightChoice = new() { Dock = DockStyle.Fill, IntegralHeight = false, FormattingEnabled = true, AccessibleName = "架次列表" };
     private readonly Label flightSummary = new() { AutoSize = true, Padding = new(3,2,3,4) };
     private TieSortie? CurrentFlight => drawFlights.Checked ? flightChoice.SelectedItem as TieSortie : null;
 
     private void BuildFlightDisplay(TableLayoutPanel panel)
     {
         panel.ColumnStyles.Add(new(SizeType.Percent, 100));
-        panel.Controls.Add(new Label { Text = "架次（可点列表或地图航段切换）", AutoSize = true }, 0, 0);
+        panel.Controls.Add(new Label { Text = "架次（列表或地图切换）", AutoSize = true }, 0, 0);
         panel.Controls.Add(flightChoice, 0, 1);
         panel.Controls.Add(flightSummary, 0, 2);
         flightChoice.Format += (_, e) =>
         {
             if (e.ListItem is not TieSortie sortie) return;
             var distance = context.MeasureWorkFlight(sortie);
-            e.Value = $"{sortie.Name}   预计飞行 {distance.FlightM / 1000:F2} km   ·   KML {distance.WorkM / 1000:F2} km   " + string.Join(" → ", sortie.Legs.Select(leg =>
-                    leg.Pieces > 1 ? $"{leg.MotherName}（{leg.Sequence}/{leg.Pieces}）" : leg.MotherName));
+            e.Value = $"{sortie.Name} · 预计飞行 {distance.FlightM / 1000:F2} km · KML {distance.WorkM / 1000:F2} km";
         };
         flightChoice.SelectedIndexChanged += (_, _) =>
         {
@@ -59,31 +59,19 @@ internal sealed partial class TieLineDesigner
         UpdateFlightDisplay();
     }
 
-    private static string Direction(P from, P to)
-    {
-        string[] labels = ["北","东北","东","东南","南","西南","西","西北"];
-        double angle = Math.Atan2(to.X-from.X,to.Y-from.Y)*180/Math.PI;
-        return labels[(int)Math.Floor((angle+382.5)/45)%8];
-    }
-
     private void UpdateFlightDisplay()
     {
         lineCaption.Text = (SelectedLine is { } selected ? $"选中 {selected.Name}" : "切割线") + " · 区内 / 外延 / 总长（m）";
-        flightChoice.Enabled = drawFlights.Checked && flightChoice.Items.Count > 0;
-        var steps = new List<string>();
-        if (CurrentFlight is { } f)
-        {
-            for (int i=0;i<f.Legs.Length;i++)
-            {
-                var leg=f.Legs[i];
-                if (i>0 && f.Legs[i-1].End != leg.Start)
-                    steps.Add("向"+Direction(f.Legs[i-1].End,leg.Start)+"直连");
-                steps.Add(leg.MotherName+" 向"+Direction(leg.Start,leg.End));
-            }
-        }
-        flightSummary.Text = string.Join(" → ",steps);
+        flightChoice.Enabled = flightChoice.Items.Count > 0;
+        flightSummary.Text = flightChoice.SelectedItem is TieSortie flight
+            ? string.Join(" → ", FlightSteps(flight))
+            : "当前无可用架次";
         map.Invalidate();
+        NotifyPresentationChanged();
     }
+
+    private static IReadOnlyList<string> FlightSteps(TieSortie flight) =>
+        TieLineWorkspace.DescribeFlightSteps(flight).Select(step => step.Label).ToArray();
 
     // Clip to the flown window before drawing arrows. Inside runs can be disjoint in concave areas.
     private static IEnumerable<(MapInk Kind, P From, P To)> FlownParts(TieFlightLeg leg, TieLineDesign design)
@@ -118,19 +106,24 @@ internal sealed partial class TieLineDesigner
         return Math.Min(length,Math.Max(lo,hi))-Math.Max(0,Math.Min(lo,hi))>.02;
     }
 
-    private void PaintMap(object? sender, PaintEventArgs e)
+    private void PaintMap(object? sender, PaintEventArgs e) =>
+        RenderMap(e.Graphics, map.Width - LegendWidth, map.Height, map.DeviceDpi / 96f, false);
+
+    private void RenderMap(Graphics g, float mapWidth, float mapHeight, float u, bool wpfPresentation)
     {
         lineLabels.Clear();
         var rings=context.Region.Rings().ToArray();
         var points=rings.SelectMany(r=>r).Concat(lines.Where(l=>l.Design!=null)
             .SelectMany(l=>new[]{l.Design!.Approach.Start,l.Design.Departure.End})).ToArray();
         double x0=points.Min(p=>p.X), x1=points.Max(p=>p.X), y0=points.Min(p=>p.Y), y1=points.Max(p=>p.Y);
-        float u=Unit, width=Math.Max(1,map.Width-LegendWidth);
-        scale=Math.Min((width-52*u)/(x1-x0+1),(map.Height-62*u)/(y1-y0+1));
+        float width=Math.Max(1,mapWidth);
+        int fitPadding = wpfPresentation ? 30 : 62;
+        scale=Math.Min((width-52*u)/(x1-x0+1),(mapHeight-fitPadding*u)/(y1-y0+1));
         if (scale<=0) return;
-        xmin=(x0+x1-width/scale)/2; ymax=(y0+y1+map.Height/scale)/2;
+        xmin=(x0+x1-width/scale)/2; ymax=(y0+y1+mapHeight/scale)/2;
         PointF Px(P p)=>new((float)((p.X-xmin)*scale),(float)((ymax-p.Y)*scale));
-        var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        if (wpfPresentation) DrawProjectedGrid(g, width, mapHeight, u);
         var used=new HashSet<MapInk>();
         var ink=new Dictionary<MapInk,Pen>();
         Pen PenFor(MapInk key)
@@ -182,7 +175,7 @@ internal sealed partial class TieLineDesigner
 
         try
         {
-            using var tint=new SolidBrush(Color.FromArgb(240,245,243));
+            using var tint=new SolidBrush(wpfPresentation ? Color.FromArgb(226,238,231) : Color.FromArgb(240,245,243));
             foreach (var poly in context.Region.Polygons)
             {
                 using var path=new GraphicsPath(FillMode.Alternate);
@@ -234,13 +227,13 @@ internal sealed partial class TieLineDesigner
                     if (i>0)
                     {
                         var prior=flight.Legs[i-1];
-                        string caption=prior.ToFraction is 0 or 1 ? Direction(prior.Start,prior.End)+"端直连" : "段间直连";
+                        string caption=prior.ToFraction is 0 or 1 ? TieLineWorkspace.FlightDirection(prior.Start, prior.End)+"端直连" : "段间直连";
                         Link(MapInk.Connector,prior.End,leg.Start,caption);
                     }
                     if (!byId.TryGetValue(leg.MotherId,out var line) || line.Design==null) continue;
                     foreach (var part in FlownParts(leg,line.Design))
                         Stroke(part.Kind,part.From,part.To,true,true);
-                    labels.Add((leg.MotherName+" 向"+Direction(leg.Start,leg.End),Px(new(
+                    labels.Add((leg.MotherName+" 向"+TieLineWorkspace.FlightDirection(leg.Start, leg.End),Px(new(
                         leg.Start.X*.68+leg.End.X*.32,leg.Start.Y*.68+leg.End.Y*.32)),MapInk.Group,leg.MotherId));
                 }
                 labels.Add(("起降",Px(home),MapInk.Home,null));
@@ -265,7 +258,7 @@ internal sealed partial class TieLineDesigner
                 foreach (float dy in new[]{-size.Height-5*u,5*u,-size.Height-17*u})
                 {
                     var places=new[]{new RectangleF(p.X+11*u,p.Y+dy,size.Width,size.Height),new RectangleF(p.X-11*u-size.Width,p.Y+dy,size.Width,size.Height)};
-                    var rect=places.FirstOrDefault(r=>r.Left>=0 && r.Right<=width && r.Top>=0 && r.Bottom<map.Height && !busy.Any(b=>b.IntersectsWith(r)));
+                    var rect=places.FirstOrDefault(r=>r.Left>=0 && r.Right<=width && r.Top>=0 && r.Bottom<mapHeight && !busy.Any(b=>b.IntersectsWith(r)));
                     if (rect.IsEmpty) continue;
                     using var brush=new SolidBrush(Style(label.Kind).Color);
                     g.FillRectangle(Brushes.White,rect); g.DrawString(label.Text,Font,brush,rect.Location);
@@ -273,8 +266,50 @@ internal sealed partial class TieLineDesigner
                     busy.Add(rect); break;
                 }
             }
-            UpdateLegend(used);
+            if (wpfPresentation) DrawProjectedScale(g, mapHeight, u);
+            else UpdateLegend(used);
         }
         finally { foreach (var pen in ink.Values) pen.Dispose(); }
+    }
+
+    private double ProjectedGridStep(float unit) =>
+        new[] { 50d, 100, 250, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000 }
+            .FirstOrDefault(distance => distance * scale >= 53 * unit, 500000);
+
+    private void DrawProjectedGrid(Graphics graphics, float width, float height, float unit)
+    {
+        var step = ProjectedGridStep(unit);
+        var screenStep = step * scale;
+        using var pen = new Pen(Color.FromArgb(45, 119, 143, 132), .65f * unit);
+        double firstX = (Math.Ceiling(xmin / step) * step - xmin) * scale;
+        double firstY = (ymax - Math.Floor(ymax / step) * step) * scale;
+        for (double x = firstX; x < width; x += screenStep)
+            graphics.DrawLine(pen, (float)x, 0, (float)x, height);
+        for (double y = firstY; y < height; y += screenStep)
+            graphics.DrawLine(pen, 0, (float)y, width, (float)y);
+    }
+
+    private void DrawProjectedScale(Graphics graphics, float height, float unit)
+    {
+        var step = ProjectedGridStep(unit);
+        float pixels = (float)(step * scale);
+        using var text = new Font(Font.FontFamily, 8, FontStyle.Regular);
+        Color ink = Color.FromArgb(52, 79, 72);
+        using var brush = new SolidBrush(ink);
+        using var tile = new SolidBrush(Color.FromArgb(239, 250, 252, 249));
+        using var pen = new Pen(ink, 1.1f * unit);
+
+        graphics.FillRectangle(tile, 8 * unit, 8 * unit, 23 * unit, 40 * unit);
+        graphics.DrawString("N", text, brush, 14 * unit, 9 * unit);
+        graphics.FillPolygon(brush, [new PointF(19.5f * unit, 25 * unit), new PointF(14.5f * unit, 40 * unit),
+            new PointF(19.5f * unit, 37 * unit), new PointF(24.5f * unit, 40 * unit)]);
+
+        float x = 14 * unit, y = height - 12 * unit;
+        string label = step < 1000 ? $"{step:0} m" : $"{step / 1000:0.##} km";
+        graphics.FillRectangle(tile, x - 6 * unit, y - 18 * unit, pixels + 12 * unit, 24 * unit);
+        graphics.DrawString(label, text, brush, x - 2 * unit, y - 17 * unit);
+        graphics.DrawLine(pen, x, y, x + pixels, y);
+        graphics.DrawLine(pen, x, y - 3 * unit, x, y + 2 * unit);
+        graphics.DrawLine(pen, x + pixels, y - 3 * unit, x + pixels, y + 2 * unit);
     }
 }

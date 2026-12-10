@@ -8,6 +8,12 @@ internal static class TransientNotice
         string title = "完成",
         int durationMs = 1000)
     {
+        if (NativeWpf.WorkbenchDialogs.ActiveOwner is { } nativeOwner)
+        {
+            NativeWpf.WorkbenchDialogs.Notify(nativeOwner, title, message, durationMs);
+            return;
+        }
+
         var notice = new TransientNoticeForm(message, title, durationMs);
         notice.PinToOwner(owner);
         notice.Shown += (_, _) =>

@@ -43,7 +43,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
     private readonly BindingSource _bindingSource = new();
     private readonly System.Windows.Forms.Timer _filterDebounce = new() { Interval = 180 };
     private readonly ToolTip _toolTip = new();
-    private readonly TabControl _contentTabs = new() { Dock = DockStyle.Fill };
+    private readonly TabControl _contentTabs = new SectionTabs { Dock = DockStyle.Fill };
     private readonly TextBox _importResult = new()
     {
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
@@ -98,15 +98,13 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        outer.Controls.Add(UiComponents.PageHeader(
-            "资料与归档",
-            "按项目/工区浏览受管资料，统一完成原始资料复制归档、元数据维护、SHA 校验与文件定位。"), 0, 0);
+        outer.Controls.Add(UiComponents.PageHeader("资料与归档"), 0, 0);
 
         var rawIntake = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
-            ColumnCount = 5,
+            ColumnCount = 3,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 4),
             Padding = new Padding(6),
@@ -114,8 +112,6 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         };
         rawIntake.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         rawIntake.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        rawIntake.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        rawIntake.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         rawIntake.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         var addRawMaterials = Button(
@@ -129,7 +125,10 @@ internal sealed class ArtifactWorkspaceControl : UserControl
 
         var dropZone = new Label
         {
-            Text = "将原始文件或文件夹拖到这里：复制归档、保留源文件、SHA-256 校验；完全重复文件自动跳过。",
+            Text = "拖入文件或文件夹",
+            Font = UiTheme.CaptionFont,
+            ForeColor = UiTheme.TextSecondary,
+            AutoEllipsis = true,
             Dock = DockStyle.Fill,
             AutoSize = false,
             Height = 38,
@@ -141,19 +140,13 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         };
         FileDropSupport.EnableMultipleAsync(dropZone, paths => _actions.ImportRawMaterialPaths(paths),
             importGate, onError: message => SetRawImportHealth(message, healthy: false), allowDirectories: true);
+        _toolTip.SetToolTip(dropZone, "复制归档并保留源文件，按 SHA-256 校验，跳过完全重复的文件。");
         rawIntake.Controls.Add(dropZone, 1, 0);
-        rawIntake.Controls.Add(Button(
-            "打开最近归档",
-            (_, _) => _actions.OpenLastRawImportFolder(),
-            UiButtonRole.Subtle), 2, 0);
-        rawIntake.Controls.Add(Button(
-            "检查未完成导入",
-            (_, _) => _actions.InspectPartialImports(),
-            UiButtonRole.Subtle), 3, 0);
-        rawIntake.Controls.Add(Button(
-            "目录规则",
-            (_, _) => _actions.OpenFolderLayout(),
-            UiButtonRole.Subtle), 4, 0);
+        rawIntake.Controls.Add(UiComponents.ActionMenu("归档选项 ▾",
+            ("打开最近归档", _actions.OpenLastRawImportFolder),
+            ("检查未完成导入", _actions.InspectPartialImports),
+            ("刷新台账", _actions.RefreshArtifacts),
+            ("目录规则", _actions.OpenFolderLayout)), 2, 0);
         outer.Controls.Add(rawIntake, 0, 1);
 
         _rawImportHealthLabel.AutoSize = false;
@@ -162,7 +155,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         _rawImportHealthLabel.Height = 28;
         _rawImportHealthLabel.ForeColor = SystemColors.GrayText;
         _rawImportHealthLabel.Margin = new Padding(4, 0, 4, 4);
-        _rawImportHealthLabel.Text = "原始资料导入：未发现未完成批次。";
+        _rawImportHealthLabel.Visible = false;
         outer.Controls.Add(_rawImportHealthLabel, 0, 2);
 
         var filters = new FlowLayoutPanel
@@ -235,15 +228,29 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         };
         filters.Controls.Add(_missingOnly);
 
-        filters.Controls.Add(Button("清除筛选", (_, _) =>
+        var clear = Button("清除筛选", (_, _) =>
         {
             ClearFilters();
             _actions.ApplyFilters();
-        }, UiButtonRole.Subtle));
-        filters.Controls.Add(Button("刷新台账", (_, _) => _actions.RefreshArtifacts(), UiButtonRole.Subtle));
-        filters.Controls.Add(Button("编辑资料", (_, _) => _actions.EditCurrentArtifact(), UiButtonRole.Subtle));
-        filters.Controls.Add(Button("查看详情", (_, _) => _actions.ShowCurrentDetail(), UiButtonRole.Subtle));
-        filters.Controls.Add(Button("定位文件", (_, _) => _actions.RevealCurrentArtifact(), UiButtonRole.Subtle));
+        }, UiButtonRole.Subtle);
+        var selectedActions = UiComponents.ActionMenu("选中资料 ▾",
+            ("编辑资料", _actions.EditCurrentArtifact),
+            ("查看详情", _actions.ShowCurrentDetail),
+            ("定位文件", _actions.RevealCurrentArtifact));
+        void UpdateFilterActions()
+        {
+            clear.Visible = _textFilter.TextLength > 0 || _roleFilter.SelectedIndex > 0 ||
+                (_extFilter.Text.Length > 0 && _extFilter.SelectedIndex != 0) || _missingOnly.Checked;
+            selectedActions.Visible = _grid.CurrentRow?.DataBoundItem is ArtifactRecord;
+        }
+        _textFilter.TextChanged += (_, _) => UpdateFilterActions();
+        _roleFilter.SelectedIndexChanged += (_, _) => UpdateFilterActions();
+        _extFilter.TextChanged += (_, _) => UpdateFilterActions();
+        _missingOnly.CheckedChanged += (_, _) => UpdateFilterActions();
+        _grid.SelectionChanged += (_, _) => UpdateFilterActions();
+        _grid.DataBindingComplete += (_, _) => UpdateFilterActions();
+        filters.Controls.AddRange([clear, selectedActions]);
+        UpdateFilterActions();
         outer.Controls.Add(filters, 0, 3);
 
         BuildGridColumns();
@@ -254,6 +261,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             "暂无符合条件的资料。\r\n可切换左侧工区或调整筛选条件。");
         _grid.CellMouseDoubleClick += GridCellMouseDoubleClick;
         _grid.CellToolTipTextNeeded += GridCellToolTipTextNeeded;
+        _grid.CellFormatting += FormatGridCell;
         _grid.SelectionChanged += (_, _) => _actions.SelectionChanged();
 
         _outerSplit = new SplitContainer
@@ -296,7 +304,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
     {
         var group = new GroupBox
         {
-            Text = "工区筛选",
+            Text = "浏览范围",
             Dock = DockStyle.Fill,
             Padding = new Padding(8)
         };
@@ -343,6 +351,10 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             "设为当前工作工区",
             (_, _) => _actions.SetBrowseWorkareaAsCurrent(),
             UiButtonRole.Subtle);
+        void UpdateScopeAction() => setCurrent.Visible =
+            _scopeList.SelectedItem is ArtifactScopeItem { IsWorkarea: true };
+        _scopeList.SelectedIndexChanged += (_, _) => UpdateScopeAction();
+        UpdateScopeAction();
         setCurrent.Dock = DockStyle.Top;
         layout.Controls.Add(setCurrent, 0, 2);
 
@@ -418,12 +430,16 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         _grid.AllowUserToOrderColumns = false;
         _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
 
-        AddTextColumn(nameof(ArtifactRecord.Path), "相对路径", 265, 190);
-        AddTextColumn(nameof(ArtifactRecord.Role), "资料类型", 82, 78);
-        AddTextColumn(nameof(ArtifactRecord.ProcessingStage), "处理阶段", 82, 78);
-        AddTextColumn(nameof(ArtifactRecord.VersionLabel), "版本", 55, 60);
-        AddTextColumn(nameof(ArtifactRecord.QualityStatus), "质量状态", 75, 72);
-        AddTextColumn(nameof(ArtifactRecord.FreshnessStatus), "成果有效性", 75, 78);
+        AddTextColumn(nameof(ArtifactRecord.Name), "文件名", 255, 130);
+        AddTextColumn(nameof(ArtifactRecord.WorkareaRef), "归属工区", 95, 76);
+        AddTextColumn(nameof(ArtifactRecord.Role), "资料类型", 95, 74);
+        AddTextColumn(nameof(ArtifactRecord.VersionLabel), "版本", 84, 70);
+        var version = _grid.Columns[nameof(ArtifactRecord.VersionLabel)]!;
+        void UpdateVersionColumn() => version.Visible = _grid.ClientSize.Width >= LogicalToDeviceUnits(810);
+        _grid.SizeChanged += (_, _) => UpdateVersionColumn();
+        UpdateVersionColumn();
+        AddTextColumn(nameof(ArtifactRecord.QualityStatus), "复核", 78, 63);
+        AddTextColumn(nameof(ArtifactRecord.FreshnessStatus), "有效性", 88, 68);
         _grid.Columns.Add(new DataGridViewCheckBoxColumn
         {
             Name = nameof(ArtifactRecord.Selected),
@@ -436,8 +452,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             FillWeight = 48,
             MinimumWidth = 54
         });
-        AddTextColumn(nameof(ArtifactRecord.ChangeStatus), "变化", 65, 68);
-        AddTextColumn(nameof(ArtifactRecord.ModifiedAt), "修改时间", 95, 110);
+        AddTextColumn(nameof(ArtifactRecord.ModifiedAt), "修改时间", 121, 116);
     }
 
     private void AddTextColumn(string property, string header, float fillWeight, int minimumWidth)
@@ -455,6 +470,33 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         });
     }
 
+    private void FormatGridCell(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not ArtifactRecord item)
+            return;
+        string property = _grid.Columns[e.ColumnIndex].DataPropertyName;
+        string? displayed = property switch
+        {
+            nameof(ArtifactRecord.Name) => string.IsNullOrWhiteSpace(item.Name) ? Path.GetFileName(item.Path) : item.Name,
+            nameof(ArtifactRecord.WorkareaRef) => item.WorkareaAssignmentStatus.ToUpperInvariant() switch
+            {
+                "PROJECT" => "项目共用",
+                "REVIEW_REQUIRED" => "归属待核对",
+                _ => string.IsNullOrWhiteSpace(item.WorkareaRef) ? "未登记" : item.WorkareaRef
+            },
+            nameof(ArtifactRecord.Role) => UiText.Display(item.Role),
+            nameof(ArtifactRecord.VersionLabel) => item.VersionLabel == "original" ? "原版" : item.VersionLabel,
+            nameof(ArtifactRecord.QualityStatus) => UiText.Display(item.QualityStatus),
+            nameof(ArtifactRecord.FreshnessStatus) => item.ChangeStatus == "MISSING" ? "文件缺失" : UiText.Display(item.FreshnessStatus),
+            nameof(ArtifactRecord.ModifiedAt) when DateTimeOffset.TryParse(item.ModifiedAt, out var time) =>
+                time.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            _ => null
+        };
+        if (displayed is null) return;
+        e.Value = displayed;
+        e.FormattingApplied = true;
+    }
+
     private void GridCellMouseDoubleClick(object? sender, DataGridViewCellMouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex < 0)
@@ -463,7 +505,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             return;
 
         string property = _grid.Columns[e.ColumnIndex].DataPropertyName;
-        if (property == nameof(ArtifactRecord.Path))
+        if (property is nameof(ArtifactRecord.Path) or nameof(ArtifactRecord.Name))
         {
             _actions.RevealArtifact(row);
             return;
@@ -489,7 +531,10 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         string property = _grid.Columns[e.ColumnIndex].DataPropertyName;
         e.ToolTipText = property switch
         {
-            nameof(ArtifactRecord.Path) => "双击：在 Windows 资源管理器中打开所在目录并选中该文件。",
+            nameof(ArtifactRecord.Path) or nameof(ArtifactRecord.Name) =>
+                _grid.Rows[e.RowIndex].DataBoundItem is ArtifactRecord item
+                    ? item.Path + Environment.NewLine + "双击定位文件"
+                    : "双击定位文件",
             nameof(ArtifactRecord.Selected) => "双击：切换“选用/不选用”。",
             _ when IsEditableProperty(property) => "双击：编辑该属性。",
             _ => "单击只选择资料；文件事实字段保持只读。"
@@ -731,9 +776,10 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         _detailText.Clear();
     }
 
-    internal void SetRawImportHealth(string text, bool healthy)
+    internal void SetRawImportHealth(string text, bool healthy, bool showNotice = false)
     {
         _rawImportHealthLabel.Text = text;
+        _rawImportHealthLabel.Visible = !healthy || showNotice;
         _toolTip.SetToolTip(_rawImportHealthLabel, text);
         _rawImportHealthLabel.ForeColor = healthy
             ? SystemColors.GrayText
@@ -745,6 +791,9 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         _importResult.Text = text;
         if (activate) _contentTabs.SelectedIndex = 1;
     }
+
+    internal string NativeImportResultText => _importResult.Text;
+    internal string NativeImportHealthText => _rawImportHealthLabel.Text;
 
     internal bool HasGridColumns() => _grid.Columns.Count > 0;
 

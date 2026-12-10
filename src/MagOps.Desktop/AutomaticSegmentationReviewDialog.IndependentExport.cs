@@ -12,7 +12,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
         var remaining = MotherLineRestorationWorkflow.UnconfirmedIndependent(_audit, state, scope);
         if (remaining.Count == 0) return true;
         using var dialog = new IndependentLegExportDialog(remaining, _audit, state, _displayAnalysis);
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Command == "REVIEW")
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK || dialog.Command == "REVIEW")
         { ShowMotherLineRestoration(); return false; }
         var ids = remaining.Select(l => l.FlightLegId).ToArray();
         if (dialog.Command == "KEEP")

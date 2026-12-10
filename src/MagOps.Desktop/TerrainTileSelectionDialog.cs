@@ -20,8 +20,8 @@ internal sealed class TerrainTileSelectionDialog : Form
             Add("加入其他来源", () => { foreach (var asset in assets.Except(_assets).ToArray()) _assets.Add(asset); RefreshList(); });
         Add("上移",()=>MoveSelected(-1));Add("下移",()=>MoveSelected(1));
         Add("移除",()=>{foreach(int i in _list.SelectedIndices.Cast<int>().OrderDescending().ToArray())_assets.RemoveAt(i);RefreshList();});
-        Add("确认使用",()=>{if(_assets.Count==0)return;DialogResult=DialogResult.OK;Close();});
-        Add("取消",()=>{DialogResult=DialogResult.Cancel;Close();});layout.Controls.Add(buttons,0,2);Controls.Add(layout);RefreshList();
+        Add("确认使用",()=>{if(_assets.Count==0)return;NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.OK);});
+        Add("取消",()=>{NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);});layout.Controls.Add(buttons,0,2);Controls.Add(layout);RefreshList();
     }
     private void RefreshList(){_list.Items.Clear();foreach(var a in _assets)_list.Items.Add($"{a.OriginalName} | {a.Sha256[..12]} | {a.Info.MinLongitude:F4}–{a.Info.MaxLongitude:F4} E / {a.Info.MinLatitude:F4}–{a.Info.MaxLatitude:F4} N | {a.HeightDatum}");}
     private void MoveSelected(int delta){int i=_list.SelectedIndex,j=i+delta;if(i<0||j<0||j>=_assets.Count)return;(_assets[i],_assets[j])=(_assets[j],_assets[i]);RefreshList();_list.SelectedIndex=j;}

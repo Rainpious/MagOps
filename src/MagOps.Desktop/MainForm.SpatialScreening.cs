@@ -34,23 +34,12 @@ public sealed partial class MainForm
         return input with { SourceFingerprint = raw.Fingerprint, ContextFingerprint = context };
     }
 
-    private FieldMagFolderAnalysis ApplyCurrentWorkareaScreening(FieldMagFolderAnalysis raw)
-    {
-        raw = WorkareaSpatialService.WithTimeZone(raw, _projectTimeZone.Id);
-        _fieldMagRawAnalysis = raw;
-        CalculateImportedDemHeight(raw);
-        _fieldSpatialScreening = ResolveWorkareaScreeningInput(raw);
-        var result = new WorkareaSpatialService().Screen(raw, _fieldSpatialScreening);
-        _fieldAutoAnalysisContextKey = ""; _fieldProjectTimelineContextKey = "";
-        return WorkareaSpatialService.Apply(raw, result, _projectTimeZone.Id);
-    }
-
     private void EditWorkareaScreening()
     {
         if (_fieldMagRawAnalysis is null) AnalyzeFieldDataFolder(force: true, quietMissing: false);
         if (_fieldMagRawAnalysis is null) return;
         using var dialog = new WorkareaScreeningDialog(_fieldMagRawAnalysis, ResolveWorkareaScreeningInput(_fieldMagRawAnalysis));
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReviewedInput is null) return;
+        if (NativeWpf.WorkbenchDialogs.ShowProjected(dialog, this) != DialogResult.OK || dialog.ReviewedInput is null) return;
         _fieldSpatialScreening = dialog.ReviewedInput;
         SaveFieldOperationsSettings(); ApplyFieldDataAnalysis(_fieldMagRawAnalysis);
         AnalyzeProjectFieldTimeline(force: true, quietNoRoute: true);

@@ -62,7 +62,8 @@ public sealed class RawMaterialImportService
         IEnumerable<string> sourcePaths,
         IReadOnlyDictionary<string, string>? existingHashToArchivedPath = null,
         IProgress<RawImportProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, string>? sourceReference = null)
     {
         string root = Path.GetFullPath(projectRoot);
         string workarea = (workareaRelativePath ?? "").Trim();
@@ -104,6 +105,7 @@ public sealed class RawMaterialImportService
         for (int index = 0; index < expanded.Count; index++)
         {
             var (source, desiredRelative) = expanded[index];
+            string recordedSource = sourceReference?.Invoke(source) ?? source;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -128,7 +130,7 @@ public sealed class RawMaterialImportService
                 if (knownHashes.TryGetValue(sourceHash, out string? existingPath))
                 {
                     items.Add(new RawImportItem(
-                        source,
+                        recordedSource,
                         existingPath,
                         info.Length,
                         sourceHash,
@@ -194,7 +196,7 @@ public sealed class RawMaterialImportService
 
                 string archivedRelative = Path.GetRelativePath(root, target).Replace('\\', '/');
                 items.Add(new RawImportItem(
-                    source,
+                    recordedSource,
                     archivedRelative,
                     info.Length,
                     sourceHash,
@@ -222,7 +224,7 @@ public sealed class RawMaterialImportService
                 batchStatus = "PARTIAL";
                 var info = File.Exists(source) ? new FileInfo(source) : null;
                 items.Add(new RawImportItem(
-                    source,
+                    recordedSource,
                     "",
                     info?.Length ?? 0,
                     "",
@@ -301,7 +303,7 @@ public sealed class RawMaterialImportService
         foreach (string file in Directory.EnumerateFiles(
                      workareas,
                      "*.magops-partial",
-                     SearchOption.AllDirectories))
+                     new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
         {
             result.Add(file);
             if (result.Count >= maxResults)

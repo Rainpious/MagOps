@@ -1,10 +1,26 @@
-using MagOps.Core.Domain;
+﻿using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
+using MagOps.Infrastructure.Storage;
 
 namespace MagOps.Desktop;
 
 public sealed partial class MainForm
 {
+    private readonly HashSet<string> _artifactScansInProgress = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _artifactChecksInProgress = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool HasArtifactRegistryWorker(string root) =>
+        _artifactScansInProgress.Contains(root) || _artifactChecksInProgress.Contains(root);
+
+    private static Task<T> RunArtifactRegistryWorker<T>(Func<T> work)
+    {
+        if (ExecutionContext.IsFlowSuppressed()) return Task.Run(work);
+
+        // Each worker needs its own workspace lock ownership context.
+        using (ExecutionContext.SuppressFlow())
+            return Task.Run(work);
+    }
+
     private void BuildArtifactTab()
     {
         RegisterFeatureControl(
@@ -14,7 +30,55 @@ public sealed partial class MainForm
             contextChanged: _ => QueueActivation());
 
         void QueueActivation() => QueueFeatureActivation(FeatureIds.ArtifactWorkspace, () =>
-            RunUi("刷新资料台账", RefreshArtifacts));
+            _ = RunUiAsync("刷新资料台账", ActivateArtifactWorkspaceAsync));
+    }
+
+    private async Task ActivateArtifactWorkspaceAsync()
+    {
+        if (!ProjectPaths.HasProject(Root))
+        {
+            ResetArtifactWorkspaceForProjectChange();
+            return;
+        }
+
+        string projectRoot = Root;
+        long revision = _projectWorkareaContext.Current.Revision;
+        bool IsCurrentContext() => !IsDisposed && !Disposing &&
+            _projectWorkareaContext.Current.Revision == revision &&
+            Root.Equals(projectRoot, StringComparison.OrdinalIgnoreCase);
+
+        ReloadArtifactLedger(refreshGrid: true);
+        RefreshRawImportHealth();
+        if (_artifactScansInProgress.Contains(projectRoot) || !_artifactChecksInProgress.Add(projectRoot))
+            return;
+
+        bool needsMigration = !_artifactPreparedRoot.Equals(projectRoot, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            bool refreshNeeded = await RunArtifactRegistryWorker(() =>
+            {
+                string ledger = ProjectPaths.Json(projectRoot, "artifacts.json");
+                DateTime writtenBeforeRecovery = File.GetLastWriteTimeUtc(ledger);
+                IndependentArtifactTransaction.Recover(projectRoot, _store);
+                bool recovered = File.GetLastWriteTimeUtc(ledger) != writtenBeforeRecovery;
+                var migrated = needsMigration && _artifacts.EnsureV03Metadata(projectRoot).Changed > 0;
+                return _artifacts.RefreshFreshnessStatus(projectRoot).Count > 0 || migrated || recovered;
+            });
+            if (IsCurrentContext())
+            {
+                _artifactPreparedRoot = projectRoot;
+                if (refreshNeeded && !_artifactScansInProgress.Contains(projectRoot))
+                    ReloadArtifactsAfterScan();
+            }
+        }
+        catch (Exception ex) when (!IsCurrentContext())
+        {
+            LogService.LogException(projectRoot, ex, "后台资料台账复核");
+        }
+        finally
+        {
+            _artifactChecksInProgress.Remove(projectRoot);
+        }
     }
 
     private async Task ChooseAndImportRawMaterialsAsync()
@@ -43,7 +107,7 @@ public sealed partial class MainForm
         bool wasEnabled = Enabled;
         Enabled = false;
         SetStatus("正在归档原始资料…");
-        _artifactWorkspace.SetRawImportHealth("正在归档原始资料，请在进度窗口查看或取消。", healthy: true);
+        _artifactWorkspace.SetRawImportHealth("正在归档原始资料…", healthy: true, showNotice: true);
         _artifactWorkspace.ShowImportResult($"正在处理…\r\n项目：{projectRoot}\r\n工区：{workarea}", activate: false);
         try { await ImportRawMaterialPathsCoreAsync(sourcePaths, projectRoot, workarea, revision); }
         catch (OperationCanceledException) { throw; }
@@ -77,25 +141,30 @@ public sealed partial class MainForm
                 g => g.First().Path,
                 StringComparer.OrdinalIgnoreCase);
 
-        using var progressForm = new RawImportProgressForm();
-        var progress = new Progress<RawImportProgress>(progressForm.Report);
-
         RawImportBatchResult result;
-        try
+        Task<RawImportBatchResult> Import(Action<RawImportProgress> report, CancellationToken token) =>
+            _rawImport.ImportAsync(projectRoot, workarea, sourcePaths, existingHashes,
+                new Progress<RawImportProgress>(report), token);
+
+        if (NativeOwner is { } owner)
         {
-            progressForm.Show(this);
-            result = await _rawImport.ImportAsync(
-                projectRoot,
-                workarea,
-                sourcePaths,
-                existingHashes,
-                progress,
-                progressForm.CancellationToken);
+            using var progress = new NativeWpf.Project.NativeRawImportProgress(owner);
+            progress.Show();
+            result = await Import(progress.Report, progress.Token);
         }
-        finally
+        else
         {
-            if (!progressForm.IsDisposed)
-                progressForm.CloseAfterOperation();
+            using var progressForm = new RawImportProgressForm();
+            try
+            {
+                progressForm.Show(this);
+                result = await Import(progressForm.Report, progressForm.CancellationToken);
+            }
+            finally
+            {
+                if (!progressForm.IsDisposed)
+                    progressForm.CloseAfterOperation();
+            }
         }
 
         _workspace.SyncWorkareas(projectRoot);
@@ -126,7 +195,7 @@ public sealed partial class MainForm
         SetStatus($"{resultText} 已归档 {result.ArchivedCount}，重复跳过 {result.SkippedDuplicateCount}，失败 {result.FailedCount}。");
         _artifactWorkspace.SetRawImportHealth(
             $"{resultText} 已归档 {result.ArchivedCount}，重复跳过 {result.SkippedDuplicateCount}，失败 {result.FailedCount}。可点击“打开最近归档”查看。",
-            healthy: result.Status == "COMPLETED");
+            healthy: result.Status == "COMPLETED", showNotice: true);
         _artifactWorkspace.ShowImportResult(
             $"{resultText}\r\n\r\n" +
             $"项目：{projectRoot}\r\n工区：{workarea}\r\n" +
@@ -175,12 +244,7 @@ public sealed partial class MainForm
         IReadOnlyList<string> partials = _rawImport.FindPartialFiles(Root, 500);
         if (partials.Count == 0)
         {
-            MessageBox.Show(
-                this,
-                "未发现 .magops-partial 未完成导入文件。",
-                "原始资料导入",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            ShowProjectInformation("未发现 .magops-partial 未完成导入文件。", "原始资料导入");
             RefreshRawImportHealth();
             return;
         }
@@ -191,24 +255,18 @@ public sealed partial class MainForm
         if (partials.Count > 12)
             preview += $"\r\n…另有 {partials.Count - 12} 个";
 
-        DialogResult answer = MessageBox.Show(
-            this,
-            $"发现 {partials.Count} 个未完成导入临时文件：\r\n\r\n{preview}\r\n\r\n" +
-            "是否删除这些 .magops-partial 文件？已完整归档的正式文件不会删除。",
-            "清理未完成导入",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning);
-        if (answer != DialogResult.Yes)
-            return;
+        string question = $"发现 {partials.Count} 个未完成导入临时文件：\r\n\r\n{preview}\r\n\r\n" +
+            "是否删除这些 .magops-partial 文件？已完整归档的正式文件不会删除。";
+        bool confirmed = NativeOwner is { } owner
+            ? System.Windows.MessageBox.Show(owner, question, "清理未完成导入",
+                System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.Yes
+            : MessageBox.Show(this, question, "清理未完成导入",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        if (!confirmed) return;
 
         int removed = _rawImport.CleanupPartialFiles(partials);
         RefreshRawImportHealth();
-        MessageBox.Show(
-            this,
-            $"已清理 {removed} 个未完成临时文件。",
-            "清理完成",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        ShowProjectInformation($"已清理 {removed} 个未完成临时文件。", "清理完成");
     }
 
     private void ResetArtifactWorkspaceForProjectChange()
@@ -228,32 +286,48 @@ public sealed partial class MainForm
             return;
         }
 
-        ArtifactGridState state = _artifactWorkspace.CaptureGridState();
-
-        if (!_artifactPreparedRoot.Equals(Root, StringComparison.OrdinalIgnoreCase))
+        if (!HasArtifactRegistryWorker(Root))
         {
-            ArtifactModelMigrationResult migration = _artifacts.EnsureV03Metadata(Root);
-            _artifactPreparedRoot = Root;
-            if (migration.Changed > 0)
+            if (!_artifactPreparedRoot.Equals(Root, StringComparison.OrdinalIgnoreCase))
             {
-                SetStatus(
-                    $"资料模型已升级：{migration.Changed} 条；" +
-                    $"工区归属 {migration.Assigned}，项目级 {migration.ProjectLevel}，待确认 {migration.ReviewRequired}。");
+                ArtifactModelMigrationResult migration = _artifacts.EnsureV03Metadata(Root);
+                _artifactPreparedRoot = Root;
+                if (migration.Changed > 0)
+                {
+                    SetStatus(
+                        $"资料模型已升级：{migration.Changed} 条；" +
+                        $"工区归属 {migration.Assigned}，项目级 {migration.ProjectLevel}，待确认 {migration.ReviewRequired}。");
+                }
             }
+
+            IndependentArtifactTransaction.Recover(Root, _store);
+            _artifacts.RefreshFreshnessStatus(Root);
         }
 
-        IndependentArtifactTransaction.Recover(Root, _store);
-        _artifacts.RefreshFreshnessStatus(Root);
+        ReloadArtifactLedger(refreshGrid: true);
+        RefreshRawImportHealth();
+        RefreshWorkareaContextSelectors();
+        _artifactWorkspace.NormalizeLayout();
+    }
+
+    private void ReloadArtifactsAfterScan()
+    {
+        ReloadArtifactLedger(refreshGrid: IsFeatureActive(FeatureIds.ArtifactWorkspace), showScopeStatus: false);
+        _projectArtifactCountValue.Text = _artifactCache.Count.ToString();
+    }
+
+    private void ReloadArtifactLedger(bool refreshGrid, bool showScopeStatus = true)
+    {
         _artifactCache = _artifacts.List(Root)
             .OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        _nativeArtifactLedgerChanged?.Invoke();
+        if (!refreshGrid) return;
+        ArtifactGridState state = _artifactWorkspace.CaptureGridState();
         RefreshArtifactFilterOptions();
         RefreshArtifactScopeList();
-        ApplyArtifactFilters(state);
-        RefreshRawImportHealth();
-        RefreshWorkareaContextSelectors();
-        _artifactWorkspace.NormalizeLayout();
+        ApplyArtifactFilters(state, showScopeStatus);
     }
 
     private void RefreshArtifactFilterOptions()
@@ -342,61 +416,16 @@ public sealed partial class MainForm
         ApplyArtifactFilters(_artifactWorkspace.CaptureGridState());
     }
 
-    private void ApplyArtifactFilters(ArtifactGridState state)
+    private void ApplyArtifactFilters(ArtifactGridState state, bool showScopeStatus = true)
     {
-        IEnumerable<ArtifactRecord> rows = _artifactCache;
-
-        if (_artifactBrowseScope.Equals("__PROJECT__", StringComparison.OrdinalIgnoreCase))
-        {
-            rows = rows.Where(x =>
-                string.Equals(x.WorkareaAssignmentStatus, "PROJECT", StringComparison.OrdinalIgnoreCase));
-        }
-        else if (_artifactBrowseScope.Equals("__REVIEW__", StringComparison.OrdinalIgnoreCase))
-        {
-            rows = rows.Where(x =>
-                string.Equals(x.WorkareaAssignmentStatus, "REVIEW_REQUIRED", StringComparison.OrdinalIgnoreCase));
-        }
-        else if (!string.IsNullOrWhiteSpace(_artifactBrowseScope))
-        {
-            rows = rows.Where(x =>
-                string.Equals(x.WorkareaAssignmentStatus, "ASSIGNED", StringComparison.OrdinalIgnoreCase) &&
-                x.WorkareaRef.Equals(_artifactBrowseScope, StringComparison.OrdinalIgnoreCase));
-        }
-
-        string textFilter = _artifactWorkspace.GetTextFilter();
-        if (textFilter.Length > 0)
-        {
-            rows = rows.Where(x =>
-                x.Name.Contains(textFilter, StringComparison.OrdinalIgnoreCase) ||
-                x.Path.Contains(textFilter, StringComparison.OrdinalIgnoreCase) ||
-                x.Notes.Contains(textFilter, StringComparison.OrdinalIgnoreCase));
-        }
-
-        string role = _artifactWorkspace.GetRoleFilterValue();
-        if (!string.IsNullOrWhiteSpace(role))
-        {
-            rows = rows.Where(x =>
-                x.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
-        }
-
-        HashSet<string> extensions = ParseArtifactExtensionFilter(_artifactWorkspace.GetExtensionFilterText());
-        if (extensions.Count > 0)
-        {
-            rows = rows.Where(x =>
-                extensions.Contains(Path.GetExtension(x.Path)));
-        }
-
-        if (_artifactWorkspace.GetMissingOnly())
-            rows = rows.Where(x => x.ChangeStatus == "MISSING");
-
-        List<ArtifactRecord> desired = rows
-            .OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var desired = FilterArtifactRecords(_artifactCache, _artifactBrowseScope, _artifactWorkspace.GetTextFilter(),
+            _artifactWorkspace.GetRoleFilterValue(), _artifactWorkspace.GetExtensionFilterText(), _artifactWorkspace.GetMissingOnly());
 
         _artifactWorkspace.ShowRows(
             desired,
             state);
         RefreshArtifactDetail();
+        if (!showScopeStatus) return;
 
         string scope =
             _artifactWorkspace.GetSelectedScopeLabel();
@@ -410,12 +439,62 @@ public sealed partial class MainForm
             $"扩展名 {(extensionDisplay.Length > 0 ? extensionDisplay : "全部")}");
     }
 
+    private static List<ArtifactRecord> FilterArtifactRecords(IEnumerable<ArtifactRecord> rows, string scope,
+        string textFilter, string role, string extensionFilter, bool missingOnly)
+    {
+        if (scope.Equals("__PROJECT__", StringComparison.OrdinalIgnoreCase))
+        {
+            rows = rows.Where(x =>
+                string.Equals(x.WorkareaAssignmentStatus, "PROJECT", StringComparison.OrdinalIgnoreCase));
+        }
+        else if (scope.Equals("__REVIEW__", StringComparison.OrdinalIgnoreCase))
+        {
+            rows = rows.Where(x =>
+                string.Equals(x.WorkareaAssignmentStatus, "REVIEW_REQUIRED", StringComparison.OrdinalIgnoreCase));
+        }
+        else if (!string.IsNullOrWhiteSpace(scope))
+        {
+            rows = rows.Where(x =>
+                string.Equals(x.WorkareaAssignmentStatus, "ASSIGNED", StringComparison.OrdinalIgnoreCase) &&
+                x.WorkareaRef.Equals(scope, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (textFilter.Length > 0)
+        {
+            rows = rows.Where(x =>
+                x.Name.Contains(textFilter, StringComparison.OrdinalIgnoreCase) ||
+                x.Path.Contains(textFilter, StringComparison.OrdinalIgnoreCase) ||
+                x.Notes.Contains(textFilter, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            rows = rows.Where(x =>
+                x.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
+        }
+
+        HashSet<string> extensions = ParseArtifactExtensionFilter(extensionFilter);
+        if (extensions.Count > 0)
+        {
+            rows = rows.Where(x =>
+                extensions.Contains(Path.GetExtension(x.Path)));
+        }
+
+        if (missingOnly)
+            rows = rows.Where(x => x.ChangeStatus == "MISSING");
+
+        return rows
+            .OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private void ApplyArtifactChanges(IEnumerable<ArtifactRecord> changedRows)
     {
         ArtifactGridState state = _artifactWorkspace.CaptureGridState();
         foreach (ArtifactRecord row in changedRows)
             UpsertArtifactCache(row);
 
+        _nativeArtifactLedgerChanged?.Invoke();
         RefreshArtifactFilterOptions();
         RefreshArtifactScopeList();
         ApplyArtifactFilters(state);
@@ -484,28 +563,28 @@ public sealed partial class MainForm
             : string.Join(Environment.NewLine + "  ", row.PreviousPaths);
 
         return
-            $"资料 ID：{row.ArtifactId}\r\n" +
-            $"文件名：{row.Name}\r\n" +
-            $"相对路径：{row.Path}\r\n" +
             $"工区归属：{workarea}\r\n" +
             $"资料类型：{UiText.Display(row.Role)}\r\n" +
             $"处理阶段：{UiText.Display(row.ProcessingStage)}\r\n" +
-            $"版本：{row.VersionLabel}\r\n" +
+            $"版本：{(row.VersionLabel == "original" ? "原版" : row.VersionLabel)}\r\n" +
             $"质量状态：{UiText.Display(row.QualityStatus)}\r\n" +
             $"空间基准状态：{UiText.Display(row.SpatialReferenceStatus)}\r\n" +
             $"来源数据状态：{UiText.Display(row.SourceFreshnessStatus)}\r\n" +
             $"来源核验说明：{row.FreshnessReason}\r\n" +
             $"选用：{selected}\r\n" +
             $"变化状态：{UiText.Display(row.ChangeStatus)}\r\n" +
+            $"备注：{(string.IsNullOrWhiteSpace(row.Notes) ? "—" : row.Notes)}\r\n\r\n" +
+            $"文件名：{row.Name}\r\n" +
+            $"相对路径：{row.Path}\r\n" +
+            $"修改时间：{FormatArtifactTime(row.ModifiedAt)}\r\n" +
+            $"资料 ID：{row.ArtifactId}\r\n" +
             $"哈希状态：{UiText.Display(row.HashStatus)}\r\n" +
             $"SHA-256：{row.Sha256 ?? "—"}\r\n" +
             $"大小：{row.SizeBytes:N0} B\r\n" +
-            $"修改时间：{FormatArtifactTime(row.ModifiedAt)}\r\n" +
             $"来源类型：{row.SourceKind}\r\n" +
             $"来源引用：{(string.IsNullOrWhiteSpace(row.SourceRef) ? "—" : row.SourceRef)}\r\n" +
             $"派生自：{derived}\r\n" +
-            $"历史路径：{previousPaths}\r\n" +
-            $"备注：{(string.IsNullOrWhiteSpace(row.Notes) ? "—" : row.Notes)}";
+            $"历史路径：{previousPaths}";
     }
 
     private void ShowArtifactDetailDialog(ArtifactRecord row)
@@ -780,8 +859,12 @@ public sealed partial class MainForm
     private void EditArtifact()
     {
         EnsureInitialized();
-        ArtifactRecord row = CurrentArtifact();
+        EditArtifact(CurrentArtifact());
+    }
 
+    private void EditArtifact(ArtifactRecord row)
+    {
+        EnsureInitialized();
         var values = PromptDialog.Show(
             this,
             $"编辑资料 - {row.Name}",
@@ -830,7 +913,12 @@ public sealed partial class MainForm
 
     private void AssignArtifactWorkarea()
     {
-        ArtifactRecord row = CurrentArtifact();
+        AssignArtifactWorkarea(CurrentArtifact());
+    }
+
+    private void AssignArtifactWorkarea(ArtifactRecord row)
+    {
+        EnsureInitialized();
         List<WorkareaRecord> workareas = _workspace.GetWorkareas(Root);
 
         var labels = new List<string> { "项目级" };

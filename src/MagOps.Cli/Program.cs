@@ -7,7 +7,7 @@ using MagOps.Reporting;
 
 namespace MagOps.Cli;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -113,7 +113,7 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(command) || command.Equals("help", StringComparison.OrdinalIgnoreCase) ||
             args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("-h", StringComparer.OrdinalIgnoreCase))
             return PrintUsage(json, 0);
-        if (string.IsNullOrWhiteSpace(root) && command is not "inspect-quality-offset" and not "run-quality-offset" and not "run-quality-dynamic-noise" and not "analyze-segmentation-candidates" and not "scan-input-folder" and not "classify-source-files" and not "inspect-magnetic-data" and not "inspect-ground-magnetic-data" and not "trial-ground-diurnal" and not "export-ground-diurnal" and not "inspect-intermediate-table" and not "terrain-point-coverage" and not "version" and not "plan-dem" and not "ensure-dem" and not "plan-aw3d30" and not "download-aw3d30" and not "ensure-aw3d30" and not "inspect-processing-directory" and not "validate-project-layout" and not "preview-execution" and not "preview-coverage" and not "preview-production-selection" and not "preview-t0")
+        if (string.IsNullOrWhiteSpace(root) && command is not "inspect-quality-offset" and not "run-quality-offset" and not "run-quality-dynamic-noise" and not "analyze-segmentation-candidates" and not "scan-input-folder" and not "classify-source-files" and not "inspect-magnetic-data" and not "inspect-ground-magnetic-data" and not "trial-ground-diurnal" and not "export-ground-diurnal" and not "inspect-intermediate-table" and not "preflight-field-production" and not "preflight-oasis-input" and not "terrain-point-coverage" and not "version" and not "plan-dem" and not "ensure-dem" and not "plan-aw3d30" and not "download-aw3d30" and not "ensure-aw3d30" and not "inspect-processing-directory" and not "validate-project-layout" and not "preview-execution" and not "preview-coverage" and not "preview-production-selection" and not "preview-t0")
             return PrintUsage(json);
 
         var queries = new WorkspaceQueries(new JsonStore());
@@ -152,6 +152,8 @@ internal static class Program
             "scan-input-folder" => Box(analysis.ScanInputFolder(input!, maxFiles: maxFiles)),
             "classify-source-files" => Box(analysis.ClassifySourceFiles(input!, maxFiles)),
             "inspect-magnetic-data" => Box(analysis.InspectMagneticData(input!)),
+            "preflight-field-production" => PreflightField(queries, projectRequest, GetOption(args, "--input"), cancellation),
+            "preflight-oasis-input" => PreflightOasis(GetOption(args, "--input"), cancellation),
             "inspect-ground-magnetic-data" => Box(new GroundMagInspection().Inspect(input!, GetOption(args, "--mapping"),
                 args.Contains("--include-records", StringComparer.OrdinalIgnoreCase), cancellation)),
             "inspect-quality-offset" or "run-quality-offset" => ServiceResult(() => OffsetCommand(args, command)),
@@ -235,6 +237,7 @@ internal static class Program
     {
         string usage = "地面检查/试算：inspect-ground-magnetic-data 或 trial-ground-diurnal --input <原始目录> [--mapping <JSON>] [--include-records]；导出：export-ground-diurnal --input <目录> --mapping <JSON> --output <新目录>。用法: MagOps.Cli <command> [--project <root>] [--input <path>] [--json]；" +
             "地形：plan-dem / ensure-dem --input <范围JSON>（Copernicus 匿名下载，resolution 默认 30，可选 90）；plan-aw3d30 / download-aw3d30 / ensure-aw3d30 --input <范围JSON>（账号读取本机加密存储）；外部登记：preview-external-package / register-external-package --project <项目> --input <文件族目录> --mapping <声明JSON> [--output <项目内新目录>]；inspect-external-package --project <项目> --input <external-package.json>；preview-project-change --project <项目> --input <预览JSON>。" +
+            "外业与成图预检：preflight-field-production [--project <目录> --workarea <工区>] [--input <外业目录>]；preflight-oasis-input --input <处理用 CSV/CSV.GZ>。 " +
             "analyze-segmentation-candidates --input <配置JSON> [--decisions <补丁JSON>] [--output <新目录>] [--include-records]。偏航距：inspect-quality-offset --input <CSV> --design <ZIP> [--epsg <EPSG>]；run-quality-offset --input <CSV> --design <ZIP> --epsg <EPSG> --confirm <ConfirmationId> --output <目录>。动态噪声：run-quality-dynamic-noise --input <CSV> --output <目录> [--mag-column <磁场列>] [--line-column <测线列>] [--confirm-nt] [--gradient-limit <nT/km> --epsg <EPSG>]。";
         var result = exitCode == 0 ? ApplicationResult<object?>.Success($"op-{Guid.NewGuid():N}", null,
             new { usage, commands = new[] { "version", "inspect-business-facts", "preview-project-change", "preview-external-package", "register-external-package", "inspect-external-package", "plan-dem", "ensure-dem", "plan-aw3d30", "download-aw3d30", "ensure-aw3d30", "get-project-context", "list-workareas", "list-artifacts", "production-overview", "production-run",

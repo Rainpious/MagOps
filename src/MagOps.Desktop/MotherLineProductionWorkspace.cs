@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Security.Cryptography;
 using MagOps.Infrastructure.Services;
 
@@ -57,7 +57,7 @@ internal sealed class MotherLineProductionWorkspace : UserControl
             ("Purpose", "用途", 90), ("Gap", "原LinePass", 80), ("Pass", "来源段 / Pass", 200) })
             _runs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = name, HeaderText = text, Width = width });
         _runs.AccessibleName = "母线候选子段与方向"; _detail.AccessibleName = "母线候选来源详情";
-        root.Controls.Add(_runs, 0, 2); root.Controls.Add(_map, 0, 3); root.Controls.Add(_detail, 0, 4);
+        root.Controls.Add(_runs, 0, 2); root.Controls.Add(new PreviewMapFrame("母线生产预览", _map), 0, 3); root.Controls.Add(_detail, 0, 4);
         Controls.Add(root);
         _runs.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
         _runs.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;

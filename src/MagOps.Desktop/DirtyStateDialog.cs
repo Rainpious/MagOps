@@ -136,7 +136,13 @@ internal sealed class DirtyStateDialog : Form
         AcceptButton = canSaveAll ? save : null;
         CancelButton = cancel;
 
-        Controls.Add(root);
+        var overlay = new WorkspaceSurface(UiTheme.OverlayRadius)
+        {
+            Dock = DockStyle.Fill, Padding = new Padding(3), Margin = Padding.Empty
+        };
+        overlay.Controls.Add(root);
+        Controls.Add(overlay);
+        UiComponents.WrapDialogText(root, explanation);
         UiTheme.Apply(this);
         UiLayout.FitFormToWorkingArea(this);
     }

@@ -23,6 +23,10 @@ internal static class UiTheme
     public static readonly Font TitleFont = new(InterfaceFont, 14.5f, FontStyle.Bold);
     public static readonly Font BrandFont = new(InterfaceFont, 12f, FontStyle.Bold);
     public const int ButtonHeight = 33;
+    public const int PanelRadius = 0;
+    public const int ControlRadius = 4;
+    public const int CardRadius = 6;
+    public const int OverlayRadius = 8;
 
     private static string ResolveInterfaceFont()
     {
@@ -49,6 +53,8 @@ internal static class UiTheme
     public static readonly Color RepeatedMeasurement = Color.FromArgb(112, 77, 170);
     public static readonly Color Danger = Color.FromArgb(157, 48, 59);
     public static readonly Color DangerSoft = Color.FromArgb(252, 235, 235);
+    public static readonly Color DangerBorder = Color.FromArgb(231, 188, 188);
+    public static readonly Color DangerHover = Color.FromArgb(248, 221, 221);
     public static readonly Color Disabled = Color.FromArgb(109, 125, 142);
 
     public static readonly Padding PagePadding = new(12);
@@ -97,6 +103,23 @@ internal static class UiTheme
             {
                 observedButton.EnabledChanged += (_, _) => ApplyButton(observedButton, UiComponents.GetButtonRole(observedButton));
                 observedButton.AccessibleName ??= observedButton.Text.Replace("&", "");
+                observedButton.DpiChangedAfterParent += (_, _) => UiComponents.FitButtonHeight(observedButton);
+                _ = new WorkspaceButtonAppearance(observedButton);
+            }
+            if (control is TextBox or ComboBox)
+                _ = new WorkspaceFieldBorder(control);
+            if (control is ListBox { DrawMode: DrawMode.Normal } observedList)
+            {
+                observedList.DrawMode = DrawMode.OwnerDrawFixed;
+                observedList.DrawItem += DrawListItem;
+                observedList.FontChanged += (_, _) => FitListWidth(observedList);
+                observedList.DpiChangedAfterParent += (_, _) => FitListWidth(observedList);
+                FitListWidth(observedList);
+            }
+            if (control is DataGridView observedGrid)
+            {
+                observedGrid.ColumnAdded += (_, e) => AlignNumber(e.Column);
+                observedGrid.DataBindingComplete += (_, _) => AlignNumbers(observedGrid);
             }
         }
         switch (control)
@@ -190,7 +213,7 @@ internal static class UiTheme
                 button.BackColor = Accent;
                 button.ForeColor = Color.White;
                 button.FlatAppearance.BorderColor = Accent;
-                button.FlatAppearance.MouseOverBackColor = AccentHover;
+                button.FlatAppearance.MouseOverBackColor = Accent;
                 button.FlatAppearance.MouseDownBackColor = AccentHover;
                 break;
 
@@ -204,15 +227,15 @@ internal static class UiTheme
             case UiButtonRole.Danger:
                 button.BackColor = DangerSoft;
                 button.ForeColor = Danger;
-                button.FlatAppearance.BorderColor = Color.FromArgb(231, 188, 188);
-                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(248, 221, 221);
-                button.FlatAppearance.MouseDownBackColor = Color.FromArgb(248, 221, 221);
+                button.FlatAppearance.BorderColor = DangerBorder;
+                button.FlatAppearance.MouseOverBackColor = DangerHover;
+                button.FlatAppearance.MouseDownBackColor = DangerHover;
                 break;
 
             default:
                 button.BackColor = Surface;
                 button.ForeColor = TextPrimary;
-                button.FlatAppearance.BorderColor = BorderStrong;
+                button.FlatAppearance.BorderColor = Border;
                 button.FlatAppearance.MouseOverBackColor = SurfaceMuted;
                 button.FlatAppearance.MouseDownBackColor = AccentSoft;
                 break;
@@ -229,6 +252,7 @@ internal static class UiTheme
 
     public static void ApplyGrid(DataGridView grid)
     {
+        AlignNumbers(grid);
         grid.BackgroundColor = Surface;
         grid.BorderStyle = BorderStyle.None;
         grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
@@ -265,4 +289,54 @@ internal static class UiTheme
             grid.AlternatingRowsDefaultCellStyle.BackColor = SystemColors.Window;
         }
     }
+
+    internal static void FitListWidth(ListBox list)
+    {
+        if (!list.HorizontalScrollbar) return;
+        int width = list.Items.Cast<object>().Select(item =>
+            TextRenderer.MeasureText(list.GetItemText(item), list.Font).Width).DefaultIfEmpty(0).Max();
+        list.HorizontalExtent = width == 0 ? 0 : width + list.LogicalToDeviceUnits(8);
+    }
+
+    private static void DrawListItem(object? sender, DrawItemEventArgs e)
+    {
+        if (sender is not ListBox list || e.Index < 0 || e.Index >= list.Items.Count) return;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        bool highContrast = SystemInformation.HighContrast;
+        Color background = highContrast
+            ? (selected ? SystemColors.Highlight : SystemColors.Window)
+            : (selected ? AccentSoft : Surface);
+        Color foreground = highContrast
+            ? (selected ? SystemColors.HighlightText : SystemColors.WindowText)
+            : (list.Enabled ? TextPrimary : Disabled);
+        using var fill = new SolidBrush(background);
+        e.Graphics.FillRectangle(fill, e.Bounds);
+        var text = e.Bounds;
+        text.Inflate(-list.LogicalToDeviceUnits(3), 0);
+        TextRenderer.DrawText(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, text, foreground,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        if ((e.State & DrawItemState.Focus) != 0)
+            ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds, foreground, background);
+    }
+
+    private static void AlignNumbers(DataGridView grid)
+    {
+        foreach (DataGridViewColumn column in grid.Columns)
+            AlignNumber(column);
+    }
+
+    private static void AlignNumber(DataGridViewColumn column)
+    {
+        if (!IsNumericColumn(column)) return;
+
+        if (column.DefaultCellStyle.Alignment == DataGridViewContentAlignment.NotSet)
+            column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        if (column.HeaderCell.Style.Alignment == DataGridViewContentAlignment.NotSet)
+            column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment;
+    }
+
+    internal static bool IsNumericColumn(DataGridViewColumn column) => column.ValueType is { } type &&
+        Type.GetTypeCode(Nullable.GetUnderlyingType(type) ?? type) is
+            TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or
+            TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Single or TypeCode.Double or TypeCode.Decimal;
 }

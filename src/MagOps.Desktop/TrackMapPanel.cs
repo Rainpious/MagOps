@@ -33,7 +33,7 @@ internal sealed partial class TrackMapPanel : Panel
     private readonly PreviewNavigation _navigation;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool ShowDesignLines { get => _displayState.ShowDesignLines; set { if (_displayState.ShowDesignLines == value) return; _displayState = _displayState with { ShowDesignLines = value }; _mapRevision++; Invalidate(); } }
-    public TrackMapPanel() { SetStyle(ControlStyles.Selectable, true); DoubleBuffered = true; BackColor = Color.White; _navigation = new PreviewNavigation(this, allowPrimaryDrag: true); ConfigureLayerMenu(); Disposed += (_, _) => _identityTip.Dispose(); }
+    public TrackMapPanel() { SetStyle(ControlStyles.Selectable, true); DoubleBuffered = true; BackColor = PreviewMapStyle.Background; _navigation = new PreviewNavigation(this, allowPrimaryDrag: true); ConfigureLayerMenu(); Disposed += (_, _) => _identityTip.Dispose(); }
 
     internal void InspectLeg(string? id) { _inspectedLegId = id; Invalidate(); }
     public event Action<IReadOnlyList<string>, Point>? LegsClicked;

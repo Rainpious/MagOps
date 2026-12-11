@@ -1,0 +1,62 @@
+<UserControl x:Class="MagOps.Desktop.WpfRouting.RouteSortieRail"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:ClassModifier="internal"
+    FontFamily="{DynamicResource TieFont}" FontSize="{DynamicResource TieBodySize}"
+    Foreground="{DynamicResource TieText}">
+  <UserControl.Resources>
+    <ResourceDictionary Source="PreviewStyles.xaml"/>
+  </UserControl.Resources>
+  <Border Background="{DynamicResource TieSurface}" Padding="5">
+    <DockPanel>
+      <Border x:Name="LimitSummary" DockPanel.Dock="Top" Margin="0,0,0,6" Padding="6,4"
+              BorderBrush="{DynamicResource TieRule}" BorderThickness="1"
+              Background="{DynamicResource TieMutedSurface}" Visibility="Collapsed">
+        <DockPanel>
+          <TextBlock x:Name="LimitText" DockPanel.Dock="Right" Margin="8,0,0,0" Style="{StaticResource TieSmall}"/>
+          <TextBlock x:Name="LimitCountText" FontWeight="SemiBold" FontSize="{DynamicResource TieCaptionSize}"/>
+        </DockPanel>
+      </Border>
+      <ListBox x:Name="Sorties" BorderThickness="0" Padding="0" Background="{DynamicResource TieSurface}"
+               Foreground="{DynamicResource TieText}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ItemContainerStyle="{StaticResource TieFlightRow}" AutomationProperties.Name="正式航线架次">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid>
+              <Grid.ToolTip>
+                <StackPanel>
+                  <TextBlock Text="{Binding LimitDetails}"/>
+                  <TextBlock Text="{Binding EditState}"/>
+                  <TextBlock Text="{Binding PointCount, StringFormat={}{0} 个航点}"/>
+                </StackPanel>
+              </Grid.ToolTip>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="{Binding AssessedKm, StringFormat={}{0:F2} km}" Margin="6,0,0,0" Grid.Column="1"
+                         HorizontalAlignment="Right" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding LineCount, StringFormat={}{0} 条测线}" Grid.Row="1"
+                         Style="{StaticResource TieSmall}" VerticalAlignment="Center"/>
+              <Border x:Name="LimitBadge" Grid.Column="1" Grid.Row="1" HorizontalAlignment="Right" Margin="6,2,0,0"
+                      Padding="4,1" CornerRadius="{DynamicResource TieControlRadius}">
+                <TextBlock x:Name="LimitLabel" Text="{Binding LimitDisplay}" Style="{StaticResource TieSmall}"/>
+              </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+              <DataTrigger Binding="{Binding IsOverLimit}" Value="True">
+                <Setter TargetName="LimitBadge" Property="Background" Value="{DynamicResource RouteLimitBackground}"/>
+                <Setter TargetName="LimitLabel" Property="Foreground" Value="{DynamicResource RouteLimitText}"/>
+                <Setter TargetName="LimitLabel" Property="FontWeight" Value="SemiBold"/>
+              </DataTrigger>
+            </DataTemplate.Triggers>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+  </Border>
+</UserControl>

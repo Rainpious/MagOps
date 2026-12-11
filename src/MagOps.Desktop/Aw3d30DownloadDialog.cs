@@ -29,8 +29,7 @@ internal sealed class Aw3d30DownloadDialog : Form
     {
         Text = "下载地形"; StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi; MinimumSize = new Size(760, 550); ClientSize = new Size(760, 550);
-        var root = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        Controls.Add(root);
+        var root = new FlowLayoutPanel { AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         root.Controls.Add(_description);
         root.Controls.Add(_inputs);
         _source.Items.AddRange([CopernicusDem.Glo30, CopernicusDem.Glo90, CopernicusDem.Jaxa]);
@@ -50,7 +49,11 @@ internal sealed class Aw3d30DownloadDialog : Form
         var preview = new Button { Text = "预览瓦片", AutoSize = true };
         preview.Click += (_, _) => { try { _status.Text = "将下载：" + string.Join("、", UsesJaxa ? ReadPlan().Select(t => t.Id) : CopernicusDem.Plan(Request, Resolution).Select(t => t.Id)); } catch (Exception ex) { _status.Text = ex.Message; } };
         _inputs.Controls.Add(preview);
-        var buttons = new FlowLayoutPanel { AutoSize = true }; buttons.Controls.AddRange([_download, _cancel]); root.Controls.Add(buttons); root.Controls.Add(_status);
+        var buttons = new FlowLayoutPanel { Margin = new Padding(0, 8, 0, 0) };
+        buttons.Controls.AddRange([_download, _cancel]);
+        root.Controls.Add(_status);
+        UiComponents.SetDialogContent(this, root, buttons, new Padding(14));
+        UiComponents.WrapDialogText(root, _description, _status);
         _source.SelectedIndexChanged += (_, _) =>
         {
             _user.Parent!.Visible = UsesJaxa;

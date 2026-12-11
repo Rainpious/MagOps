@@ -16,7 +16,7 @@ internal sealed class AccessReferenceMap : Panel
     internal event Action<AccessPoint, string?>? PointChosen;
     internal AccessReferenceMap()
     {
-        Dock = DockStyle.Fill; BackColor = Color.White; BorderStyle = BorderStyle.FixedSingle; DoubleBuffered = true;
+        Dock = DockStyle.Fill; BackColor = PreviewMapStyle.Background; BorderStyle = BorderStyle.FixedSingle; DoubleBuffered = true;
         _navigation = new PreviewNavigation(this);
     }
     internal void SetData(AccessPlanningData data, IEnumerable<AccessPoint>? context = null)

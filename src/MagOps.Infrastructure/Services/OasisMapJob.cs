@@ -10,6 +10,11 @@ public sealed record OasisMapOptions(string Executable, double Spacing, double A
     int CellStep, int LastCell, double StripLength, double[] Heights, string Format,
     int HanningPasses = 5, double RtpAmplitudeInclination = 20)
 {
+    public const double DefaultReductionInclinationThreshold = 20;
+    public double ReductionInclinationThreshold { get; init; } = DefaultReductionInclinationThreshold;
+    public static bool IsValidReductionThreshold(double value) => value is >= 0 and <= 90;
+    public static bool UsesEquatorReduction(double inclination, double threshold) => Math.Abs(inclination) < threshold;
+
     public OasisMapScale Scale { get; init; } = new();
     public string AreaTitle { get; init; } = "";
 }
@@ -53,10 +58,16 @@ public static class OasisMapJob
             o.Heights.Length == 0 || o.Heights.Any(h => !double.IsFinite(h) || h < 0 || h > 100000) || o.Format is not ("PNG" or "JPG")
             || o.HanningPasses < 1 || o.HanningPasses > 100 || !double.IsFinite(o.RtpAmplitudeInclination) || Math.Abs(o.RtpAmplitudeInclination) > 90)
             throw new InvalidDataException("请核对测线参数、候选格距、上延距离和图像格式。");
+        if (!OasisMapOptions.IsValidReductionThreshold(o.ReductionInclinationThreshold))
+            throw new InvalidDataException("化极／化赤倾角阈值应为 0–90°。");
         o.Scale.Validate();
         progress?.Report("正在核验处理用 CSV 与测线数据…");
         string inputHash = SourceHash(csv, token);
         var survey = OasisSurveyInput.Read(csv, token);
+        bool useEquator = OasisMapOptions.UsesEquatorReduction(survey.Inclination, o.ReductionInclinationThreshold);
+        string reductionGrid = useEquator ? "rte" : "rtp";
+        string reductionTitle = useEquator ? "化赤" : "化极";
+        string reductionCommand = useEquator ? "REDE" : "REDP " + F(o.RtpAmplitudeInclination);
         var heights = o.Heights.Distinct().Order().ToArray();
         string id = $"Oasis_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}";
         string outputRoot = Path.GetFullPath(parent);
@@ -144,33 +155,45 @@ public static class OasisMapJob
                 + Setting("GRIDFILT.FILTSTR", "0.06,0.10,0.06,0.10,0.36,0.10,0.06,0.10,0.06") + Setting("GRIDFILT.PASS", F(o.HanningPasses))
                 + Setting("GRIDFILT.MULT", "1") + Setting("GRIDFILT.DUMMY", "INTERPOLATE") + "GX gridfilt.gx\n" + ExportGrid("hn"), token, "hn.grd", "hn.xyz");
             Product("hn", "dt", "nT", $"汉宁滤波（{o.HanningPasses} 遍）");
+            void RunFilters(string stage, params (string Source, string Target, string Command, string Unit, string Title)[] filters)
+            {
+                var script = new StringBuilder();
+                foreach (var filter in filters)
+                {
+                    File.WriteAllLines(Path.Combine(selected, filter.Target + ".con"),
+                        [filter.Target, "0", F(survey.Inclination), F(survey.GridDeclination), F(survey.TotalField), filter.Command + " /"], Encoding.ASCII);
+                    script.Append(Setting("MAGMAP1.INGRD", filter.Source + ".grd")).Append(Setting("MAGMAP1.OUTGRD", filter.Target + ".grd"))
+                        .Append(Setting("MAGMAP1.CONFIL", filter.Target + ".con")).Append(Setting("MAGMAP1.PEX", "25")).Append(Setting("MAGMAP1.PREP", "0"))
+                        .Append("GX magmap1.gx\n").Append(ExportGrid(filter.Target));
+                }
+                Execute(o.Executable, selected, stage, script.ToString(), token,
+                    filters.SelectMany(f => new[] { f.Target + ".grd", f.Target + ".xyz" }).ToArray());
+                foreach (var filter in filters)
+                    Product(filter.Target, filter.Source, filter.Unit, filter.Title);
+            }
+
+            progress?.Report("正在计算" + reductionTitle + "…");
+            RunFilters(reductionGrid, ("hn", reductionGrid, reductionCommand, "nT", reductionTitle));
+            var comparisonInputs = new Dictionary<string, string[]>();
             foreach (double h in heights)
             {
                 token.ThrowIfCancellationRequested();
                 string tag = "up_" + h.ToString("R", CultureInfo.InvariantCulture).Replace('.', '_');
-                string source = "hn";
-                string heightLabel = h == 0 ? "原观测面" : $"上延 {h:G} m";
-                progress?.Report($"正在计算化极和垂向导数（{heightLabel}）…");
-                var script = new StringBuilder();
-                var filters = new List<(string Source, string Target, string Unit, string Title)>();
-                void Filter(string input, string target, string command, string unit, string title)
-                {
-                    File.WriteAllLines(Path.Combine(selected, target + ".con"), [target, "0", F(survey.Inclination), F(survey.GridDeclination), F(survey.TotalField), command + " /"], Encoding.ASCII);
-                    script.Append(Setting("MAGMAP1.INGRD", input + ".grd")).Append(Setting("MAGMAP1.OUTGRD", target + ".grd"))
-                        .Append(Setting("MAGMAP1.CONFIL", target + ".con")).Append(Setting("MAGMAP1.PEX", "25")).Append(Setting("MAGMAP1.PREP", "0"))
-                        .Append("GX magmap1.gx\n").Append(ExportGrid(target));
-                    filters.Add((input, target, unit, title));
-                }
-                if (h > 0) { Filter("hn", tag, "CNUP " + F(h), "nT", heightLabel); source = tag; }
-                else products.Add((Name: tag, Title: heightLabel, ParentGrid: "hn", Unit: "nT", Path: Path.Combine(selected, "hn")));
-                string pole = tag + "_rtp";
-                Filter(source, pole, "REDP " + F(o.RtpAmplitudeInclination), "nT", heightLabel + " · 化极");
-                Filter(pole, tag + "_dz1", "DRVZ 1", "nT/m", heightLabel + " · 化极后一阶垂向导数");
-                Filter(pole, tag + "_dz2", "DRVZ 2", "nT/m²", heightLabel + " · 化极后二阶垂向导数");
-                Execute(o.Executable, selected, tag + "_filters", script.ToString(), token,
-                    filters.SelectMany(f => new[] { f.Target + ".grd", f.Target + ".xyz" }).ToArray());
-                foreach (var filter in filters)
-                    Product(filter.Target, filter.Source, filter.Unit, filter.Title);
+                string source = h == 0 ? reductionGrid : tag;
+                string stageTitle = h == 0 ? reductionTitle : $"{reductionTitle}后上延 {h:G} m";
+                progress?.Report($"正在计算{stageTitle}及垂向导数…");
+                var filters = new List<(string Source, string Target, string Command, string Unit, string Title)>();
+                if (h > 0)
+                    filters.Add((reductionGrid, tag, "CNUP " + F(h), "nT", stageTitle));
+                else
+                    products.Add((tag, "汉宁滤波（原观测面）", "hn", "nT", Path.Combine(selected, "hn")));
+
+                string firstDerivative = tag + "_dz1";
+                filters.Add((source, firstDerivative, "DRVZ 1", "nT/m", stageTitle + " · 一阶垂向导数"));
+                filters.Add((source, tag + "_dz2", "DRVZ 2", "nT/m²", stageTitle + " · 二阶垂向导数"));
+                RunFilters(tag + "_filters", filters.ToArray());
+                comparisonInputs.Add(firstDerivative, h == 0 ? ["dt", tag, reductionGrid, firstDerivative]
+                    : ["dt", reductionGrid, tag, firstDerivative]);
             }
             // Apply the common scale for each unit to all comparable products.
             foreach (string unit in limits.Keys.ToArray())
@@ -190,11 +213,10 @@ public static class OasisMapJob
                     grid.Values.Count(float.IsFinite), grid.Values.Count(v => float.IsFinite(v) && Math.Abs((double)v) > limit));
                 legends.Add(item.Name, legend);
                 OasisMapLegend[] comparison = [];
-                if (item.Name.EndsWith("_dz1", StringComparison.Ordinal))
+                if (comparisonInputs.TryGetValue(item.Name, out var panelNames))
                 {
-                    string tag = item.Name[..^4];
-                    comparison = [legends["dt"], legends[tag], legends[tag + "_rtp"], legend];
-                    comparisons.Add(tag + "_comparison." + o.Format.ToLowerInvariant());
+                    comparison = panelNames.Select(name => legends[name]).ToArray();
+                    comparisons.Add(item.Name[..^4] + "_comparison." + o.Format.ToLowerInvariant());
                 }
                 exportImage(new(o.Executable, selected, maps, item.Name, item.Unit, grid, survey.Meridian, o.Format, item.Title)
                     { ColourLimit = limit, SourceGrid = Path.GetFileName(item.Path), Legend = legend, Comparison = comparison,
@@ -209,9 +231,21 @@ public static class OasisMapJob
                 sha256 = inputHash,
                 options = o,
                 engineVersion = FileVersionInfo.GetVersionInfo(o.Executable).FileVersion,
-                inputStage = survey.IsLevelled ? "dT" : "dTgz",
+                inputStage = survey.IsLevelled ? "dT" : survey.RigaiDerivation is null ? "dTgz" : "rigai",
+                survey.SourceChannels,
+                survey.RigaiDerivation,
                 survey.Meridian,
                 survey.Inclination,
+                reduction = new
+                {
+                    method = reductionGrid,
+                    title = reductionTitle,
+                    inclinationSource = survey.RigaiDerivation is null
+                        ? "CSV Inc 有效测点的平均值"
+                        : "根据实测经纬度、海拔和采集日期计算 IGRF，取有效测点倾角的平均值",
+                    thresholdDegrees = o.ReductionInclinationThreshold,
+                    command = reductionCommand
+                },
                 survey.GridDeclination,
                 survey.TotalField,
                 survey.MaxPositionErrorM,

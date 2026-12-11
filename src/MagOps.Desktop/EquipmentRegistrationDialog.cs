@@ -30,7 +30,6 @@ internal sealed class EquipmentRegistrationDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimizeBox = false;
-        MaximizeBox = false;
         ShowInTaskbar = false;
         MinimumSize = new Size(620, 430);
         Size = new Size(690, 500);
@@ -39,16 +38,20 @@ internal sealed class EquipmentRegistrationDialog : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 2,
+            RowCount = 3,
             Padding = new Padding(14),
             Margin = Padding.Empty
         };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var fields = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
             RowCount = 6,
             Margin = Padding.Empty,
@@ -87,31 +90,24 @@ internal sealed class EquipmentRegistrationDialog : Form
         AddField(fields, 4, "序列号", _serialNo);
         AddField(fields, 5, "备注", _notes);
 
-        shell.Controls.Add(fields, 0, 0);
+        var formFields = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+        formFields.Controls.Add(fields);
+        shell.Controls.Add(formFields, 0, 0);
 
-        var bottom = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0, 10, 0, 0)
-        };
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-        bottom.Controls.Add(new Label
+        var note = new Label
         {
             Text = "设备型号使用下拉目录；已有型号目录的类别直接选择，尚未维护型号的类别允许现场录入。",
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
-            MaximumSize = new Size(440, 0),
-            Margin = new Padding(0, 7, 10, 0)
-        }, 0, 0);
+            Margin = new Padding(0, 7, 0, 4)
+        };
+        shell.Controls.Add(note, 0, 1);
 
         var buttons = new FlowLayoutPanel
         {
+            Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.RightToLeft,
             WrapContents = true,
             Margin = Padding.Empty
@@ -133,15 +129,17 @@ internal sealed class EquipmentRegistrationDialog : Form
             Margin = new Padding(4)
         };
 
+        UiComponents.SetButtonRole(ok, UiButtonRole.Primary);
+        UiComponents.SetButtonRole(cancel, UiButtonRole.Subtle);
         ok.Click += (_, _) => Accept();
         cancel.Click += (_, _) => Close();
 
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
-        bottom.Controls.Add(buttons, 1, 0);
-        shell.Controls.Add(bottom, 0, 1);
+        shell.Controls.Add(buttons, 0, 2);
 
         Controls.Add(shell);
+        UiComponents.WrapDialogText(shell, note);
         AcceptButton = ok;
         CancelButton = cancel;
 
@@ -161,9 +159,7 @@ internal sealed class EquipmentRegistrationDialog : Form
         string label,
         Control control)
     {
-        grid.RowStyles.Add(new RowStyle(
-            row == 5 ? SizeType.Percent : SizeType.AutoSize,
-            row == 5 ? 100 : 0));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         grid.Controls.Add(new Label
         {

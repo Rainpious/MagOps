@@ -42,7 +42,8 @@ public sealed partial class MainForm
         var review = new AutomaticSegmentationReviewDialog(input.Analysis, [], seed, "",
             IntermediateCsvSegmentationService.SourceClock, null, true, true)
         { EmbeddedWorkspace = true, ReviewOutputDirectory = parent };
-        review.ShowSpatialSourceSummary($"{Path.GetFileName(input.Path)}：有效点 {input.Analysis.UavSamples.Count:N0}，" +
+        string channels = string.Join("、", input.Mapping.Values.Select(index => input.Columns[index]));
+        review.ShowSpatialSourceSummary($"{Path.GetFileName(input.Path)} · 识别通道 {channels}。有效点 {input.Analysis.UavSamples.Count:N0}，" +
             $"无效记录 {input.InvalidRecords:N0}（导出时列入未纳入记录），时间倒退断口 {input.TimeReversals:N0}，" +
             $"已由相邻记录确认的秒60进位 {input.CarriedClocks:N0}。" +
             "其他列原样保留；自动作业候选需人工复核。" );

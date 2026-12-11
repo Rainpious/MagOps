@@ -82,34 +82,7 @@ public partial class TieWorkspaceView : Wpf.UserControl
             Dispatcher.BeginInvoke(new Action(ApplyDesktopTheme));
     }
 
-    private void ApplyDesktopTheme()
-    {
-        bool highContrast = SystemParameters.HighContrast;
-        void SetBrush(string key, Gdi.Color token, WpfMedia.Brush system)
-        {
-            var brush = new WpfMedia.SolidColorBrush(WpfMedia.Color.FromArgb(token.A, token.R, token.G, token.B));
-            brush.Freeze();
-            Resources[key] = highContrast ? system : brush;
-        }
-
-        Resources["TieFont"] = new WpfMedia.FontFamily($"{UiTheme.BodyFont.FontFamily.Name}, Segoe UI");
-        Resources["TieTitleSize"] = UiTheme.TitleFont.SizeInPoints * (96d / 72d);
-        Resources["TieSectionSize"] = UiTheme.SectionFont.SizeInPoints * (96d / 72d);
-        Resources["TieBodySize"] = UiTheme.BodyFont.SizeInPoints * (96d / 72d);
-        Resources["TieCaptionSize"] = UiTheme.CaptionFont.SizeInPoints * (96d / 72d);
-        Resources["TieButtonHeight"] = (double)UiTheme.ButtonHeight;
-        SetBrush("TieWorkspace", UiTheme.Workspace, System.Windows.SystemColors.ControlBrush);
-        SetBrush("TieSurface", UiTheme.Surface, System.Windows.SystemColors.WindowBrush);
-        SetBrush("TieMutedSurface", UiTheme.SurfaceMuted, System.Windows.SystemColors.ControlBrush);
-        SetBrush("TieText", UiTheme.TextPrimary, System.Windows.SystemColors.WindowTextBrush);
-        SetBrush("TieMuted", UiTheme.TextSecondary, System.Windows.SystemColors.WindowTextBrush);
-        SetBrush("TieAccent", UiTheme.Accent, System.Windows.SystemColors.HighlightBrush);
-        SetBrush("TieOnAccent", Gdi.Color.White, System.Windows.SystemColors.HighlightTextBrush);
-        SetBrush("TieRule", UiTheme.Border, System.Windows.SystemColors.WindowTextBrush);
-        SetBrush("TieOutline", UiTheme.BorderStrong, System.Windows.SystemColors.WindowTextBrush);
-        SetBrush("TieFocus", UiTheme.AccentHover, System.Windows.SystemColors.HotTrackBrush);
-        SetBrush("TieSelection", UiTheme.AccentSoft, System.Windows.SystemColors.ControlBrush);
-    }
+    private void ApplyDesktopTheme() => PreviewAppearance.Apply(this);
 
     private void ResizeSidebar(double width)
     {
@@ -294,7 +267,11 @@ public partial class TieWorkspaceView : Wpf.UserControl
     private void OpenBrowserClick(object sender, RoutedEventArgs args) => frontend?.OpenBrowser();
     private void ExportClick(object sender, RoutedEventArgs args) => editor.ExportFromWpf();
     private void OpenExportClick(object sender, RoutedEventArgs args) => editor.OpenExportFromWpf();
-    private void LegendClick(object sender, RoutedEventArgs args) => LegendPopup.IsOpen = !LegendPopup.IsOpen;
+    private void LegendClick(object sender, RoutedEventArgs args)
+    {
+        if (!LegendPopup.IsOpen) BuildLegend();
+        LegendPopup.IsOpen = !LegendPopup.IsOpen;
+    }
 
     private void FlightSelectionChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -349,6 +326,7 @@ public partial class TieWorkspaceView : Wpf.UserControl
             mapHeight = height;
             renderDpi = dpi;
             mapDirty = false;
+            if (LegendPopup.IsOpen) BuildLegend();
         }
         finally
         {
@@ -428,42 +406,7 @@ public partial class TieWorkspaceView : Wpf.UserControl
 
     private void BuildLegend()
     {
-        var entries = new (string Label, string Color, double[] Dash)[]
-        {
-            ("工区边界", "#495967", []),
-            ("当前执行段", "#006B6F", []),
-            ("其他切割线", "#79A0A1", []),
-            ("切割线外延", "#006B6F", [5, 3]),
-            ("连接段", "#AE2067", [3, 2]),
-            ("接入 / 返航", "#5B6775", [1, 2]),
-            ("正式测线 · 零交会", "#6D4B9E", [4, 2, 1, 2]),
-            ("正式测线 · 一次交会", "#407494", [4, 2]),
-            ("正式测线 · 至少两次交会", "#A4B2BB", []),
-            ("选中正式测线", "#234694", []),
-            ("起降点", "#2B6D38", []),
-            ("整组拖动手柄", "#25518C", []),
-            ("母线切点", "#6E3798", []),
-        };
-        foreach (var (label, color, dash) in entries)
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
-            var sample = new Line
-            {
-                X1 = 0,
-                X2 = 17,
-                Y1 = 3,
-                Y2 = 3,
-                Stroke = (WpfMedia.Brush)new WpfMedia.BrushConverter().ConvertFromString(color)!,
-                StrokeThickness = 2,
-                StrokeDashArray = new DoubleCollection(dash),
-                Margin = new Thickness(0, 0, 6, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            DockPanel.SetDock(sample, Dock.Left);
-            row.Children.Add(sample);
-            row.Children.Add(new TextBlock { Text = label });
-            LegendItems.Children.Add(row);
-        }
+        PreviewLegendPresentation.Fill(LegendItems, editor.WpfLegendLayers.Select(ink => PreviewMapFrame.MapLayer(ink)));
         AutomationProperties.SetName(LegendItems, "航线地图图例");
     }
 }

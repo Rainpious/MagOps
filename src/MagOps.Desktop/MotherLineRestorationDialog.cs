@@ -1,4 +1,4 @@
-﻿using MagOps.Core.Domain;
+using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
@@ -70,7 +70,7 @@ internal sealed partial class MotherLineRestorationDialog : Form
         nearbyPanel.Controls.Add(new Label { Text = "附近已归属航段（按选中段端点距离排序；选择一行仅查看，点击下方按钮才设为目标）", AutoSize = true }, 0, 0);
         nearbyPanel.Controls.Add(nearby, 0, 1);
         var mapSplit = _mapSplit = new SplitContainer { Width = 1200, Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 760, FixedPanel = FixedPanel.Panel2 };
-        mapSplit.Panel1.Controls.Add(map); mapSplit.Panel2.Controls.Add(nearbyPanel); root.Controls.Add(mapSplit, 0, 4);
+        mapSplit.Panel1.Controls.Add(map.CreatePreviewFrame("母线与候选测段")); mapSplit.Panel2.Controls.Add(nearbyPanel); root.Controls.Add(mapSplit, 0, 4);
         var target = new ComboBox { AccessibleName = "手动归并目标母测线", DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
         foreach (var t in tasks.Where(t => t.GeometryOrigin == "ACTUAL_TRACK").OrderBy(t => t.Order)) target.Items.Add(new Target(t.SurveyTaskStableId, $"{t.LineName} · 顺序{t.Order}"));
         if (target.Items.Count > 0) target.SelectedIndex = 0;
@@ -346,7 +346,7 @@ internal sealed partial class MotherLineRestorationDialog : Form
         _root.RowStyles[4] = new(SizeType.Absolute, 0);
         var actions = (TableLayoutPanel)_root.GetControlFromPosition(0, 5)!;
         var rows = Enumerable.Range(0, 4).Select(i => actions.GetControlFromPosition(0, i)!).ToArray();
-        var actionTabs = new TabControl { Dock = DockStyle.Fill };
+        var actionTabs = new SectionTabs { Dock = DockStyle.Fill };
         foreach (var (title, first) in new[] { ("批量归并", 0), ("特殊复核与手动归属", 2) })
         {
             var page = new TabPage(title);
@@ -365,7 +365,6 @@ internal sealed partial class MotherLineRestorationDialog : Form
         _root.RowStyles[5] = new(SizeType.Absolute, 146);
         if (_root.GetControlFromPosition(0, 0) is Label summary)
             summary.Text = "按组核对并批量确认断开测线；连接碎段仅限单组明确指定目标。青色为目标母线，橙红为待改段；原始点保留。";
-        _mapSplit.Panel1.Controls.OfType<TrackMapPanel>().Single().ShowInlineLegend = false;
         _mapSplit.FixedPanel = FixedPanel.None;
         _root.RowStyles[0] = new(SizeType.Absolute, 26);
         if (_root.GetControlFromPosition(0, 0) is Label compactSummary)

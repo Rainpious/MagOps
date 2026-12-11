@@ -2248,6 +2248,39 @@ public sealed partial class MainForm
         return _routePlan is null || new RouteTerrainCoverage(GetCurrentRouteWorkareaLonLat(), [_routePlan]).Covers(dem, out message);
     }
 
+    private IReadOnlyList<IReadOnlyList<IReadOnlyList<AccessPoint>>> ReadRoutePreviewBoundary(RoutePlanResult plan)
+    {
+        try
+        {
+            string? partitionPath = _routeActivePartition?.KmlPath;
+            string? path = string.IsNullOrWhiteSpace(plan.PartitionCode) || !File.Exists(partitionPath)
+                ? FindWorkareaBoundary() : partitionPath;
+            if (path is null) return [];
+
+            if (Path.GetExtension(path).Equals(".kml", StringComparison.OrdinalIgnoreCase))
+                return _kmlSurveySubdivision.ReadRegionPolygons(path).Select(polygon =>
+                    (IReadOnlyList<IReadOnlyList<AccessPoint>>)new[] { polygon.OuterRing }.Concat(polygon.InnerRings)
+                        .Select(ring => (IReadOnlyList<AccessPoint>)ring.Select(p => new AccessPoint(p.Longitude, p.Latitude)).ToArray())
+                        .ToArray()).ToArray();
+
+            if (_workspace.ReadWorkareaSpatialContext(Root, CurrentWorkareaRelativePath).CentralMeridian is not double meridian)
+                return [];
+            var ring = _plySurveyLines.ReadBoundary(path).Select(point =>
+            {
+                var en = RouteCoordinateMath.ResolveProjectedEN(point.X, point.Y);
+                var (lon, lat) = RouteCoordinateMath.GkToWgs84(en.E, en.N, meridian);
+                return new AccessPoint(lon, lat);
+            }).ToArray();
+            return [[ring]];
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
+            or ArgumentException or System.Xml.XmlException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // The outline is optional. An unreadable boundary must not hide or change a saved route.
+            return [];
+        }
+    }
+
     private IReadOnlyList<(double Lon, double Lat)> GetCurrentRouteWorkareaLonLat() => GetRouteWorkareaLonLat(_routePlan);
 
     private IReadOnlyList<(double Lon, double Lat)> GetRouteWorkareaLonLat(RoutePlanResult? fallback)
@@ -3170,6 +3203,8 @@ public sealed partial class MainForm
                             s.Points,
                             _routePlan.Mode,
                             _routePlan.CentralMeridian);
+                    var access = accessRows?[i];
+                    double limitKm = _routePlan.Options.MaxSortieKm;
                     return new RouteSortieViewRow
                     {
                         Index = i + 1,
@@ -3191,17 +3226,12 @@ public sealed partial class MainForm
                             s.Points.Count,
                         LengthKm =
                             len / 1000.0,
-                        SiteName = accessRows?[i].SiteName ?? "",
-                        OutboundKm = accessRows?[i].OutboundM / 1000,
-                        ReturnKm = accessRows?[i].ReturnM / 1000,
-                        TotalKm = accessRows?[i].TotalM / 1000,
-                        Status =
-                            LaunchSitePlanning.Enabled && accessRows?[i].Status is "OK" or "OVER_LIMIT" ? accessRows![i].Status :
-                            len >
-                            _routePlan.Options.MaxSortieKm *
-                            1000.0
-                                ? "OVER_LIMIT"
-                                : "OK",
+                        SiteName = access?.SiteName ?? "",
+                        OutboundKm = access?.OutboundM / 1000,
+                        ReturnKm = access?.ReturnM / 1000,
+                        TotalKm = access?.TotalM / 1000,
+                        LimitKm = limitKm,
+                        Status = (access?.TotalM ?? len) > limitKm * 1000 ? "OVER_LIMIT" : "OK",
                         EditState =
                             GetRouteSortieEditState(
                                 s)
@@ -4442,4 +4472,28 @@ internal sealed class RouteSortieViewRow
     public double LengthKm { get; set; }
     public string Status { get; set; } = "";
     public string EditState { get; set; } = "";
+
+    [System.ComponentModel.Browsable(false)]
+    public double LimitKm { get; init; }
+
+    [System.ComponentModel.Browsable(false)]
+    public bool IsOverLimit => Status == "OVER_LIMIT";
+
+    [System.ComponentModel.Browsable(false)]
+    public double AssessedKm => TotalKm ?? LengthKm;
+
+    [System.ComponentModel.Browsable(false)]
+    public string LimitDisplay
+    {
+        get
+        {
+            if (!IsOverLimit) return "限内";
+            double excess = AssessedKm - LimitKm;
+            return excess < .01 ? "超限 < 0.01 km" : $"超限 {excess:0.00} km";
+        }
+    }
+
+    [System.ComponentModel.Browsable(false)]
+    public string LimitDetails =>
+        $"{(TotalKm.HasValue ? "完整航程" : "作业航程")} {AssessedKm:0.00} km · 上限 {LimitKm:0.##} km";
 }

@@ -42,25 +42,25 @@ internal sealed class RouteAdvancedSettingsDialog : Form
         MinimumSize = new Size(600, 450);
         BackColor = UiTheme.Workspace;
 
+        var body = new Panel { AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 3,
-            Padding = new Padding(14),
+            RowCount = 2,
             Margin = Padding.Empty,
             BackColor = UiTheme.Workspace
         };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        root.Controls.Add(
-            UiComponents.HelpLabel(
+        var note = UiComponents.HelpLabel(
             "常用作业通常无需修改这些设置。分区起始侧与起始方向控制航线遍历顺序，测线飞行方向单独控制。" +
-                "蛇形返航外扩：待修改（已冻结；补充可通行道路计算方法后启用），当前不会为了凑偶数向测区外增加测线。"),
-            0,
-            0);
+                "蛇形返航外扩：待修改（已冻结；补充可通行道路计算方法后启用），当前不会为了凑偶数向测区外增加测线。");
+        root.Controls.Add(note, 0, 0);
 
         _takeoffAnchorMode.DropDownStyle = ComboBoxStyle.DropDownList;
         _takeoffAnchorMode.Items.AddRange(["自动（兼容旧规则）", "外边界侧", "切割线优先", "自定义点"]);
@@ -282,12 +282,9 @@ internal sealed class RouteAdvancedSettingsDialog : Form
 
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
-        root.Controls.Add(
-            buttons,
-            0,
-            2);
-
-        Controls.Add(root);
+        body.Controls.Add(root);
+        UiComponents.SetDialogContent(this, body, buttons, new Padding(14));
+        UiComponents.WrapDialogText(body, note);
         AcceptButton = ok;
         CancelButton = cancel;
 
@@ -301,7 +298,6 @@ internal sealed class RouteAdvancedSettingsDialog : Form
                 maximum: new Size(860, 760));
 
         UiTheme.Apply(this);
-        UiLayout.FitFormToWorkingArea(this);
     }
 
     internal RouteAdvancedSettingsState GetSettings() =>
@@ -361,19 +357,17 @@ internal sealed class RouteAdvancedSettingsDialog : Form
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
-                ColumnCount = 2,
-                RowCount = 1,
+                ColumnCount = 1,
+                RowCount = 2,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
         value.ColumnStyles.Add(
             new ColumnStyle(
-                SizeType.Absolute,
-                250));
-        value.ColumnStyles.Add(
-            new ColumnStyle(
                 SizeType.Percent,
                 100));
+        value.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        value.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         control.Dock =
             DockStyle.Fill;
@@ -387,14 +381,13 @@ internal sealed class RouteAdvancedSettingsDialog : Form
         Label helpLabel =
             UiComponents.HelpLabel(
                 help);
-        helpLabel.Dock =
-            DockStyle.Fill;
         helpLabel.Margin =
-            new Padding(0, 6, 0, 0);
+            new Padding(0, 0, 0, 8);
         value.Controls.Add(
             helpLabel,
-            1,
-            0);
+            0,
+            1);
+        UiComponents.WrapDialogText(value, helpLabel);
 
         table.Controls.Add(
             left,

@@ -36,7 +36,7 @@ internal sealed class ProjectReportProfileDialog : Form
             if (kind == EquipmentCatalogService.MagnetometerSensorCategory) AddOptions("probe", [device.Model]);
         }
         AddOptions("signature", ["编写人","项目负责人","单位负责人"]);
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new SectionTabs { Dock = DockStyle.Fill };
         foreach (var section in ProjectReportProfile.Sections)
         {
             var page = new TabPage(section.Name);

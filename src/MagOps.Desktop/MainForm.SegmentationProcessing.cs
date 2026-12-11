@@ -20,6 +20,9 @@ public sealed partial class MainForm
     private readonly List<Control> _rawProcessingActions = [];
     private Button? _processingCsvExport;
     private Button? _processingLoadRaw;
+    private Button? _processingImportRaw;
+    private Button? _processingChooseRawFiles;
+    private Button? _processingSelectRawFolder;
     private Button? _processingRawExport;
     private readonly CheckBox _processingShowOutputs = new()
     {
@@ -53,6 +56,21 @@ public sealed partial class MainForm
         _processingSourceActions = actions;
         _processingLoadRaw = Button("载入原始数据核验", (_, _) => RunUi("载入分线核验", BeginProcessingReview), UiButtonRole.Primary);
         actions.Controls.Add(_processingLoadRaw);
+        _processingImportRaw = Button("导入原始资料…", (_, _) => RunUi("导入外业数据并载入核验", () =>
+        {
+            if (ImportFieldDataFilesCore(null)) BeginProcessingReview();
+        }), UiButtonRole.Primary);
+        _processingSelectRawFolder = Button("选择已有外业目录…", (_, _) => RunUi("选择外业目录并载入核验", () =>
+        {
+            if (SelectFieldDataFolder()) BeginProcessingReview();
+        }));
+        actions.Controls.Add(_processingImportRaw);
+        actions.Controls.Add(_processingSelectRawFolder);
+        _processingChooseRawFiles = Button("选择具体文件…", (_, _) => RunUi("导入外业数据并载入核验", () =>
+        {
+            if (ImportFieldDataFilesCore(null, selectFiles: true)) BeginProcessingReview();
+        }));
+        actions.Controls.Add(_processingChooseRawFiles);
         actions.Controls.Add(Button("从中间 CSV 分线…", (_, _) => RunUi("中间 CSV 空间分线", BeginIntermediateCsvReview)));
         var dataTools = new ContextMenuStrip();
         dataTools.Items.Add("扫描 / 核对数据", null, (_, _) => RunUiBusy("核对数据",
@@ -167,12 +185,29 @@ public sealed partial class MainForm
     {
         bool spatial = _processingCsvInput is not null;
         bool reviewing = _processingReview is not null;
-        if (_processingLoadRaw is not null)
-            UiComponents.SetButtonRole(_processingLoadRaw, reviewing ? UiButtonRole.Neutral : UiButtonRole.Primary);
-        if (_processingRawExport is not null)
-            UiComponents.SetButtonRole(_processingRawExport, reviewing ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        bool hasWorkarea = IsProjectInitialized() && !string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath);
+        string directory = hasWorkarea ? ProcessingRawDirectory() : "";
+        var analysis = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis;
+        bool hasDirectory = Directory.Exists(directory);
+        bool usableTrack = analysis is not null && HasProcessingTrack(analysis);
+        bool recoverSource = hasWorkarea && !reviewing && !usableTrack && (!hasDirectory || analysis is not null);
         foreach (var action in _rawProcessingActions)
         { action.Enabled = !spatial; action.Visible = !spatial; }
+        if (_processingLoadRaw is not null)
+        {
+            _processingLoadRaw.Enabled = hasWorkarea && (hasDirectory || usableTrack);
+            UiComponents.SetButtonRole(_processingLoadRaw, reviewing ? UiButtonRole.Neutral : UiButtonRole.Primary);
+        }
+        if (_processingImportRaw is not null) _processingImportRaw.Visible = recoverSource;
+        if (_processingSelectRawFolder is not null) _processingSelectRawFolder.Visible = recoverSource;
+        if (_processingChooseRawFiles is not null)
+            _processingChooseRawFiles.Visible = hasWorkarea && !spatial && _fieldIntakeIssue.Length > 0;
+        bool hasValidBase = _fieldMagDataAnalysis?.BaseSamples.Any(DiurnalBaseValidityGate.IsEligible) == true;
+        if (_processingRawExport is not null)
+        {
+            _processingRawExport.Enabled = !spatial && hasWorkarea && usableTrack && hasValidBase;
+            UiComponents.SetButtonRole(_processingRawExport, reviewing ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        }
         if (_processingCsvExport is not null)
         { _processingCsvExport.Visible = spatial; _processingCsvExport.Enabled = spatial; }
         _fieldProcessingT0Nt.Enabled = !spatial && _fieldProcessingT0Mode.SelectedIndex == 2;
@@ -182,6 +217,16 @@ public sealed partial class MainForm
                 ? $"上次扫描 · 机载 {summary.UavRecordCount:N0} 点 · 日变站 {summary.BaseRecordCount:N0} 点" +
                     (_fieldCacheRestore is not null ? " · 正在恢复数据" : "")
                 : "尚未载入数据 · 可核验工区原始数据，或选用已有分线 CSV。";
+        if (!hasWorkarea)
+            rawSource = "请先打开项目并选择工区。";
+        else if (!spatial && _fieldIntakeIssue.Length > 0)
+            rawSource = _fieldIntakeIssue.Replace("\r\n", " · ");
+        else if (!hasDirectory && !usableTrack)
+            rawSource = $"外业目录不存在 · {directory}。请导入原始资料或选择已有目录。";
+        else if (analysis is not null && !usableTrack)
+            rawSource = $"目录内没有可用于核验的机载轨迹 · {directory}。";
+        else if (usableTrack && !hasValidBase)
+            rawSource += " · 可核验航段，正式日变须补充合格基站数据";
         string source = _processingCsvInput is { } input
             ? $"{Path.GetFileName(input.Path)} · {input.Analysis.UavSamples.Count:N0} 个有效点"
             : rawSource;
@@ -195,7 +240,8 @@ public sealed partial class MainForm
             : $"{step} · {state} · {source}{date}";
         string detail = _processingCsvInput is { } csv
             ? csv.Path + Environment.NewLine + "按空间和时间筛选，保留原字段。"
-            : "日变使用当前数据复核，处理范围取已纳入航段。";
+            : directory.Length == 0 ? "先选择项目与工区。"
+                : directory + Environment.NewLine + "日变使用当前数据复核，处理范围取已纳入航段。";
         _toolTip.SetToolTip(_processingContextStatus, _processingContextStatus.Text + Environment.NewLine + detail);
     }
 
@@ -223,19 +269,44 @@ public sealed partial class MainForm
 
     private void BeginProcessingReview() => BeginProcessingReviewCore(false);
 
+    private string ProcessingRawDirectory() => string.IsNullOrWhiteSpace(_fieldDataFolderFullPath)
+        ? ResolveDefaultFieldDataDirectory()
+        : _fieldDataFolderFullPath;
+
+    private static bool HasProcessingTrack(FieldMagFolderAnalysis analysis) =>
+        analysis.UavSamples.Any(sample => sample.Longitude.HasValue && sample.Latitude.HasValue);
+
     private void BeginProcessingReviewCore(bool demFirst)
     {
-        EnsureInitialized();
+        if (!IsProjectInitialized() || string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath))
+        {
+            UpdateProcessingContextStatus();
+            return;
+        }
         if (ProcessingReviewIsCurrent()) { _processingReview!.ActivateReviewWorkspace(); return; }
         if (_processingReview?.HasUnsavedWorkspaceReview == true &&
             !ConfirmContextSwitch("更新分线核验")) return;
         if (_fieldMagDataAnalysis is null)
         {
-            EnsureDefaultFieldDataFolder();
-            AnalyzeFieldDataFolder(force: true, quietMissing: false);
+            string directory = ProcessingRawDirectory();
+            if (!Directory.Exists(directory))
+            {
+                UpdateProcessingContextStatus();
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_fieldDataFolderFullPath)) SetFieldDataFolderPath(directory);
+            if (!AnalyzeFieldDataFolder(force: true, quietMissing: true))
+            {
+                UpdateProcessingContextStatus();
+                return;
+            }
         }
-        var analysis = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis ??
-            throw new InvalidOperationException("请先扫描当前工区数据。");
+        var analysis = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis;
+        if (analysis is null || !HasProcessingTrack(analysis))
+        {
+            UpdateProcessingContextStatus();
+            return;
+        }
         if (ProcessingReviewIsCurrent()) { _processingReview!.ActivateReviewWorkspace(); return; }
         string output = EnsureManagedOutputDirectory("processing_diurnal", "分线与处理");
         var route = ResolveFieldOperationsRouteSnapshot();

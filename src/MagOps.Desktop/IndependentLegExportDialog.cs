@@ -28,7 +28,7 @@ internal sealed class IndependentLegExportDialog : Form
             grid.Rows[row].Tag = l;
         }
         root.Controls.Add(grid, 0, 1);
-        var map = new TrackMapPanel { Dock = DockStyle.Fill }; root.Controls.Add(map, 0, 2);
+        var map = new TrackMapPanel { Dock = DockStyle.Fill }; root.Controls.Add(map.CreatePreviewFrame("所选实飞段"), 0, 2);
         grid.SelectionChanged += (_, _) =>
         {
             var selected = grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<FlightLeg>().ToArray();

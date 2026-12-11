@@ -134,9 +134,9 @@ internal sealed partial class QualityCheckWorkspaceControl
         _kmlCandidateActions.AddRange(actions.Controls.Cast<Control>());
         actions.Controls.Add(UiComponents.Button("适应范围", (_, _) => _offsetPreview.Fit()));
         layout.Controls.Add(actions, 0, 0); layout.Controls.Add(_offsetCandidates, 0, 1);
-        layout.Controls.Add(_offsetPreviewNote, 0, 2); layout.Controls.Add(_offsetPreview, 0, 3);
+        layout.Controls.Add(_offsetPreviewNote, 0, 2); layout.Controls.Add(new PreviewMapFrame("偏航距空间预览", _offsetPreview, _offsetPreview.Legend), 0, 3);
         layout.SizeChanged += (_, _) => _offsetPreviewNote.MaximumSize = new Size(Math.Max(120, layout.ClientSize.Width - 8), 0);
-        _offsetPreviewNote.Text = "在“输入与字段”选择对应行，或在上方选择候选。蓝色：实测点；绿色：参考线；橙色：端外；红色：未计算。拖动平移，滚轮缩放。";
+        _offsetPreviewNote.Text = "在“输入与字段”选择对应行，或在上方选择候选。";
         _offsetCandidates.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _offsetCandidates.MultiSelect = true;
         _offsetCandidates.SelectionChanged += (_, _) =>
@@ -296,7 +296,7 @@ internal sealed partial class QualityCheckWorkspaceControl
                 if (reference is not null) design.AddRange(reference.Vertices.Select(v => new QualityOffsetPreview.Point(v.Longitude, v.Latitude, "")));
             }
             _offsetPreview.SetData(points.ToArray(), design.ToArray());
-            _offsetPreviewNote.Text = $"{identity} → {placemark}；范围内{matched}条，有效坐标{points.Count}条，无效坐标{matched - points.Count}条。蓝：实测点，绿：当前参考线，橙：端外，红：未计算。显示数量见图内；缩放后按可见范围重采样，统计保留全部。拖动/滚轮缩放。" + error;
+            _offsetPreviewNote.Text = $"{identity} → {placemark}；范围内{matched}条，有效坐标{points.Count}条，无效坐标{matched - points.Count}条。缩放后按画面范围抽样显示，统计使用全部数据。" + error;
         }
         finally { _refreshingOffset = false; }
     }

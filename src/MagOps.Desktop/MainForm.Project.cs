@@ -994,17 +994,18 @@ internal static class GridHeaders
     public static void Apply(
         DataGridView grid,
         IReadOnlyDictionary<string, string> names,
-        IEnumerable<string>? hidden = null)
+        IEnumerable<string>? hidden = null,
+        IReadOnlyCollection<string>? rightAligned = null)
     {
         foreach (DataGridViewColumn column in grid.Columns)
         {
             if (names.TryGetValue(column.DataPropertyName, out string? title))
                 column.HeaderText = title;
-            if (column.ValueType is { } valueType &&
-                Type.GetTypeCode(Nullable.GetUnderlyingType(valueType) ?? valueType) is
-                    TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or
-                    TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Single or TypeCode.Double or TypeCode.Decimal)
+            if (UiTheme.IsNumericColumn(column) || rightAligned?.Contains(column.DataPropertyName) == true)
                 column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            var alignment = column.InheritedStyle?.Alignment ?? DataGridViewContentAlignment.NotSet;
+            column.HeaderCell.Style.Alignment = alignment == DataGridViewContentAlignment.NotSet
+                ? DataGridViewContentAlignment.MiddleLeft : alignment;
         }
 
         if (hidden is not null)
@@ -1018,6 +1019,40 @@ internal static class GridHeaders
 
         grid.CellFormatting -= LocalizeCell;
         grid.CellFormatting += LocalizeCell;
+    }
+
+    internal static void UseFlushRightNumericHeaders(DataGridView grid) => grid.CellPainting += PaintNumericHeader;
+
+    // The native header reserves space at the trailing edge for sorting, even
+    // without a glyph. Move the glyph to the leading edge so digits and labels align.
+    private static void PaintNumericHeader(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (sender is not DataGridView grid || e.Graphics is null || e.RowIndex != -1 ||
+            e.ColumnIndex < 0 || e.CellStyle?.Alignment != DataGridViewContentAlignment.MiddleRight ||
+            SystemInformation.HighContrast)
+            return;
+
+        e.Paint(e.ClipBounds, e.PaintParts & ~DataGridViewPaintParts.ContentForeground);
+        int inset = grid.LogicalToDeviceUnits(4);
+        var bounds = Rectangle.Inflate(e.CellBounds, -inset, 0);
+        var glyph = grid.Columns[e.ColumnIndex].HeaderCell.SortGlyphDirection;
+        if (glyph != SortOrder.None)
+        {
+            int center = bounds.Left + inset;
+            int mid = bounds.Top + bounds.Height / 2;
+            using var pen = new Pen(e.CellStyle.ForeColor);
+            int tip = glyph == SortOrder.Ascending ? mid - inset / 2 : mid + inset / 2;
+            int tail = 2 * mid - tip;
+            e.Graphics.DrawLines(pen, [new Point(center - inset / 2, tail), new Point(center, tip), new Point(center + inset / 2, tail)]);
+            bounds.X += inset * 2;
+            bounds.Width -= inset * 2;
+        }
+        if (bounds.Width > 0)
+            TextRenderer.DrawText(e.Graphics, Convert.ToString(e.FormattedValue), e.CellStyle.Font ?? grid.Font,
+                bounds, e.CellStyle.ForeColor,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        e.Handled = true;
     }
 
     private static void LocalizeCell(object? sender, DataGridViewCellFormattingEventArgs e)
@@ -1059,4 +1094,3 @@ internal static class GridHeaders
         }
     }
 }
-

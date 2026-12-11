@@ -19,7 +19,8 @@ public static class ProjectPaths
         return !File.Exists(current) && File.Exists(legacy) ? legacy : current;
     }
 
-    public static bool HasProject(string root) => File.Exists(ExistingProject(root));
+    public static bool HasProject(string? root) =>
+        !string.IsNullOrWhiteSpace(root) && File.Exists(ExistingProject(root));
 
     public static string EnsureProjectFile(string root)
     {

@@ -56,16 +56,18 @@ internal sealed class ConcaveLineRepairDialog : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
             Padding = new Padding(12),
             Margin = Padding.Empty
         };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        shell.Controls.Add(new Label
+        var intro = new Label
         {
             Text =
                 $"当前工作工区：{workareaLabel}\r\n" +
@@ -75,14 +77,15 @@ internal sealed class ConcaveLineRepairDialog : Form
                 "每条断线独立选择‘连接为一条’或‘按断段分割’，同一工区、同一文件允许两种处理同时存在。" +
                 " 来自 KML 自动生成的首次规则默认使用安全分割；临时版改为连接后需再次确认，可跨过凹口；跨界部分须单独核查，不代表有效覆盖。",
             AutoSize = true,
-            MaximumSize = new Size(1200, 0),
             Padding = new Padding(2, 2, 2, 8)
-        }, 0, 0);
+        };
+        shell.Controls.Add(intro, 0, 0);
 
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             Margin = Padding.Empty,
             Padding = new Padding(0, 0, 0, 7)
@@ -99,17 +102,7 @@ internal sealed class ConcaveLineRepairDialog : Form
         ConfigureGrid();
         shell.Controls.Add(_grid, 0, 2);
 
-        var bottom = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0, 8, 0, 0)
-        };
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bottom.Controls.Add(new Label
+        var note = new Label
         {
             Text =
                 "连接：保留该设计线所有断段中距离最远的两个外侧端点；本临时版允许已确认的直线跨越凹口，确认记录绑定端点及文件内容；修改端点后须重新确认。" +
@@ -118,14 +111,16 @@ internal sealed class ConcaveLineRepairDialog : Form
                 Environment.NewLine +
                 "生成航线时会把第 2、3…侧断段分别放入独立安全分支，并在分支之间结束架次，避免蛇形连接重新跨越凹口。",
             AutoSize = true,
-            MaximumSize = new Size(890, 0),
             ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 5, 12, 0)
-        }, 0, 0);
+            Margin = new Padding(0, 8, 0, 4)
+        };
+        shell.Controls.Add(note, 0, 3);
 
         var confirm = new FlowLayoutPanel
         {
+            Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             AutoScroll = false,
             FlowDirection = FlowDirection.RightToLeft,
@@ -142,12 +137,14 @@ internal sealed class ConcaveLineRepairDialog : Form
             NativeWpf.NativeSpatialDialog.Complete(this, DialogResult.Cancel);
         });
         cancel.MinimumSize = new Size(88, 36);
+        UiComponents.SetButtonRole(ok, UiButtonRole.Primary);
+        UiComponents.SetButtonRole(cancel, UiButtonRole.Subtle);
         confirm.Controls.Add(ok);
         confirm.Controls.Add(cancel);
-        bottom.Controls.Add(confirm, 1, 0);
-        shell.Controls.Add(bottom, 0, 3);
+        shell.Controls.Add(confirm, 0, 4);
 
         Controls.Add(shell);
+        UiComponents.WrapDialogText(shell, intro, note);
         AcceptButton = ok;
         CancelButton = cancel;
 

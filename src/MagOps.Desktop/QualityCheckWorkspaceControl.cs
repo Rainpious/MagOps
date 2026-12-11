@@ -295,7 +295,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
             action.AccessibleDescription = input;
             action.Margin = Padding.Empty;
             options.Controls.Add(action);
-            var card = UiComponents.WorkspaceSection(title, options);
+            var card = UiComponents.WorkspaceSection(title, options, independentCard: true);
             AttachDrop(card, import, accepts);
             return card;
         }

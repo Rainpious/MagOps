@@ -17,6 +17,7 @@ internal static class FeatureIds
     public const string DataOrganization = "processing.data-organization";
     public const string ReportCompilation = "results.report";
     public const string QualityChecks = "results.quality-checks";
+    public const string SoftwareInformation = "help.software-information";
 }
 
 internal static class NavigationGroupIds
@@ -28,6 +29,7 @@ internal static class NavigationGroupIds
     public const string Processing = "processing";
     public const string Results = "results";
     public const string Tools = "tools";
+    public const string Help = "help";
 }
 
 internal sealed record NavigationGroupDefinition(
@@ -54,7 +56,8 @@ internal static class NavigationModel
         new(NavigationGroupIds.Field, "外业", 40),
         new(NavigationGroupIds.Processing, "数据处理", 50),
         new(NavigationGroupIds.Results, "成果", 60),
-        new(NavigationGroupIds.Tools, "工具", 70)
+        new(NavigationGroupIds.Tools, "工具", 70),
+        new(NavigationGroupIds.Help, "帮助", 80)
     ];
 
     public static IReadOnlyList<NavigationFeatureDefinition> Current { get; } =
@@ -69,6 +72,7 @@ internal static class NavigationModel
         new(FeatureIds.QualityChecks, NavigationGroupIds.Results, "成果", "质量验算", 65),
         new(FeatureIds.OasisProcessing, NavigationGroupIds.Results, "成果", "Oasis成图", 70),
         new(FeatureIds.ReportCompilation, NavigationGroupIds.Results, "成果", "报告编写", 75),
+        new(FeatureIds.SoftwareInformation, NavigationGroupIds.Help, "帮助", "软件信息", 90),
         // Restore these definitions together with their MainForm registrations if approved.
         // new(FeatureIds.ExcelProcessing, NavigationGroupIds.Processing, "数据处理", "Excel处理", 60, Frozen: true),
         // new(FeatureIds.AnalysisTools, NavigationGroupIds.Tools, "工具", "分析工具", 80, Experimental: true, Frozen: true),

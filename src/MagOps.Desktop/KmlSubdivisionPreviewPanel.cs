@@ -1,3 +1,4 @@
+using static MagOps.Desktop.PreviewMapStyle;
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MagOps.Core.SurveyPlanning;
@@ -61,7 +62,7 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
         SetStyle(ControlStyles.Selectable, true);
         _navigation = new PreviewNavigation(this);
         DoubleBuffered = true;
-        BackColor = SystemColors.Window;
+        BackColor = Background;
         BorderStyle = BorderStyle.FixedSingle;
         Cursor = Cursors.Cross;
         Resize += (_, _) => Invalidate();
@@ -133,6 +134,14 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
         Invalidate();
     }
 
+    internal IEnumerable<PreviewLegendItem> Legend()
+    {
+        if (MotherPlan is null) yield break;
+        yield return PreviewMapFrame.MapLayer(MapInk.Boundary);
+        if (MotherPlan.Lines.Count > 0) yield return PreviewMapFrame.MapLayer(MapInk.Covered, "正式测线");
+        if (_surveyTracks.Count > 0) yield return PreviewMapFrame.MapLayer(MapInk.Group, "踏勘轨迹参考");
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -153,12 +162,16 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
             return;
 
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        float unit = DeviceDpi / 96f;
+        var reference = MotherPlan.Boundary[0];
+        var origin = screen(new SurveyBoundaryPoint(0, 0));
+        double pixelsPerMetre = (screen(new SurveyBoundaryPoint(reference.X + 1000, reference.Y)).X - screen(reference).X) / 1000d;
 
         PointF[] polygon = MotherPlan.Boundary
             .Select(screen)
             .ToArray();
-        using (var boundaryPen = new Pen(SystemColors.ControlDarkDark, 2f))
-        using (var boundaryBrush = new SolidBrush(SystemColors.ControlLightLight))
+        using (var boundaryPen = MapPen(MapInk.Boundary, unit))
+        using (var boundaryBrush = new SolidBrush(AreaFill))
         {
             if (polygon.Length >= 3)
                 e.Graphics.FillPolygon(boundaryBrush, polygon);
@@ -166,9 +179,9 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
                 e.Graphics.DrawPolygon(boundaryPen, polygon);
         }
 
-        using (var surveyPen = new Pen(SystemColors.ControlDark, 1f))
+        DrawGrid(e.Graphics, ClientRectangle, pixelsPerMetre, unit, origin);
+        using (var surveyPen = MapPen(MapInk.Covered, unit))
         {
-            surveyPen.DashStyle = DashStyle.Dot;
             foreach (SurveyPlannedLine line in MotherPlan.Lines)
             foreach (SurveyLineSegment segment in line.Segments)
                 e.Graphics.DrawLine(surveyPen, screen(segment.Start), screen(segment.End));
@@ -208,11 +221,10 @@ internal sealed class KmlSubdivisionPreviewPanel : Panel
             }
         }
 
-        using (var trackPen = new Pen(Color.DarkCyan, 2.5f))
+        using (var trackPen = MapPen(MapInk.Group, unit))
             foreach (var segment in _surveyTracks)
                 if (segment.Count >= 2) e.Graphics.DrawLines(trackPen, segment.Select(screen).ToArray());
-        if (_surveyTracks.Count > 0)
-            TextRenderer.DrawText(e.Graphics, "青色：踏勘轨迹参考", Font, new Point(8, 27), Color.DarkCyan);
+        DrawMapReferences(e.Graphics, ClientSize, Font, unit, pixelsPerMetre);
 
         for (int i = 0; i < _cuts.Count; i++)
             DrawCut(e.Graphics, screen, _cuts[i], i == _selectedCutIndex, i + 1);

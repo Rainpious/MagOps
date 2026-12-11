@@ -40,7 +40,7 @@ internal static class PromptDialog
         var host = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = false,
+            AutoScroll = true,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
@@ -53,7 +53,7 @@ internal static class PromptDialog
             Padding = new Padding(12),
             Margin = Padding.Empty,
             ColumnCount = 2,
-            RowCount = items.Count + 1 + (string.IsNullOrWhiteSpace(note) ? 0 : 1)
+            RowCount = items.Count + (string.IsNullOrWhiteSpace(note) ? 0 : 1)
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -112,11 +112,7 @@ internal static class PromptDialog
                     Margin = new Padding(0, 3, 0, 3)
                 };
                 if (field.Multiline)
-                {
                     textBox.MinimumSize = new Size(0, 68);
-                    textBox.TextChanged += (_, _) =>
-                        BeginInvokeSafe(form, FitToContent);
-                }
 
                 control = textBox;
             }
@@ -172,14 +168,13 @@ internal static class PromptDialog
         };
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, row);
-        layout.SetColumnSpan(buttons, 2);
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
         host.Controls.Add(layout);
-        form.Controls.Add(host);
+        var shellPadding = new Padding(0, 0, 12, 8);
+        UiComponents.SetDialogContent(form, host, buttons, shellPadding);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
+        foreach (TextBox editor in controls.Values.OfType<TextBox>().Where(editor => editor.Multiline))
+            editor.TextChanged += (_, _) => BeginInvokeSafe(form, FitToContent);
 
         void FitToContent()
         {
@@ -193,14 +188,14 @@ internal static class PromptDialog
                 440,
                 Math.Max(440, area.Width - 80));
 
-            layout.MinimumSize = new Size(clientWidth, 0);
-            layout.MaximumSize = new Size(clientWidth, 0);
+            int bodyWidth = clientWidth - shellPadding.Horizontal;
             if (noteLabel is not null)
-                noteLabel.MaximumSize = new Size(Math.Max(300, clientWidth - 30), 0);
+                noteLabel.MaximumSize = new Size(Math.Max(1, bodyWidth - layout.Padding.Horizontal -
+                    SystemInformation.VerticalScrollBarWidth - noteLabel.Margin.Horizontal), 0);
 
             int editorWidth = Math.Max(
                 220,
-                clientWidth - 130 - layout.Padding.Horizontal - 24);
+                bodyWidth - 130 - layout.Padding.Horizontal - 24);
             foreach (TextBox textBox in controls.Values.OfType<TextBox>().Where(x => x.Multiline))
             {
                 Size measured = TextRenderer.MeasureText(
@@ -218,18 +213,16 @@ internal static class PromptDialog
             UiLayout.Normalize(form);
             layout.PerformLayout();
 
-            Size preferred = layout.GetPreferredSize(new Size(clientWidth, 0));
-            int requiredHeight = preferred.Height + 4;
+            Size preferred = layout.GetPreferredSize(new Size(bodyWidth, 0));
+            int footerHeight = buttons.GetPreferredSize(new Size(bodyWidth, 0)).Height + buttons.Margin.Vertical;
+            int requiredHeight = preferred.Height + footerHeight + shellPadding.Vertical;
             int maxClientHeight = Math.Max(260, area.Height - 100);
             bool needsScroll = requiredHeight > maxClientHeight;
 
-            host.AutoScroll = needsScroll;
             form.ClientSize = new Size(
                 clientWidth,
                 Math.Min(requiredHeight, maxClientHeight));
 
-            // Only genuinely long forms get a scrollbar. Small prompts fit their
-            // actual content, avoiding clipped half-height buttons and empty space.
             if (!needsScroll)
                 host.AutoScrollPosition = Point.Empty;
         }
@@ -309,7 +302,7 @@ internal sealed class EquipmentChecklistForm : Form
 
     private readonly TableLayoutPanel _requiredPanel = new();
     private readonly TableLayoutPanel _optionalPanel = new();
-    private readonly TabControl _itemTabs = new();
+    private readonly TabControl _itemTabs = new SectionTabs();
     private readonly FlowLayoutPanel _testCards = new();
     private readonly Label _templateValue = new();
     private readonly Label _requiredValue = new();
@@ -365,7 +358,7 @@ internal sealed class EquipmentChecklistForm : Form
 
         Text = $"设备清点 / 测试 - {_view.Equipment.Model} {_view.Equipment.EquipmentId}";
         Size = new Size(1240, 800);
-        MinimumSize = new Size(820, 470);
+        MinimumSize = new Size(820, 530);
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         KeyPreview = true;
@@ -375,11 +368,13 @@ internal sealed class EquipmentChecklistForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(12),
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Margin = Padding.Empty
         };
+        outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var header = new GroupBox
@@ -416,7 +411,7 @@ internal sealed class EquipmentChecklistForm : Form
 
         var ruleNote = new Label
         {
-            Text = "清点与设备测试集中在同一窗口：必备项决定清点放行，可选项记录现场完整性；设备测试按设备实际功能生成。所有修改在保存/关闭时写入项目记录。",
+            Text = "必备项决定放行，可选项记录现场情况。关闭时保存清点和测试。",
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
             Margin = new Padding(3, 6, 3, 0)
@@ -426,6 +421,7 @@ internal sealed class EquipmentChecklistForm : Form
 
         header.Controls.Add(headerGrid);
         outer.Controls.Add(header, 0, 0);
+        UiComponents.WrapDialogText(headerGrid, ruleNote);
 
         _itemTabs.Dock = DockStyle.Fill;
         _itemTabs.Multiline = false;
@@ -457,39 +453,22 @@ internal sealed class EquipmentChecklistForm : Form
         };
         outer.Controls.Add(_itemTabs, 0, 1);
 
-        var bottomBar = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 1,
-            RowCount = 2,
-            Margin = new Padding(0, 6, 0, 0),
-            Padding = Padding.Empty
-        };
-        bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bottomBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        bottomBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
         var utilityButtons = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            AutoScroll = false,
-            FlowDirection = FlowDirection.LeftToRight,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
+            Margin = new Padding(0, 6, 0, 0)
         };
 
         var navigationButtons = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            AutoScroll = false,
-            FlowDirection = FlowDirection.LeftToRight,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
+            Margin = Padding.Empty
         };
 
         _previousButton.Text = "上一步  Alt+P";
@@ -531,9 +510,8 @@ internal sealed class EquipmentChecklistForm : Form
         navigationButtons.Controls.Add(_markNextButton);
         navigationButtons.Controls.Add(_nextButton);
 
-        bottomBar.Controls.Add(utilityButtons, 0, 0);
-        bottomBar.Controls.Add(navigationButtons, 0, 1);
-        outer.Controls.Add(bottomBar, 0, 2);
+        outer.Controls.Add(utilityButtons, 0, 2);
+        outer.Controls.Add(navigationButtons, 0, 3);
 
         Controls.Add(outer);
 
@@ -1069,20 +1047,21 @@ internal sealed class EquipmentChecklistForm : Form
                 "清点内容"
             ];
 
+            int headerHeight = 0;
             for (int col = 0; col < headers.Length; col++)
             {
-                panel.Controls.Add(new Label
+                var heading = new Label
                 {
                     Text = headers[col],
-                    AutoSize = false,
                     Dock = DockStyle.Fill,
-                    Height = 30,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Font = new Font(Font ?? SystemFonts.DefaultFont, FontStyle.Bold),
                     Padding = new Padding(4)
-                }, col, 0);
+                };
+                panel.Controls.Add(heading, col, 0);
+                headerHeight = Math.Max(headerHeight, heading.PreferredHeight + heading.Margin.Vertical);
             }
-            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, headerHeight));
 
             if (items.Count == 0)
             {
@@ -1113,7 +1092,6 @@ internal sealed class EquipmentChecklistForm : Form
                     Text = sectionGroup.Key,
                     AutoSize = false,
                     Dock = DockStyle.Fill,
-                    Height = 34,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Font = new Font(Font ?? SystemFonts.DefaultFont, FontStyle.Bold),
                     BackColor = SystemColors.ControlLight,
@@ -1122,7 +1100,7 @@ internal sealed class EquipmentChecklistForm : Form
                 };
                 panel.Controls.Add(section, 0, sectionRow);
                 panel.SetColumnSpan(section, 5);
-                panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+                panel.RowStyles.Add(new RowStyle(SizeType.Absolute, section.PreferredHeight + section.Margin.Vertical));
 
                 foreach (var itemView in sectionGroup)
                 {
@@ -1702,13 +1680,11 @@ internal sealed class EquipmentChecklistForm : Form
         _nextButton.MinimumSize = new Size(
             saveMode ? 118 : 132,
             36);
-        UiComponents.SetButtonRole(_nextButton, UiButtonRole.Primary);
-        UiTheme.ApplyButton(
-            _previousButton,
-            UiComponents.GetButtonRole(_previousButton));
-        UiTheme.ApplyButton(
-            _nextButton,
-            UiComponents.GetButtonRole(_nextButton));
+        bool emphasizeNext = saveMode || !_markNextButton.Enabled;
+        UiComponents.SetButtonRole(_nextButton, emphasizeNext ? UiButtonRole.Primary : UiButtonRole.Neutral);
+        UiComponents.SetButtonRole(_markNextButton, emphasizeNext ? UiButtonRole.Neutral : UiButtonRole.Primary);
+        _nextButton.AccessibleName = _nextButton.Text;
+        _markNextButton.AccessibleName = _markNextButton.Text;
     }
 
     private void PersistCurrentChecklist()

@@ -5,12 +5,10 @@ namespace MagOps.Desktop;
 
 internal static partial class TrackMapRenderer
 {
-    internal static float DrawLegend(Graphics graphics, TrackMapDisplayState display,
-        Size viewport, Font font, int deviceDpi, int includedCount, int candidateCount,
-        int selectedCount, bool hasExecution, bool hasReferenceGeometry, bool motherRoles = false)
+    internal static IReadOnlyList<(string Label, Color Color, DashStyle Dash, float Width)> LegendItems(
+        TrackMapDisplayState display, int includedCount, int candidateCount, int selectedCount, bool hasExecution,
+        bool hasReferenceGeometry, bool motherRoles)
     {
-        int Width = viewport.Width;
-        var Font = font;
         var items = new List<(string Label, Color Color, DashStyle Dash, float Width)>
         {
             ($"已纳入 {includedCount}段", IncludedColor, DashStyle.Solid, IncludedWidth),
@@ -45,6 +43,17 @@ internal static partial class TrackMapRenderer
             if (hasExecution && hasReferenceGeometry)
                 items.Add(("参考线未覆盖", MissingColor, DashStyle.Dash, 1.6f));
         }
+        return items;
+    }
+
+    internal static float DrawLegend(Graphics graphics, TrackMapDisplayState display,
+        Size viewport, Font font, int deviceDpi, int includedCount, int candidateCount,
+        int selectedCount, bool hasExecution, bool hasReferenceGeometry, bool motherRoles = false)
+    {
+        int Width = viewport.Width;
+        var Font = font;
+        var items = LegendItems(display, includedCount, candidateCount, selectedCount, hasExecution,
+            hasReferenceGeometry, motherRoles);
         float dpi = deviceDpi / 96f;
         float padding = 8 * dpi, sample = 24 * dpi, gap = 6 * dpi;
         float rowHeight = Math.Max(Font.Height + 8 * dpi, 24 * dpi);

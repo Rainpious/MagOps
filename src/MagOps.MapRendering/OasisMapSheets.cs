@@ -47,11 +47,11 @@ internal static class OasisMapSheets
         Setup(g);
         var panels = product.Comparison;
         Text(g, product.AreaTitle + "  /  航磁异常处理对照", 135, 48, 58, true, maxWidth: 2480);
-        Text(g, $"格距 {product.Grid.Cell:G} m    /    汉宁 {product.HanningPasses} 遍    /    {panels[1].Title}", 135, 145, 33);
+        Text(g, $"格距 {product.Grid.Cell:G} m    /    汉宁 {product.HanningPasses} 遍    /    {panels[2].Title}", 135, 145, 33);
         bool wide = product.Grid.Width >= product.Grid.Height;
         int cols = wide ? 2 : 4;
         float cw = 2590f / cols, rh = wide ? 515 : 960;
-        string[] titles = ["磁异常 dT", panels[1].Title, "化极", "一阶垂向导数"];
+        string[] titles = ["磁异常 dT", panels[1].Title, panels[2].Title, "一阶垂向导数"];
         for (int i = 0; i < panels.Length; i++)
         {
             var legend = panels[i];
@@ -61,10 +61,10 @@ internal static class OasisMapSheets
             using var raster = ReadOverlay(product, legend.Name);
             Plot(g, product.Grid, raster, new RectangleF(x + 88, y + 112, cw - 145, rh - 185));
         }
-        Bar(g, panels[0], new RectangleF(225, 1338, 1250, 29), $"磁异常 dT、上延及化极（nT） · {panels[0].Method}");
+        Bar(g, panels[0], new RectangleF(225, 1338, 1250, 29), $"磁异常（nT） · {panels[0].Method}");
         Bar(g, panels[3], new RectangleF(1735, 1338, 805, 29), $"一阶垂导（nT/m） · {panels[3].Method}");
         Footer(g, product, 135, 1514, 27);
-        Save(sheet, product, panels[1].Name + "_comparison");
+        Save(sheet, product, product.Name[..^"_dz1".Length] + "_comparison");
     }
 
     private static void Setup(Graphics g)

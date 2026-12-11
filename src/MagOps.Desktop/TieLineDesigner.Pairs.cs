@@ -49,7 +49,7 @@ internal sealed partial class TieLineDesigner
         AddField(bar, "组内线距 m", pairDistance);
         centerPair.Click += (_, _) => TryEdit(() => CreateGroups(null));
         bar.Controls.Add(centerPair);
-        AddTool(bar, "点图布设", () => Arm(Pick.Create));
+        AddTool(bar, "手动确认", () => Arm(Pick.Create));
         AddTool(advanced, "定位选中线", () => Arm(Pick.Anchor));
         AddTool(advanced, "第二点定间距", () => Arm(Pick.Second));
         AddTool(advanced, "应用组内线距", () => { var (a, _, gap) = Selection(); MovePair(a, a.Design!.Approach.End, Math.CopySign((double)pairDistance.Value,gap)); });
@@ -128,7 +128,9 @@ internal sealed partial class TieLineDesigner
         panel.RowStyles.Add(new(SizeType.AutoSize)); panel.RowStyles.Add(new(SizeType.Percent, 100)); panel.RowStyles.Add(new(SizeType.AutoSize));
         panel.Controls.Add(new Label { Text = message, AutoSize = true }, 0, 0);
         var items = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true };
-        items.Items.AddRange(details.ToArray()); panel.Controls.Add(items, 0, 1);
+        items.Items.AddRange(details.ToArray());
+        UiTheme.FitListWidth(items);
+        panel.Controls.Add(items, 0, 1);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         actions.Controls.Add(new Button { Text = legacy ? "重排选中线组" : "应用重排", DialogResult = DialogResult.Yes, AutoSize = true });
         if (legacy) actions.Controls.Add(new Button { Text = "保留并新增", DialogResult = DialogResult.No, AutoSize = true });
@@ -179,7 +181,7 @@ internal sealed partial class TieLineDesigner
         if (pick == Pick.Create) return "在地图上点第一组首线的通过位置，其余切割线向右等距排布。Esc 取消。";
         if (pick == Pick.Anchor) return "在图上点选中线应经过的位置，配线随组平移。Esc 取消。";
         if (pick == Pick.Second) return "点配线应经过的位置，保留选中线，按法向距离更新组内线距。Esc 取消。";
-        if (lines.Count == 0) return "先选组数和组内线距，点击“居中布设”；要指定首线位置，点击“点图布设”后在地图上点一下。";
+        if (lines.Count == 0) return "先选组数和组内线距，点击“居中布设”；要指定首线位置，点击“手动确认”后在地图上点一下。";
         decimal min = spacing.Value * (standard.SelectedIndex == 1 ? 10 : 5);
         decimal max = spacing.Value * (standard.SelectedIndex == 1 ? 30 : 15);
         string orientation = perpendicular.Checked ? "垂直正式测线" : $"切割方位 {azimuth.Value:0.##}°";
@@ -292,7 +294,7 @@ internal sealed partial class TieLineDesigner
         if (pair.Length != 2) return;
         var center = Center(pair);
         var c = px(center);
-        DrawMapSymbol(g, MapInk.Handle, c, unit);
+        PreviewMapStyle.DrawMapSymbol(g, MapInk.Handle, c, unit);
         foreach (var l in pair)
         {
             var d = l.Design!;

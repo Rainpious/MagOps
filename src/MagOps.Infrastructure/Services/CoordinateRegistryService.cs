@@ -222,7 +222,8 @@ public sealed class CoordinateRegistryService
         CoordinateInputMode mode,
         ProjectionParameters parameters,
         int decimalPlaces = 8,
-        bool includeZoneNumber = false)
+        bool includeZoneNumber = false,
+        bool includeAreaMeasurement = true)
     {
         if (decimalPlaces is < 0 or > 12)
             throw new ArgumentOutOfRangeException(nameof(decimalPlaces));
@@ -267,7 +268,7 @@ public sealed class CoordinateRegistryService
             ("经纬度基准", parameters.Kind == CoordinateProjectionKind.GaussKruger ? parameters.Datum : "WGS84 (EPSG:4326)"),
             ("基准转换", parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning : "不执行基准转换")
         }).Concat(CoordinateProjectionService.DefinitionParameters(parameters).Select(p => (p.Name, p.Value)))
-          .Concat(MeasurementParameters(batch, parameters).Select(p => (p.Name, p.Value))).ToArray();
+          .Concat(includeAreaMeasurement ? MeasurementParameters(batch, parameters) : []).ToArray();
 
         for (int i = 0; i < batch.Results.Count; i++)
         {

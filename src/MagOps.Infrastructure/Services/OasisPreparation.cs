@@ -2,6 +2,14 @@ namespace MagOps.Infrastructure.Services;
 
 public sealed record OasisPreparation(bool IsLevelled, double Azimuth, double Spacing, int FirstCell)
 {
+    public double Inclination { get; init; }
+
+    public string ReductionSummary(double threshold)
+    {
+        string method = OasisMapOptions.UsesEquatorReduction(Inclination, threshold) ? "化赤" : "化极";
+        return $"平均倾角 {Inclination:0.####}°，选用{method}";
+    }
+
     public static OasisPreparation Inspect(string path, CancellationToken token) => Inspect(OasisSurveyInput.Read(path, token), token);
 
     public static OasisPreparation Inspect(OasisSurveyInput survey, CancellationToken token)
@@ -22,6 +30,6 @@ public sealed record OasisPreparation(bool IsLevelled, double Azimuth, double Sp
         int firstCell = 1;
         while ((Math.Ceiling(width / firstCell) + 3) * (Math.Ceiling(height / firstCell) + 3) > 12000000) firstCell++;
         token.ThrowIfCancellationRequested();
-        return new(survey.IsLevelled, azimuth, spacing, firstCell);
+        return new(survey.IsLevelled, azimuth, spacing, firstCell) { Inclination = survey.Inclination };
     }
 }

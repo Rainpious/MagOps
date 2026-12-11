@@ -55,6 +55,10 @@ public sealed partial class MainForm
         tabs.TabPages.Add(BuildMotherLineProductionPage());
         root.Controls.Add(tabs, 0, 1);
 
+        foreach (var grid in new[] { _fieldDateGrid, _fieldDataFileGrid, _fieldProgressGrid, _fieldTakeoffGrid,
+            _diurnalQualityGrid, _flightGrid, _baseGrid, _dailyGrid, _issueGrid })
+            GridHeaders.UseFlushRightNumericHeaders(grid);
+
         page.Controls.Add(root);
         RegisterFeaturePage(
             FeatureIds.FieldOperations,
@@ -90,7 +94,7 @@ public sealed partial class MainForm
             p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn", ".gpx", ".kml"), canImport: () => Enabled);
         _toolTip.SetToolTip(extraGsm, "补充文件用于当前进度分析；如需归档入库，请使用“导入新数据”。");
         _toolTip.SetToolTip(extraUav, "补充文件用于当前进度分析；如需归档入库，请使用“导入新数据”。");
-        var chooseDirectory = Button("选择目录…", (_, _) => RunUi("选择项目外业数据目录", SelectFieldDataFolder), UiButtonRole.Subtle);
+        var chooseDirectory = Button("选择目录…", (_, _) => RunUi("选择项目外业数据目录", () => SelectFieldDataFolder()), UiButtonRole.Subtle);
         var importData = Button("导入新数据（可拖入）…", (_, _) => RunUi("导入外业数据", ImportFieldDataFiles), UiButtonRole.Primary);
         FileDropSupport.EnableMultiple(importData, paths => RunUi("导入外业数据", () => ImportFieldDataFilesCore(paths)),
             p => FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn"),
@@ -99,7 +103,18 @@ public sealed partial class MainForm
         sources.Controls.Add(Button("扫描 / 核对", (_, _) => RunUiBusy("核对项目外业数据",
             "正在核对外业目录、解析变化文件并更新作业日进度…", AnalyzeSelectedFieldDataAndProgress)));
         _fieldDataFolder.TextChanged += (_, _) => _toolTip.SetToolTip(_fieldDataFolder, _fieldDataFolderFullPath.Length > 0 ? _fieldDataFolderFullPath : _fieldDataFolder.Text);
+        _fieldChooseImportFiles = Button("选择具体文件…", (_, _) =>
+            RunUi("导入外业数据", () => ImportFieldDataFilesCore(null, selectFiles: true)), UiButtonRole.Subtle);
+        _fieldChooseImportFiles.Visible = false;
+        sources.Controls.Add(_fieldChooseImportFiles);
+        top.RowCount = 5;
+        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         top.Controls.Add(sources, 0, 1);
+        _fieldIntakeStatus.Visible = false;
+        _fieldIntakeStatus.Dock = DockStyle.Top;
+        top.Controls.Add(_fieldIntakeStatus, 0, 4);
+        _fieldIntakeStatus.TextChanged += (_, _) => _toolTip.SetToolTip(_fieldIntakeStatus, _fieldIntakeStatus.Text);
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         _fieldDataImportRecursive.AutoSize = true;
         _fieldDataImportRecursive.Text = "递归读取子文件夹";
@@ -110,12 +125,18 @@ public sealed partial class MainForm
         ConfigureFieldSourceStatusLabel(_fieldBaseStationStatus);
         _fieldBaseStationStatus.Text = "所选作业日：尚未登记日变站。";
         _fieldBaseStationStatus.Dock = DockStyle.None;
-        _fieldBaseStationStatus.AutoSize = true;
-        _fieldBaseStationStatus.Margin = new Padding(3, 9, 8, 3);
-        _fieldBaseStationStatus.MaximumSize = new Size(LogicalToDeviceUnits(420), 0);
+        _fieldBaseStationStatus.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _fieldBaseStationStatus.Height = _fieldBaseStationStatus.Font.Height + 3;
+        _fieldBaseStationStatus.Margin = new Padding(8, 0, 3, 0);
         _fieldBaseStationStatus.TextChanged += (_, _) =>
             _toolTip.SetToolTip(_fieldBaseStationStatus, _fieldBaseStationStatus.Text);
-        options.Controls.Add(_fieldBaseStationStatus);
+        var stationActions = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty
+        };
+        stationActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        stationActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        stationActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var baseMenu = new ContextMenuStrip();
         baseMenu.Items.Add("登记/更新…", null, (_, _) => RunUi("登记/更新日变站", RegisterOrUpdateBaseStationForSelectedDate));
         baseMenu.Items.Add("历史记录…", null, (_, _) => RunUi("日变站记录", () => ShowFieldRecordWindow("base", "日变站记录", BuildBaseStationWorkspaceControl)));
@@ -124,21 +145,22 @@ public sealed partial class MainForm
         baseButton.ContextMenuStrip = baseMenu;
         baseButton.Click += (_, _) => baseMenu.Show(baseButton, new Point(0, baseButton.Height));
         baseButton.Disposed += (_, _) => baseMenu.Dispose();
-        options.Controls.Add(baseButton);
-        var supplemental = new CheckBox { Text = "数据来源与筛选", AutoSize = true, Margin = new Padding(12, 8, 3, 0) };
-        options.Controls.Add(supplemental);
+        stationActions.Controls.Add(baseButton, 0, 0);
+        var supplemental = new CheckBox { Text = "数据来源与筛选", AutoSize = true, Anchor = AnchorStyles.Left,
+            Margin = new Padding(12, 0, 3, 0) };
+        stationActions.Controls.Add(supplemental, 1, 0);
+        stationActions.Controls.Add(_fieldBaseStationStatus, 2, 0);
+        top.Controls.Add(stationActions, 0, 2);
         var fit = Button("适配工区", (_, _) => RunUi("适配工区预览", FitFieldPreviewToWorkarea), UiButtonRole.Subtle);
         Control[] extra = [_fieldDataFolder, chooseDirectory, _fieldDataImportRecursive, extraGsm, extraUav, screening, fit];
-        foreach (Control control in extra) control.Visible = false;
         options.Controls.AddRange(extra);
+        options.Visible = false;
         supplemental.CheckedChanged += (_, _) =>
         {
-            options.SuspendLayout();
-            foreach (Control control in extra) control.Visible = supplemental.Checked;
-            options.ResumeLayout(true);
+            options.Visible = supplemental.Checked;
             FitToolbarRows();
         };
-        top.Controls.Add(options, 0, 2);
+        top.Controls.Add(options, 0, 3);
         // FlowLayoutPanel's stretched cell can retain its initial preferred
         // height. Measure the actual wrapped controls rather than that cell.
         void FitToolbarRows()
@@ -150,13 +172,16 @@ public sealed partial class MainForm
                 if (top.MaximumSize != maximum) top.MaximumSize = maximum;
                 if (sources.MaximumSize != maximum) sources.MaximumSize = maximum;
                 if (options.MaximumSize != maximum) options.MaximumSize = maximum;
+                var statusMaximum = new Size(available - _fieldIntakeStatus.Margin.Horizontal, 0);
+                if (_fieldIntakeStatus.MaximumSize != statusMaximum) _fieldIntakeStatus.MaximumSize = statusMaximum;
             }
-            foreach (var row in new[] { (Index: 1, Flow: sources), (Index: 2, Flow: options) })
+            foreach (var row in new[] { (Index: 1, Flow: sources), (Index: 3, Flow: options) })
             {
                 int height = row.Flow.Controls.Cast<Control>().Where(c => c.Visible)
                     .Select(c => c.Bottom + c.Margin.Bottom).DefaultIfEmpty(0).Max();
-                if (height > 0 && (top.RowStyles[row.Index].SizeType != SizeType.Absolute ||
-                    Math.Abs(top.RowStyles[row.Index].Height - height) > 1))
+                if (row.Index == 1 && height == 0) continue;
+                if (top.RowStyles[row.Index].SizeType != SizeType.Absolute ||
+                    Math.Abs(top.RowStyles[row.Index].Height - height) > 1)
                 {
                     top.RowStyles[row.Index].SizeType = SizeType.Absolute;
                     top.RowStyles[row.Index].Height = height;
@@ -303,8 +328,8 @@ public sealed partial class MainForm
             BackColor = UiTheme.Workspace
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 306));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 338));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var summaryCard = UiComponents.Card(new Padding(10));
@@ -361,7 +386,7 @@ public sealed partial class MainForm
         dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        dateLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.Controls.Add(UiComponents.SectionLabel("", "作业日与日变覆盖"), 0, 0);
         ConfigureFieldSourceStatusLabel(_fieldCoverageStatus);
         _fieldCoverageStatus.Text = "日变覆盖等待扫描。";
@@ -386,7 +411,9 @@ public sealed partial class MainForm
             SelectFieldDate(date, analyze: true);
         };
         dateLayout.Controls.Add(_fieldDateGrid, 0, 2);
-        dateLayout.Controls.Add(_fieldCoveragePreview, 0, 3);
+        var coverageFrame = new PreviewMapFrame("日变记录覆盖", _fieldCoveragePreview);
+        coverageFrame.MinimumSize = new Size(0, LogicalToDeviceUnits(112));
+        dateLayout.Controls.Add(coverageFrame, 0, 3);
         dateCard.Controls.Add(dateLayout);
         root.Controls.Add(dateCard, 0, 1);
 
@@ -479,13 +506,17 @@ public sealed partial class MainForm
         _fieldDiurnalDatumConfirmed.Checked = false;
         _fieldDiurnalDatumConfirmed.Enabled = false;
         var showDatum = new CheckBox { Text = "日变基值设置", AutoSize = true, Margin = new Padding(8, 7, 4, 0) };
-        var datumCaption = FieldToolbarLabel("Datum（nT）");
+        var datumSettings = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = true
+        };
+        datumSettings.Controls.AddRange([FieldToolbarLabel("Datum（nT）"), _fieldDiurnalDatumNt, _fieldDiurnalDatumConfirmed]);
         void UpdateDatumControls()
         {
-            datumCaption.Visible = _fieldDiurnalDatumNt.Visible = showDatum.Checked;
-            _fieldDiurnalDatumConfirmed.Visible = showDatum.Checked && _fieldDiurnalDatumNt.Value != 0m;
+            _fieldDiurnalDatumConfirmed.Visible = _fieldDiurnalDatumNt.Value != 0m;
+            datumSettings.Visible = showDatum.Checked;
         }
-        actions.Controls.AddRange([showDatum, datumCaption, _fieldDiurnalDatumNt, _fieldDiurnalDatumConfirmed]);
+        actions.Controls.Add(showDatum);
         showDatum.CheckedChanged += (_, _) => UpdateDatumControls();
         _fieldDiurnalDatumNt.ValueChanged += (_, _) => UpdateDatumControls();
         _toolTip.SetToolTip(showDatum, "默认 Datum 为 0 nT。设置非零基值后须确认。");
@@ -502,25 +533,29 @@ public sealed partial class MainForm
         _diurnalQualityBanner.Controls.Add(_diurnalQualityNotice);
         _diurnalQualityBanner.Controls.Add(Button("查看详情",(_,_)=>ShowDiurnalQuality(),UiButtonRole.Subtle));
         _diurnalQualityBanner.Controls.Add(Button("稍后处理",(_,_)=>_diurnalQualityBanner.Visible=false,UiButtonRole.Subtle));
+        var segmentation = Button("进入分线核验", (_, _) => NavigateFeature(FeatureIds.SegmentationProcessing));
+        actions.Controls.Add(segmentation);
+        actions.SetFlowBreak(segmentation, true);
+        actions.Controls.Add(datumSettings);
+        actions.SetFlowBreak(datumSettings, true);
         actions.Controls.Add(_diurnalQualityBanner);
-        actions.Controls.Add(Button(
-            "进入分线核验",
-            (_, _) => NavigateFeature(FeatureIds.SegmentationProcessing)));
 
         actionsCard.Controls.Add(actions);
         root.Controls.Add(actionsCard, 0, 3);
         actions.Layout += (_, _) =>
         {
             int available = Math.Max(100, page.ClientSize.Width - actionsCard.Padding.Horizontal - 12);
-            foreach (Label label in actions.Controls.OfType<Label>())
-                if (label.MaximumSize.Width != available) label.MaximumSize = new Size(available, 0);
+            var maximum = new Size(available, 0);
+            if (datumSettings.MaximumSize != maximum) datumSettings.MaximumSize = maximum;
+            if (_diurnalQualityBanner.MaximumSize != maximum) _diurnalQualityBanner.MaximumSize = maximum;
             int bottom = actions.Controls.Cast<Control>().Where(c => c.Visible)
                 .Select(c => c.Bottom + c.Margin.Bottom).DefaultIfEmpty(0).Max();
             int height = bottom + actionsCard.Padding.Vertical;
             if (height > 0 && actionsCard.MinimumSize.Height != height)
             {
                 actionsCard.MinimumSize = new Size(0, height);
-                root.Height = Math.Max(800, 210 + 306 + 160 + height + 12);
+                int dataHeight = (int)(root.RowStyles[0].Height + root.RowStyles[1].Height + root.RowStyles[2].Height);
+                root.Height = Math.Max(root.MinimumSize.Height, dataHeight + height + actionsCard.Margin.Vertical);
             }
         };
 
@@ -854,7 +889,7 @@ public sealed partial class MainForm
             SelectFieldProgressSortieFromPreview;
         _fieldOperationsPreview.SelectionCleared +=
             ClearFieldProgressSortieSelectionFromPreview;
-        recommendationLayout.Controls.Add(_fieldOperationsPreview, 0, 1);
+        recommendationLayout.Controls.Add(new PreviewMapFrame("工区与外业进度", _fieldOperationsPreview), 0, 1);
 
         _fieldTakeoffGrid.ReadOnly = false;
         _fieldTakeoffGrid.MultiSelect = false;
@@ -1247,149 +1282,114 @@ public sealed partial class MainForm
             "预览已恢复工区航线尺度；远距离日变站以边缘方向/距离提示显示，不参与自动缩放。");
     }
 
+    private readonly Label _fieldIntakeStatus = UiComponents.HelpLabel("");
+    private Button? _fieldChooseImportFiles;
+    private string _fieldIntakeIssue = "";
     private bool _fieldIntakeBusy;
     private void ImportFieldDataFiles() => ImportFieldDataFilesCore(null);
-    private void ImportFieldDataFilesCore(IReadOnlyList<string>? droppedPaths)
+
+    private void ShowFieldIntakeStatus(string message, bool offerFilePicker = false)
+    {
+        _fieldIntakeStatus.Text = message;
+        _fieldIntakeStatus.Visible = message.Length > 0;
+        if (_fieldChooseImportFiles is not null) _fieldChooseImportFiles.Visible = offerFilePicker;
+        _fieldIntakeIssue = offerFilePicker ? message : "";
+        if (IsFeatureActive(FeatureIds.SegmentationProcessing)) UpdateProcessingContextStatus();
+        SetStatus(message);
+    }
+
+    private bool ImportFieldDataFilesCore(IReadOnlyList<string>? droppedPaths, bool selectFiles = false)
     {
         if (_fieldIntakeBusy) throw new InvalidOperationException("正在导入外业数据，请稍后重试。");
         _fieldIntakeBusy = true;
         try
         {
-        EnsureInitialized();
-        EnsureRememberedWorkareaContextLoaded();
-        if (string.IsNullOrWhiteSpace(
-            CurrentWorkareaRelativePath))
-        {
-            SelectWorkareaRelativePath(
-                "导入外业数据");
-        }
+            EnsureInitialized();
+            EnsureRememberedWorkareaContextLoaded();
+            if (string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath))
+                SelectWorkareaRelativePath("导入外业数据");
 
-        bool recursiveFolderImport =
-            droppedPaths is null && _fieldDataImportRecursive.Checked;
-        string recursiveSourceFolder = "";
-        string[] selectedFiles = droppedPaths?.ToArray() ?? Array.Empty<string>();
-
-        if (droppedPaths is null)
-        {
-        if (recursiveFolderImport)
-        {
-            using var folderDialog =
-                new FolderBrowserDialog
+            var files = FileInteractions.For(this, "field-intake");
+            bool recursive = droppedPaths is null && !selectFiles && _fieldDataImportRecursive.Checked;
+            string sourceFolder = "";
+            IReadOnlyList<string> importSources = droppedPaths ?? [];
+            if (recursive)
+            {
+                using var dialog = new FolderBrowserDialog
                 {
-                    Description =
-                        "选择本批新增外业数据的源文件夹；程序会递归读取该文件夹及所有子文件夹中的文件。",
+                    Description = "选择外业原始文件所在目录。将检查该目录及所有子目录。",
                     ShowNewFolderButton = false
                 };
-            FileInteractions.For(this, "field-intake").Prepare(folderDialog);
-            if (folderDialog.ShowDialog(this) !=
-                DialogResult.OK)
-            {
-                return;
+                files.Prepare(dialog);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                sourceFolder = dialog.SelectedPath;
+                importSources = BusyOperationDialog.Run(this, "检查外业数据目录", sourceFolder,
+                    () => _fieldDataImport.DiscoverSourceFiles(sourceFolder, recursive: true));
+                if (importSources.Count == 0)
+                {
+                    ShowFieldIntakeStatus($"未发现可读取的文件 · {sourceFolder}。请重选目录，或选择具体文件。", offerFilePicker: true);
+                    return false;
+                }
             }
-
-            recursiveSourceFolder =
-                folderDialog.SelectedPath;
-        }
-        else
-        {
-            using var fileDialog =
-                new OpenFileDialog
+            else if (droppedPaths is null)
+            {
+                using var dialog = new OpenFileDialog
                 {
                     Title = "选择本批新增外业数据",
-                    Filter =
-                        "外业数据|*.csv;*.txt;*.tsv;*.dat;*.asc;*.xyz;*.log;*.stn|所有文件|*.*",
-                    Multiselect = true,
-                    CheckFileExists = true,
-                    RestoreDirectory = true
+                    Filter = "外业数据|*.csv;*.txt;*.tsv;*.dat;*.asc;*.xyz;*.log;*.stn|所有文件|*.*",
+                    Multiselect = true, CheckFileExists = true, RestoreDirectory = true
                 };
-            FileInteractions.For(this, "field-intake").Prepare(fileDialog);
-            if (fileDialog.ShowDialog(this) !=
-                DialogResult.OK)
-            {
-                return;
+                files.Prepare(dialog);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                importSources = dialog.FileNames;
             }
 
-            selectedFiles =
-                fileDialog.FileNames;
-        }
-
-        }
-        if (!recursiveFolderImport && (selectedFiles.Length == 0 || selectedFiles.Any(p => !File.Exists(p) ||
-            !FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn"))))
-            throw new InvalidDataException("请选择有效的外业数据文件；混合无效输入未导入。");
-
-        string managedFieldRoot =
-            ResolveDefaultFieldDataDirectory();
-        FieldDataImportBatchResult? imported =
-            null;
-        ExecuteWithBusyPrompt(
-            "导入外业数据",
-            recursiveFolderImport
-                ? "正在递归读取源文件夹、计算 SHA-256、复制原始文件、核对重复项并更新项目数据，请稍候…"
-                : "正在计算 SHA-256、复制原始文件、核对重复项并更新项目数据，请稍候…",
-            () =>
+            if (!recursive && (importSources.Count == 0 || importSources.Any(p => !File.Exists(p) ||
+                !FileDropSupport.HasExtension(p, ".csv", ".txt", ".tsv", ".dat", ".asc", ".xyz", ".log", ".stn"))))
             {
-                IReadOnlyList<string> importSources;
-                if (recursiveFolderImport)
-                {
-                    importSources =
-                        _fieldDataImport.DiscoverSourceFiles(
-                            recursiveSourceFolder,
-                            recursive: true);
-                    if (importSources.Count == 0)
-                    {
-                        throw new InvalidOperationException(
-                            "所选源文件夹及其子文件夹中没有可导入的文件。");
-                    }
-                }
-                else
-                {
-                    importSources =
-                        selectedFiles;
-                }
+                ShowFieldIntakeStatus("请选择可读取的外业数据文件。请核对文件位置和扩展名。", offerFilePicker: true);
+                return false;
+            }
 
-                imported =
-                    _fieldDataImport.ImportFiles(
-                        Root,
-                        CurrentWorkareaRelativePath,
-                        managedFieldRoot,
-                        importSources);
-                SetFieldDataFolderPath(
-                    managedFieldRoot,
-                    persistSettings: true);
+            string sample = string.Join("、", importSources.Take(3).Select(Path.GetFileName));
+            string location = recursive ? sourceFolder : Path.GetDirectoryName(importSources[0]) ?? "";
+            string sourceSummary = $"来源 {location} · 发现 {importSources.Count:N0} 个文件 · {sample}";
+            ShowFieldIntakeStatus(sourceSummary);
 
-                if (imported.ImportedCount > 0)
+            string managedFieldRoot = ResolveDefaultFieldDataDirectory();
+            FieldDataImportBatchResult? imported = null;
+            ExecuteWithBusyPrompt("导入外业数据",
+                sourceSummary + "\r\n正在核对重复文件、归档并解析外业记录…", () =>
                 {
+                    imported = _fieldDataImport.ImportFiles(Root, CurrentWorkareaRelativePath, managedFieldRoot, importSources);
+                    SetFieldDataFolderPath(managedFieldRoot, persistSettings: true);
                     AnalyzeSelectedFieldDataAndProgress();
-                    if (_fieldMagDataAnalysis is not null)
-                    {
-                        _fieldDataImport.EnrichFromAnalysis(
-                            Root,
-                            _fieldMagDataAnalysis);
-                    }
-                }
-            });
+                });
 
-        if (imported is null)
-            return;
+            if (imported is null) return false;
+            var acceptedPaths = imported.Items.Where(x => x.Imported || x.Duplicate)
+                .Select(x => x.SourcePath).ToArray();
+            if (acceptedPaths.Length > 0) files.InputSucceeded(acceptedPaths);
 
-        string detail =
-            recursiveFolderImport
-                ? $"递归发现 {imported.Items.Count} 个文件：新增入库 {imported.ImportedCount}，内容重复跳过 {imported.DuplicateCount}。"
-                : $"本批 {imported.Items.Count} 个文件：新增入库 {imported.ImportedCount}，内容重复跳过 {imported.DuplicateCount}。";
-        string coverageDetail = BuildCoverageImportDetail(imported);
-        if (!string.IsNullOrWhiteSpace(coverageDetail))
-            detail += "\r\n" + coverageDetail;
-        SetStatus(
-            $"外业数据导入完成：{detail.Replace("\r\n", "；")}");
-        TransientNotice.Show(
-            this,
-            detail,
-            "外业数据导入完成");
-        if (imported is not null) FileInteractions.For(this, "field-intake").InputSucceeded(imported.Items.Where(x => x.Imported || x.Duplicate).Select(x => x.SourcePath).ToArray());
+            string detail = $"新增入库 {imported.ImportedCount:N0} · 重复 {imported.DuplicateCount:N0}";
+            var scan = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis;
+            if (scan is not null)
+            {
+                var destinations = imported.Items.Select(x => x.DestinationPath).Where(x => !string.IsNullOrWhiteSpace(x))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var batchFiles = scan.Files.Where(file => destinations.Contains(file.Path)).ToArray();
+                int uav = batchFiles.Count(file => file.SensorFamily == FieldMagSensorFamily.UavOpticalPump && file.RecordCount > 0);
+                int station = batchFiles.Count(file => file.SensorFamily == FieldMagSensorFamily.Gsm19T && file.RecordCount > 0);
+                int unrecognized = destinations.Count - batchFiles.Count(file => file.RecordCount > 0
+                    && file.SensorFamily is FieldMagSensorFamily.UavOpticalPump or FieldMagSensorFamily.Gsm19T);
+                detail += $" · 机载 {uav:N0} 个 · 基站 {station:N0} 个 · 未识别为机载或基站 {unrecognized:N0} 个";
+            }
+            string coverage = BuildCoverageImportDetail(imported);
+            if (coverage.Length > 0) detail += "\r\n" + coverage;
+            ShowFieldIntakeStatus($"{sourceSummary}\r\n{detail}", offerFilePicker: scan is not { UavSamples.Count: > 0 });
+            return true;
         }
         finally { _fieldIntakeBusy = false; }
-
     }
 
     private void ImportDjiFlightRecordFolder()
@@ -1522,12 +1522,14 @@ public sealed partial class MainForm
         if (result is not null) FileInteractions.For(this, "dji-mcdat").InputSucceeded(dialog.FileNames);
     }
 
-    private void SelectFieldDataFolder()
+    private bool SelectFieldDataFolder()
     {
         var files = FileInteractions.For(this, "field-data-folder");
-        using var dialog = new FolderBrowserDialog { Description = "选择外业数据目录（只设置路径，不自动扫描）", ShowNewFolderButton = false };
+        using var dialog = new FolderBrowserDialog { Description = "选择已有外业数据目录", ShowNewFolderButton = false };
         files.Prepare(dialog, current: _fieldDataFolderFullPath, business: ResolveDefaultFieldDataDirectory());
-        if (dialog.ShowDialog(this) == DialogResult.OK) AdoptFieldDataDirectory(dialog.SelectedPath);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+        AdoptFieldDataDirectory(dialog.SelectedPath);
+        return true;
     }
     private void AdoptFieldDataDirectory(string path)
     {
@@ -2450,6 +2452,7 @@ public sealed partial class MainForm
             RefreshFieldCoveragePreview(selectedCoverageDate.UtcDate);
         else
             RefreshFieldCoveragePreview(null);
+        if (IsFeatureActive(FeatureIds.SegmentationProcessing)) UpdateProcessingContextStatus();
     }
 
     private void ExportCanonicalFieldData()
@@ -3765,7 +3768,7 @@ public sealed partial class MainForm
             [nameof(FieldSortieProgressGridRow.Status)] = "进度",
             [nameof(FieldSortieProgressGridRow.Coverage)] = "测线完成",
             [nameof(FieldSortieProgressGridRow.Evidence)] = "判断依据"
-        });
+        }, rightAligned: [nameof(FieldSortieProgressGridRow.Coverage)]);
         UiLayout.ApplyFillWeights(_fieldProgressGrid, new Dictionary<string, float>
         {
             [nameof(FieldSortieProgressGridRow.Order)] = 45,
@@ -3795,7 +3798,8 @@ public sealed partial class MainForm
             [nameof(FieldTakeoffGridRow.Sorties)] = "服务架次",
             [nameof(FieldTakeoffGridRow.MeanDistance)] = "平均距离",
             [nameof(FieldTakeoffGridRow.MaxDistance)] = "最远距离"
-        });
+        }, rightAligned: [nameof(FieldTakeoffGridRow.Longitude), nameof(FieldTakeoffGridRow.Latitude),
+            nameof(FieldTakeoffGridRow.MeanDistance), nameof(FieldTakeoffGridRow.MaxDistance)]);
         foreach (DataGridViewColumn column in _fieldTakeoffGrid.Columns)
             column.ReadOnly = !column.Name.Equals(nameof(FieldTakeoffGridRow.Selected), StringComparison.Ordinal);
         UiLayout.ApplyFillWeights(_fieldTakeoffGrid, new Dictionary<string, float>
@@ -4123,6 +4127,9 @@ public sealed partial class MainForm
     private void ResetFieldOperationsContext()
     {
         CancelFieldCacheRestore();
+        _fieldIntakeIssue = "";
+        _fieldIntakeStatus.Visible = false;
+        if (_fieldChooseImportFiles is not null) _fieldChooseImportFiles.Visible = false;
         _fieldExportAnalysisDependencies = null;
         _fieldExportAnalysisContext = "";
         InvalidateDiurnalQuality();

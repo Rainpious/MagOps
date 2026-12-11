@@ -8,6 +8,7 @@ public sealed partial class MainForm
     private void RefreshGlobalSpatialReference(WorkspaceRecord workspace)
     {
         _globalCentralMeridian.Enabled = !string.IsNullOrEmpty(CurrentWorkareaRelativePath);
+        _coordinateWorkspace.SetWorkareaMeridianEditAvailable(_globalCentralMeridian.Enabled);
         string value = workspace.CentralMeridian is { } cm ? cm.ToString("0.########", CultureInfo.InvariantCulture) + "°" : "未确认";
         _globalCentralMeridian.Text = "设置工区中央经线…  " + value;
         _centralMeridianStatus.Text = "工区中央经线：" + value;

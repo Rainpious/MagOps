@@ -400,6 +400,7 @@ internal sealed partial class TieLineDesigner : UserControl
             var intersect = lines.Where(l => l.Design?.Version == context.Version && l.Design.Crossings.Any(h => h.LineId == m.LineId));
             net.Items.Add($"{m.Label} · {counts[m.LineId]} 条{(counts[m.LineId] < 2 ? "（不足）" : "")}  {string.Join("、", intersect.Select(l => l.Name))}");
         }
+        UiTheme.FitListWidth(net);
         RefreshFlightChoices();
         int next = 1; while (lines.Any(l => l.Name == "Q" + next)) next++; name.Text = "Q" + next;
         UpdatePreview();

@@ -27,26 +27,31 @@ internal sealed class CoordinateSeparatorDialog : Form
 
         LoadCurrent(currentSeparators);
 
+        var body = new Panel { AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 5,
-            Padding = new Padding(14),
             Margin = Padding.Empty,
             BackColor = UiTheme.Workspace
         };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        root.Controls.Add(UiComponents.PageHeader(
-            "DMS 分隔符管理",
-            "系统内置已识别 Tab、逗号、分号、中文逗号/分号、竖线、斜杠，以及 ° ′ ″ 度分秒等单位符号。这里仅维护额外的自定义分隔符。"), 0, 0);
+        root.Controls.Add(UiComponents.PageHeader("DMS 分隔符管理"), 0, 0);
+        var description = UiComponents.HelpLabel(
+            "系统内置已识别 Tab、逗号、分号、中文逗号/分号、竖线、斜杠，以及 ° ′ ″ 度分秒等单位符号。这里仅维护额外的自定义分隔符。");
+        root.Controls.Add(description, 0, 1);
 
         var listCard = UiComponents.Card(new Padding(10));
+        listCard.MinimumSize = new Size(0, 168);
         var listLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -95,7 +100,7 @@ internal sealed class CoordinateSeparatorDialog : Form
         listActions.Controls.Add(_clearButton);
         listLayout.Controls.Add(listActions, 1, 1);
         listCard.Controls.Add(listLayout);
-        root.Controls.Add(listCard, 0, 1);
+        root.Controls.Add(listCard, 0, 2);
 
         var addRow = new TableLayoutPanel
         {
@@ -123,10 +128,10 @@ internal sealed class CoordinateSeparatorDialog : Form
             (_, _) => AddSeparators(),
             UiButtonRole.Neutral,
             minimumWidth: 76), 2, 0);
-        root.Controls.Add(addRow, 0, 2);
+        root.Controls.Add(addRow, 0, 3);
 
-        root.Controls.Add(UiComponents.HelpLabel(
-            "建议只添加非字母、非数字符号。Tab 可直接由系统内置识别，无需额外添加。"), 0, 3);
+        var note = UiComponents.HelpLabel("建议只添加非字母、非数字符号。Tab 可直接由系统内置识别，无需额外添加。");
+        root.Controls.Add(note, 0, 4);
 
         var footer = new FlowLayoutPanel
         {
@@ -152,14 +157,13 @@ internal sealed class CoordinateSeparatorDialog : Form
             minimumWidth: 92);
         footer.Controls.Add(ok);
         footer.Controls.Add(cancel);
-        root.Controls.Add(footer, 0, 4);
-
-        Controls.Add(root);
+        body.Controls.Add(root);
+        UiComponents.SetDialogContent(this, body, footer, new Padding(14));
+        UiComponents.WrapDialogText(body, description, note);
         AcceptButton = ok;
         CancelButton = cancel;
         RefreshList();
         UiTheme.Apply(this);
-        UiLayout.FitFormToWorkingArea(this);
     }
 
     private void LoadCurrent(string currentSeparators)

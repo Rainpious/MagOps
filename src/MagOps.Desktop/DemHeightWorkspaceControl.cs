@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
 
@@ -58,7 +58,6 @@ internal sealed class DemHeightWorkspaceControl : UserControl
         _export = UiComponents.Button("导出明细", async (_, _) => await ExportAsync());
         actions.Controls.AddRange([_calculate, _export, _automatic]);
         actions.Controls.Add(UiComponents.Button("下载地形", (_, _) => { if (downloadTerrain is not null) downloadTerrain(); else { using var dialog = new Aw3d30DownloadDialog(); dialog.ShowTerrainDialog(this); } }));
-        actions.Controls.Add(UiComponents.HelpLabel("基于 DEM 的估计；不依赖分线、KML 或磁通道，不改变原始海拔和测线归属。"));
         var choose = UiComponents.Button("选择 DEM（可拖入）…", (_, _) => ChooseDem());
         foreach (var target in new Control[] { choose, _path })
             FileDropSupport.EnableMultiple(target, paths => ChooseDemFiles(paths),
@@ -91,7 +90,7 @@ internal sealed class DemHeightWorkspaceControl : UserControl
         view.Items.AddRange(["空间着色", "高度剖面"]); view.SelectedIndex = 0;
         view.SelectedIndexChanged += (_, _) => _preview.SetProfile(view.SelectedIndex == 1);
         filters.Controls.AddRange([_filter, _source, view]);
-        filters.Controls.Add(UiComponents.HelpLabel("蓝→橙：飞高由低到高；红：负值；灰：缺项。剖面不跨来源、缺项或时间断口连线。"));
+        view.AccessibleDescription = "空间着色或高度剖面。剖面按采样点显示，保留各来源和缺项的断口。";
         _filter.SelectedIndexChanged += (_, _) => RefreshRows();
         _source.SelectedIndexChanged += (_, _) => RefreshRows();
         foreach (var c in new[] { ("输入序号", 75), ("来源文件", 190), ("源记录", 75), ("时间 UTC", 170),
@@ -115,7 +114,17 @@ internal sealed class DemHeightWorkspaceControl : UserControl
         root.Controls.Add(actions, 0, 0); root.Controls.Add(_settings, 0, 1); root.Controls.Add(_summary, 0, 2);
         _content.Size = new Size(800, 320); _content.Panel1MinSize = 80; _content.Panel2MinSize = 70; _content.SplitterDistance = 170;
         _content.AccessibleName = "高度预览与明细分隔，可拖动调整";
-        _content.Panel1.Controls.Add(_preview); _content.Panel2.Controls.Add(_grid);
+        _content.Panel1.Controls.Add(new PreviewMapFrame("飞高预览", _preview, _preview.Legend));
+        _content.Panel2.Controls.Add(_grid);
+        _content.SizeChanged += (_, _) =>
+        {
+            int available = _content.ClientSize.Height - _content.SplitterWidth;
+            int maximum = available - Math.Max(_content.Panel2MinSize, LogicalToDeviceUnits(67));
+            if (maximum <= _content.Panel1MinSize) return;
+            int desired = Math.Max((int)Math.Round(available * .61), LogicalToDeviceUnits(120));
+            int split = Math.Clamp(desired, _content.Panel1MinSize, maximum);
+            if (_content.SplitterDistance != split) _content.SplitterDistance = split;
+        };
         root.Controls.Add(filters, 0, 3); root.Controls.Add(_content, 0, 4); root.Controls.Add(_detail, 0, 5);
         root.SizeChanged += (_, _) => _summary.MaximumSize = new Size(Math.Max(1, root.ClientSize.Width - root.Padding.Horizontal - 6), 0);
         Controls.Add(root);

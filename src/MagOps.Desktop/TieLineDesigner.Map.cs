@@ -1,3 +1,4 @@
+using static MagOps.Desktop.PreviewMapStyle;
 using MagOps.Infrastructure.Services;
 using System.Drawing.Drawing2D;
 using MagOps.Core.Routes;
@@ -175,7 +176,7 @@ internal sealed partial class TieLineDesigner
 
         try
         {
-            using var tint=new SolidBrush(wpfPresentation ? Color.FromArgb(226,238,231) : Color.FromArgb(240,245,243));
+            using var tint=new SolidBrush(wpfPresentation ? PreviewMapStyle.AreaFill : Color.FromArgb(240,245,243));
             foreach (var poly in context.Region.Polygons)
             {
                 using var path=new GraphicsPath(FillMode.Alternate);
@@ -266,15 +267,20 @@ internal sealed partial class TieLineDesigner
                     busy.Add(rect); break;
                 }
             }
-            if (wpfPresentation) DrawProjectedScale(g, mapHeight, u);
+            if (wpfPresentation)
+            {
+                if (flight is not null) used.Add(MapInk.Direction);
+                WpfLegendLayers = LegendOrder.Where(used.Contains).ToArray();
+                DrawProjectedScale(g, mapHeight, u);
+            }
             else UpdateLegend(used);
         }
         finally { foreach (var pen in ink.Values) pen.Dispose(); }
     }
 
-    private double ProjectedGridStep(float unit) =>
-        new[] { 50d, 100, 250, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000 }
-            .FirstOrDefault(distance => distance * scale >= 53 * unit, 500000);
+    internal IReadOnlyList<MapInk> WpfLegendLayers { get; private set; } = [];
+
+    private double ProjectedGridStep(float unit) => GridStep(scale, unit);
 
     private void DrawProjectedGrid(Graphics graphics, float width, float height, float unit)
     {

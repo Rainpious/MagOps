@@ -147,7 +147,7 @@ public sealed partial class MainForm
         shell.Controls.Add(mergeBox, 0, 0);
 
         GridFactory.SetEmptyText(_oasisHeaderGrid, "读取两个 GDB 后，这里显示自动匹配、占位列匹配和用户选择的表头对应关系。");
-        var results = new TabControl { Dock = DockStyle.Fill };
+        var results = new SectionTabs { Dock = DockStyle.Fill };
         var headers = new TabPage("表头对应");
         headers.Controls.Add(_oasisHeaderGrid);
         results.TabPages.Add(headers);

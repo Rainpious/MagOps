@@ -51,7 +51,7 @@
       "magops.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "MagOps.Core": "[1.0.0, )"
+          "MagOps.Core": "[1.0.1, )"
         }
       }
     },

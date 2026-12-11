@@ -1,4 +1,4 @@
-﻿using MagOps.Infrastructure.Services;
+using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
 
@@ -233,7 +233,7 @@ internal sealed class TrackSegmentationOptionsDialog : Form
             string? id = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<SegmentationReferenceGeometry>().FirstOrDefault()?.Id;
             _map.SetData(_analysis, _previewTasks, null, null, id);
         };
-        split.Panel1.Controls.Add(_grid); split.Panel2.Controls.Add(_map); root.Controls.Add(split, 0, 4);
+        split.Panel1.Controls.Add(_grid); split.Panel2.Controls.Add(_map.CreatePreviewFrame("实飞轨迹")); root.Controls.Add(split, 0, 4);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         foreach (string label in new[] { "测线", "联络测线", "连接线", "待复核" })
             actions.Controls.Add(UiComponents.Button("选中设为" + label, (_, _) =>

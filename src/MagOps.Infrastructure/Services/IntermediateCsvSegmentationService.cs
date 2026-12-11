@@ -35,13 +35,13 @@ public static class IntermediateCsvSegmentationService
         {
             string name = column.Trim().ToLowerInvariant() switch
             {
-                "日期" or "date" or "dateutc" => "Date",
-                "时间" or "time" or "timeutc" => "Time",
+                "日期" or "date" or "dateutc" or "utcdata" or "utcdate" => "Date",
+                "时间" or "time" or "timeutc" or "utctime" => "Time",
                 "经度" or "longitude" or "lon" => "Longitude",
                 "纬度" or "latitude" or "lat" => "Latitude",
                 "x" or "平面坐标一" => "X", "y" or "平面坐标二" => "Y",
                 "dt" or "差值" => "dt", "高程" => "Altitude",
-                "line" or "线号" => "SourceLine",
+                "line" or "linename" or "l" or "测线号" or "线号" => "SourceLine",
                 "lineorder" or "测线顺序" => "SourceLineOrder",
                 "原始观测" => "MagRaw", "机动补偿后结果" => "MagComp",
                 "日改后结果" => "MagDiurnal", "正常场改正值" => "NormalCorrection",
@@ -120,9 +120,18 @@ public static class IntermediateCsvSegmentationService
         }
         var map = new Dictionary<string, int>
         {
-            ["Date"] = Find("日期", "Date", "DateUtc"), ["Time"] = Find("时间", "Time", "TimeUtc"),
-            ["Longitude"] = Find("经度", "Longitude", "Lon"), ["Latitude"] = Find("纬度", "Latitude", "Lat")
+            ["Date"] = Find(SurveyTableChannels.Date), ["Time"] = Find(SurveyTableChannels.Time),
+            ["Longitude"] = Find(SurveyTableChannels.Longitude), ["Latitude"] = Find(SurveyTableChannels.Latitude)
         };
+        foreach (var (role, aliases) in new[]
+        {
+            ("SourceLine", SurveyTableChannels.Line), ("Altitude", SurveyTableChannels.Altitude),
+            ("RawMag", SurveyTableChannels.RawMag), ("Rigai", SurveyTableChannels.Rigai)
+        })
+        {
+            int index = SurveyTableChannels.Find(columns, aliases);
+            if (index >= 0) map[role] = index;
+        }
         var rows = new List<IntermediateCsvRow>();
         var samples = new List<UavMagCanonicalSample>();
         var windows = new List<MissionTimeWindow>();
@@ -225,6 +234,7 @@ public static class IntermediateCsvSegmentationService
             string digits = parts[0].PadLeft(6, '0');
             clock = digits[..2] + ":" + digits[2..4] + ":" + digits[4..] + (parts.Length == 2 ? "." + parts[1] : "");
         }
+        if (clock.Length > 1 && char.IsAsciiDigit(clock[0]) && clock[1] == ':') clock = "0" + clock;
         if (!TimeSpan.TryParseExact(clock, [@"hh\:mm\:ss", @"hh\:mm\:ss\.FFFFFFF"], Invariant, out var tod) ||
             tod < TimeSpan.Zero || tod >= TimeSpan.FromDays(1)) throw new FormatException("时间超出有效范围");
         // Zero offset is an adapter transport only; this is NOT a confirmed UTC timestamp.

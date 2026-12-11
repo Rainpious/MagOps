@@ -5,11 +5,11 @@ internal sealed class SectionTabs : TabControl
 {
     private readonly bool _underline;
 
-    public SectionTabs(bool underline = false)
+    public SectionTabs(bool underline = true)
     {
         _underline = underline;
         ShowToolTips = true;
-        if (_underline) Padding = new Point(13, 7);
+        if (_underline) Padding = new Point(10, 4);
         SetDrawingMode();
     }
 

@@ -4,8 +4,11 @@ namespace MagOps.Desktop;
 
 internal sealed class WorkspaceSurface : Panel
 {
-    internal WorkspaceSurface()
+    private readonly int _radius;
+
+    internal WorkspaceSurface(int radius = UiTheme.PanelRadius)
     {
+        _radius = radius;
         DoubleBuffered = true;
         ResizeRedraw = true;
         BackColor = UiTheme.Surface;
@@ -14,6 +17,7 @@ internal sealed class WorkspaceSurface : Panel
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
+        if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
         if (SystemInformation.HighContrast)
         {
             e.Graphics.Clear(SystemColors.Window);
@@ -22,23 +26,18 @@ internal sealed class WorkspaceSurface : Panel
         }
 
         e.Graphics.Clear(Parent?.BackColor ?? UiTheme.Workspace);
-        int curve = Math.Min(LogicalToDeviceUnits(14), Math.Min(ClientSize.Width, ClientSize.Height) - 1);
-        if (curve < 2) return;
-        float right = ClientSize.Width - 1f;
-        float bottom = ClientSize.Height - 1f;
-        using var outline = new GraphicsPath();
-        outline.AddArc(0, 0, curve, curve, 180, 90);
-        outline.AddArc(right - curve, 0, curve, curve, 270, 90);
-        outline.AddArc(right - curve, bottom - curve, curve, curve, 0, 90);
-        outline.AddArc(0, bottom - curve, curve, curve, 90, 90);
-        outline.CloseFigure();
-        var smoothing = e.Graphics.SmoothingMode;
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        float stroke = DeviceDpi / 96f;
+        float inset = stroke / 2;
+        using var outline = UiGeometry.Outline(
+            new RectangleF(inset, inset, ClientSize.Width - stroke, ClientSize.Height - stroke),
+            Math.Max(0, _radius * stroke - inset));
+        var state = e.Graphics.Save();
+        e.Graphics.SmoothingMode = _radius == 0 ? SmoothingMode.None : SmoothingMode.AntiAlias;
         using var fill = new SolidBrush(UiTheme.Surface);
-        using var stroke = new Pen(UiTheme.Border);
+        using var border = new Pen(UiTheme.Border, stroke);
         e.Graphics.FillPath(fill, outline);
-        e.Graphics.DrawPath(stroke, outline);
-        e.Graphics.SmoothingMode = smoothing;
+        e.Graphics.DrawPath(border, outline);
+        e.Graphics.Restore(state);
     }
 
     protected override void OnSystemColorsChanged(EventArgs e)

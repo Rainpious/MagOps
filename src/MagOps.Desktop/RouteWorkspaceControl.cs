@@ -122,8 +122,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private readonly TabPage _routePointsTab = new("当前架次航点") { Padding = Padding.Empty };
     private TabPage _preferredMapTab;
     private TabPage _selectedPreviewTab;
-    private IReadOnlyList<RouteSortieViewRow>? _pendingSortieRows;
-    private int _pendingSortieIndex;
+    private IReadOnlyList<RouteSortieViewRow> _sortieRows = [];
+    private int _selectedSortieIndex;
     private IReadOnlyList<RoutePointViewRow>? _pendingPointRows;
 
     private enum RouteLayout { Inputs, Map, Points, Output }
@@ -142,6 +142,12 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private readonly List<string> _routeKmlDirectoryPaths = [];
     private bool _routeKmlDirectorySelectorSyncing;
     private bool _suppressSortieSelectionChanged;
+    private WpfRouting.RouteSortieRail? _routeRail;
+    private PreviewMapFrame? _routeMapFrame;
+    private RoutePlanResult? _previewBoundaryPlan;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<RoutePlanResult, IReadOnlyList<IReadOnlyList<IReadOnlyList<AccessPoint>>>>? ResolvePreviewBoundary { get; set; }
     private int _takeoffAnchorModeIndex;
     private int _flightDirectionIndex;
     private string _takeoffAnchorRef = "";
@@ -826,16 +832,15 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         var exportSummary = UiComponents.HelpLabel("");
         void UpdateExportSummary()
         {
-            var row = _routeSorties.CurrentRow?.DataBoundItem as RouteSortieViewRow;
+            var row = _sortieRows.ElementAtOrDefault(_selectedSortieIndex);
             string selected = string.IsNullOrWhiteSpace(row?.Name) ? "" : $" · 选中 {row.Name}";
-            string count = _routeSorties.Rows.Count == 0 ? "" : $" · 预览 {_routeSorties.Rows.Count} 个架次";
+            string count = _sortieRows.Count == 0 ? "" : $" · 预览 {_sortieRows.Count} 个架次";
             string altitude = !_routeKmlUseTerrain.Checked ? "不写入高程"
                 : string.IsNullOrWhiteSpace(GetTerrainDemPath()) ? "将检查地形覆盖"
                 : "离地高 " + _routeAgl.Text + " m · 已选地形，导出时检查覆盖";
             exportSummary.Text = "正式航线 · 每架次一个 KML · " + altitude + count + selected;
         }
         _routeKmlUseTerrain.CheckedChanged += (_, _) => UpdateExportSummary();
-        _routeSorties.CurrentCellChanged += (_, _) => UpdateExportSummary();
         _routeTerrainDem.TextChanged += (_, _) => UpdateExportSummary();
         _routeAgl.TextChanged += (_, _) => UpdateExportSummary();
         exportSection.Controls.Add(exportSummary, 0, 0);
@@ -878,9 +883,10 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 
         _routeSorties.CurrentCellChanged += (_, _) =>
         {
-            if (!_suppressSortieSelectionChanged)
-                _actions.SortieSelectionChanged();
+            if (!_suppressSortieSelectionChanged && _routeSorties.CurrentRow?.DataBoundItem is RouteSortieViewRow row)
+                CommitSortieSelection(row.Index - 1);
         };
+        _routePreview.SortieClicked += SelectSortie;
         _routePreview.Dock = DockStyle.Fill;
         _routePreview.Margin = Padding.Empty;
         _routePreview.Cursor = Cursors.Cross;
@@ -962,36 +968,53 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     {
         _routeMainSplit = new SplitContainer
         {
+            Name = "FormalRoutePreviewSplit",
             AccessibleName = "航线地图和架次",
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterWidth = 6,
+            SplitterWidth = 8,
             Margin = Padding.Empty,
-            BackColor = UiTheme.Border
+            BackColor = UiTheme.Workspace
         };
 
-        var leftLayout = new TableLayoutPanel
+        var details = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 3,
             Margin = Padding.Empty,
-            Padding = new Padding(0, 0, 6, 0),
+            Padding = new Padding(1),
             BackColor = UiTheme.Surface
         };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
-        leftLayout.Controls.Add(new Label
+        details.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        details.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        details.Controls.Add(new Label
         {
-            Text = "架次与长度",
+            Text = "架次与航程",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             Font = UiTheme.SectionFont,
             ForeColor = UiTheme.TextPrimary,
-            Padding = new Padding(8, 0, 0, 0)
+            Padding = new Padding(8, 0, 0, 0),
+            Margin = Padding.Empty
         }, 0, 0);
-        leftLayout.Controls.Add(_routeSorties, 0, 1);
+        if (_nativeRouteScreen is null)
+        {
+            _routeRail = new WpfRouting.RouteSortieRail();
+            _routeRail.SortieSelected += SelectSortie;
+            details.Controls.Add(new System.Windows.Forms.Integration.ElementHost
+            {
+                Name = "RouteSortieRail",
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                Child = _routeRail
+            }, 0, 1);
+        }
+        else
+        {
+            details.Controls.Add(_routeSorties, 0, 1);
+        }
 
         var edit = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true,
             AutoScroll = false, Padding = new Padding(3), Margin = Padding.Empty, BackColor = UiTheme.SurfaceMuted };
@@ -1006,18 +1029,29 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             ("设计工作量", () => EstimateRequested?.Invoke()),
             ("添加踏勘轨迹", () => _actions.ManageAccessPlanning()),
             ("重新生成", () => _actions.Regenerate())));
-        leftLayout.Controls.Add(edit, 0, 2);
+        details.Controls.Add(edit, 0, 2);
         void FitSortieActions()
         {
-            int available = leftLayout.ClientSize.Width - leftLayout.Padding.Horizontal;
+            int available = details.ClientSize.Width - details.Padding.Horizontal;
             if (available <= 0) return;
             int height = edit.GetPreferredSize(new Size(available, 0)).Height;
-            if (leftLayout.RowStyles[2].Height != height)
-                leftLayout.RowStyles[2].Height = height;
+            if (details.RowStyles[2].Height != height)
+                details.RowStyles[2].Height = height;
         }
-        leftLayout.SizeChanged += (_, _) => FitSortieActions();
+        details.SizeChanged += (_, _) => FitSortieActions();
         edit.Layout += (_, _) => FitSortieActions();
-        _routeMainSplit.Panel1.Controls.Add(leftLayout);
+        var detailFrame = new WorkspaceSurface { Dock = DockStyle.Fill, Padding = new Padding(1) };
+        detailFrame.Controls.Add(details);
+        _routeMainSplit.Panel2.Controls.Add(detailFrame);
+        void AlignPreviewHeaders()
+        {
+            bool sideBySide = _routeMainSplit.Orientation == Orientation.Vertical;
+            int top = sideBySide ? Math.Max(0, _routePreviewTabs.DisplayRectangle.Top) : 0;
+            int height = _routeMapFrame?.HeaderHeight ?? LogicalToDeviceUnits(UiTheme.ButtonHeight);
+            var padding = new Padding(0, top, 0, 0);
+            if (_routeMainSplit.Panel2.Padding != padding) _routeMainSplit.Panel2.Padding = padding;
+            if (details.RowStyles[0].Height != height) details.RowStyles[0].Height = height;
+        }
 
         _routePreviewTabs.Dock = DockStyle.Fill;
         _routePreviewTabs.Margin = Padding.Empty;
@@ -1040,7 +1074,10 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                     SetLayoutSelection(RouteLayout.Map);
             }
         };
-        _routeMainSplit.Panel2.Controls.Add(_routePreviewTabs);
+        _routeMainSplit.Panel1.Controls.Add(_routePreviewTabs);
+        _routeMainSplit.SizeChanged += (_, _) => FitPreviewSplit();
+        _routeMainSplit.Layout += (_, _) => AlignPreviewHeaders();
+        _routePreviewTabs.Layout += (_, _) => AlignPreviewHeaders();
         return _routeMainSplit;
     }
 
@@ -1428,25 +1465,48 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             value;
     }
 
-    internal int GetSelectedSortieIndex() =>
-        _routeSorties.CurrentRow?.Index ?? _pendingSortieIndex;
+    internal int GetSelectedSortieIndex() => _selectedSortieIndex;
+
+    private void SelectSortie(int routeIndex)
+    {
+        if (routeIndex < 0 || routeIndex >= _sortieRows.Count || routeIndex == _selectedSortieIndex)
+            return;
+        if (_routeRail is not null)
+        {
+            CommitSortieSelection(routeIndex);
+            return;
+        }
+        var row = _routeSorties.Rows.Cast<DataGridViewRow>()
+            .FirstOrDefault(item => item.DataBoundItem is RouteSortieViewRow model && model.Index == routeIndex + 1);
+        if (row is not null)
+            _routeSorties.CurrentCell = row.Cells[nameof(RouteSortieViewRow.Name)];
+    }
+
+    private void CommitSortieSelection(int routeIndex)
+    {
+        _selectedSortieIndex = routeIndex;
+        _routeRail?.Select(routeIndex);
+        _refreshRouteExportSummary?.Invoke();
+        _actions.SortieSelectionChanged();
+    }
 
     internal void ShowSortieRows(IReadOnlyList<RouteSortieViewRow> rows, int selected)
     {
-        if (_routeEditSection is null)
-        {
-            _pendingSortieRows = rows;
-            _pendingSortieIndex = Math.Clamp(selected, 0, Math.Max(0, rows.Count - 1));
-            return;
-        }
-
-        BindSortieRows(rows, selected);
+        _sortieRows = rows;
+        _selectedSortieIndex = Math.Clamp(selected, 0, Math.Max(0, rows.Count - 1));
+        if (_routeEditSection is not null) BindSortieRows(rows, _selectedSortieIndex);
+        _refreshRouteExportSummary?.Invoke();
     }
 
     private void BindSortieRows(IReadOnlyList<RouteSortieViewRow> rows, int selected)
     {
-        _suppressSortieSelectionChanged =
-            true;
+        if (_routeRail is not null)
+        {
+            _routeRail.SetRows(rows, selected);
+            return;
+        }
+
+        _suppressSortieSelectionChanged = true;
         try
         {
             _routeSorties.DataSource =
@@ -1520,7 +1580,13 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private static void SortieCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
         if (sender is not DataGridView grid || e.RowIndex < 0 || e.RowIndex >= grid.Rows.Count) return;
-        if (grid.Rows[e.RowIndex].Cells[nameof(RouteSortieViewRow.Status)].Value?.ToString() == "OVER_LIMIT")
+        if (grid.Rows[e.RowIndex].DataBoundItem is not RouteSortieViewRow row) return;
+        if (grid.Columns[e.ColumnIndex].DataPropertyName == nameof(RouteSortieViewRow.Status))
+        {
+            e.Value = row.LimitDisplay;
+            e.FormattingApplied = true;
+        }
+        if (row.IsOverLimit)
         {
             e.CellStyle.ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : UiTheme.Danger;
             e.CellStyle.SelectionForeColor = SystemInformation.HighContrast ? SystemColors.HighlightText : UiTheme.Danger;
@@ -1540,6 +1606,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             BindPointRows(rows);
 
         _routePreview.Plan = plan;
+        _routePreview.SortieRows = _sortieRows;
+        RefreshPreviewBoundary();
         _routePreview.SelectedSortieIndex = selectedSortieIndex;
         _routePreview.SelectedSortieState = selectedSortieState;
         _routePreview.Invalidate();
@@ -1589,9 +1657,12 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     internal void ClearRoutePreview()
     {
         ClearExportReceipt();
-        _routePreview.Plan =
-            null;
-        _routePreview.Invalidate();
+        _previewBoundaryPlan = null;
+        _routeMapFrame?.CloseLegend();
+        ShowSortieRows([], 0);
+        _routePreview.Plan = null;
+        _routePreview.SortieRows = [];
+        _routePreview.SetBoundary([]);
     }
 
     internal void ShowRoutePreviewTab() => RequestMapPreview(_routeMapTab);
@@ -1693,8 +1764,6 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             ShowLayout(RouteLayout.Inputs);
         _preferredMapTab = _routeMapTab;
         _selectedPreviewTab = _routeMapTab;
-        _pendingSortieRows = null;
-        _pendingSortieIndex = 0;
         _pendingPointRows = null;
         _dismissTerrain?.Invoke();
         _routeCentralMeridian.Clear();
@@ -1725,8 +1794,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             null;
         _routePoints.DataSource =
             null;
-        _routePreview.Plan =
-            null;
+        ClearRoutePreview();
         _routePreview.SelectedSortieIndex =
             -1;
         _routePreview.SelectedSortieState =
@@ -1943,11 +2011,8 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                 {
                     _routeEditSection = BuildRouteEditSection(tab);
                     _routeWorkflowLayout.Controls.Add(_routeEditSection, 0, 1);
-                    if (_pendingSortieRows is { } rows)
-                    {
-                        BindSortieRows(rows, _pendingSortieIndex);
-                        _pendingSortieRows = null;
-                    }
+                    if (_sortieRows.Count > 0)
+                        BindSortieRows(_sortieRows, _selectedSortieIndex);
                 }
                 else
                 {
@@ -1997,13 +2062,25 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 
         if (tab == _routeMapTab)
         {
-            tab.Controls.Add(_routePreview);
+            _routeMapFrame = new PreviewMapFrame("正式航线", _routePreview,
+                () => _routePreview.VisibleLayers.Select(ink => PreviewMapFrame.MapLayer(ink)));
+            tab.Controls.Add(_routeMapFrame);
+            RefreshPreviewBoundary();
             if (LaunchSitePlanning.Enabled) tab.Controls.Add(BuildSiteEditorBar());
         }
         else if (tab == _routePartitionTab)
             tab.Controls.Add(_routePartitionOverview);
         else if (tab == _subdivisionPreviewTab)
-            tab.Controls.Add(_routeSubdivisionPreview);
+            tab.Controls.Add(new PreviewMapFrame("工区分区", _routeSubdivisionPreview, _routeSubdivisionPreview.Legend));
+    }
+
+    private void RefreshPreviewBoundary()
+    {
+        if (_routeMapFrame is null || _routePreview.Plan is not { } plan || ReferenceEquals(plan, _previewBoundaryPlan))
+            return;
+        _previewBoundaryPlan = plan;
+        _routeMapFrame.CloseLegend();
+        _routePreview.SetBoundary(ResolvePreviewBoundary?.Invoke(plan) ?? []);
     }
 
     private void EnsurePointTable()
@@ -2095,56 +2172,29 @@ internal sealed partial class RouteWorkspaceControl : UserControl
                 _routeWorkflowLayout.RowStyles[1].Height = height;
         }
 
-        SplitContainer? splitter =
-            _routeMainSplit;
-        if (splitter is null ||
-            splitter.IsDisposed)
-        {
-            return;
-        }
+        FitPreviewSplit();
+    }
 
-        int available =
-            splitter.ClientSize.Width -
-            splitter.SplitterWidth;
-        if (available <= 0)
-            return;
+    private void FitPreviewSplit()
+    {
+        if (_routeMainSplit is not { IsDisposed: false } splitter) return;
+        int width = splitter.ClientSize.Width;
+        int height = splitter.ClientSize.Height;
+        if (width < 2 || height < 2) return;
 
-        int min1 =
-            Math.Min(
-                180,
-                Math.Max(
-                    100,
-                    available / 5));
-        int min2 =
-            Math.Min(
-                300,
-                Math.Max(
-                    140,
-                    available / 4));
-        if (available <= min1 + min2)
-            return;
+        bool stacked = width < LogicalToDeviceUnits(470);
+        var orientation = stacked ? Orientation.Horizontal : Orientation.Vertical;
+        if (splitter.Orientation != orientation) splitter.Orientation = orientation;
+        int axis = (stacked ? height : width) - splitter.SplitterWidth;
+        int min = splitter.Panel1MinSize;
+        int max = axis - splitter.Panel2MinSize;
+        if (max < min) return;
 
-        int desired =
-            (int)Math.Round(
-                available * 0.30);
-        int max =
-            available - min2;
-        desired =
-            Math.Clamp(
-                desired,
-                min1,
-                max);
-
-        int current =
-            splitter.SplitterDistance;
-        if (current < min1 ||
-            current > max ||
-            current < available * 0.16 ||
-            current > available * 0.42)
-        {
-            splitter.SplitterDistance =
-                desired;
-        }
+        int details = stacked
+            ? (int)Math.Round(axis * .35)
+            : Math.Clamp((int)Math.Round(axis * .34), LogicalToDeviceUnits(196), LogicalToDeviceUnits(294));
+        int desired = Math.Clamp(axis - details, min, max);
+        if (splitter.SplitterDistance != desired) splitter.SplitterDistance = desired;
     }
 
     private static void SelectCombo(

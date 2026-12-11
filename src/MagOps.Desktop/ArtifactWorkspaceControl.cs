@@ -641,6 +641,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             _scopeList.Items.Clear();
             foreach (ArtifactScopeItem item in items)
                 _scopeList.Items.Add(item);
+            UiTheme.FitListWidth(_scopeList);
             _scopeList.EndUpdate();
 
             int selected = 0;

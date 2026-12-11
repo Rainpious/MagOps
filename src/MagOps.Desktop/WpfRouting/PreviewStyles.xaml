@@ -1,0 +1,115 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style x:Key="TieButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource TieText}"/>
+      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="{DynamicResource TieControlRadius}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
+                <Setter TargetName="Surface" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Surface" Property="Opacity" Value="{DynamicResource TiePressedOpacity}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value="{DynamicResource TieDisabledOpacity}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="TieQuiet" TargetType="Button" BasedOn="{StaticResource TieButton}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
+      <Setter Property="FontWeight" Value="Normal"/>
+    </Style>
+    <Style x:Key="TiePrimary" TargetType="Button" BasedOn="{StaticResource TieButton}">
+      <Setter Property="Foreground" Value="{DynamicResource TieOnAccent}"/>
+      <Setter Property="Background" Value="{DynamicResource TieAccent}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieAccent}"/>
+    </Style>
+    <Style x:Key="TieCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style x:Key="TieOverlay" TargetType="Border" BasedOn="{StaticResource TieCard}">
+      <Setter Property="CornerRadius" Value="{DynamicResource TieOverlayRadius}"/>
+    </Style>
+    <Style x:Key="TieSmall" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
+      <Setter Property="FontSize" Value="{DynamicResource TieCaptionSize}"/>
+    </Style>
+    <Style x:Key="TieField" TargetType="TextBox">
+      <Setter Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="5,0"/>
+      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
+      <Setter Property="Margin" Value="4,0,9,0"/>
+      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TieText}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Field" CornerRadius="{DynamicResource TieControlRadius}"
+                    BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"
+                    Background="{TemplateBinding Background}">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="TieFlightRow" TargetType="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,0,3"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Surface" CornerRadius="{DynamicResource TieCardRadius}" Background="{DynamicResource TieMutedSurface}"
+                    BorderBrush="{DynamicResource TieRule}" BorderThickness="1" Padding="6,4">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource TieSelection}"/>
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+</ResourceDictionary>

@@ -43,7 +43,7 @@ public sealed partial class MainForm
             ("EndUtc","结束 UTC",160),("Count","点数",65),("Line","测线",140),("SourceFile","来源",240) })
             _diurnalQualityGrid.Columns.Add(new DataGridViewTextBoxColumn {DataPropertyName=column.Item1,HeaderText=column.Item2,Width=column.Item3});
         _diurnalQualityGrid.SelectionChanged+=(_,_)=>SelectDiurnalQualityInterval();
-        root.Controls.Add(_diurnalQualityGrid,0,2);root.Controls.Add(_diurnalQualityMap,0,3);root.Controls.Add(_diurnalQualityDetail,0,4);
+        root.Controls.Add(_diurnalQualityGrid,0,2);root.Controls.Add(new PreviewMapFrame("日变质量", _diurnalQualityMap),0,3);root.Controls.Add(_diurnalQualityDetail,0,4);
         page.Controls.Add(root); InvalidateDiurnalQuality();return page;
     }
 

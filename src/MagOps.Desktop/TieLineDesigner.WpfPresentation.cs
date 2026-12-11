@@ -76,7 +76,7 @@ internal sealed partial class TieLineDesigner
     }
 
     internal void ApplyWpfLayout(decimal groups, decimal interval, bool clickMap) =>
-        RunPresentationCommand(clickMap ? "点图布设" : "居中布设", () =>
+        RunPresentationCommand(clickMap ? "手动确认" : "居中布设", () =>
         {
             if (groups != decimal.Truncate(groups) || groups < groupCount.Minimum || groups > groupCount.Maximum)
                 throw new ArgumentException($"组数须为 {groupCount.Minimum}～{groupCount.Maximum} 的整数。");
@@ -166,7 +166,7 @@ internal sealed partial class TieLineDesigner
             bitmap.SetResolution(dpi, dpi);
             wpfMapUnit = dpi / 96;
             using var graphics = Graphics.FromImage(bitmap);
-            graphics.Clear(Color.FromArgb(243, 247, 242));
+            graphics.Clear(PreviewMapStyle.Background);
             RenderMap(graphics, width, height, wpfMapUnit.Value, true);
             return bitmap;
         }

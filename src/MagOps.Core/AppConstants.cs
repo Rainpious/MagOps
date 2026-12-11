@@ -3,7 +3,7 @@ namespace MagOps.Core;
 public static class AppConstants
 {
     public const string SchemaVersion = "0.4";
-    public const string AppVersion = "1.0.0";
+    public const string AppVersion = "1.0.1";
 
     public static readonly string[] ProjectStatuses =
     [

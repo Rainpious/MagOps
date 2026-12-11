@@ -368,6 +368,8 @@ public sealed partial class MainForm : Form
                     RunUi(
                         "坐标转换",
                         ConvertCoordinates),
+                EditWorkareaMeridian: () => RunUi("修改工区中央经线", EditWorkareaCentralMeridian),
+                ImportCoordinateFile: path => RunUi("导入坐标文件", () => ImportCoordinateFile(path)),
                 BindBoundary: () => RunUi("确认工区边界", BindCoordinateBoundary),
                 UseWorkareaRange: () => RunUi("设置当前工区范围", UseCoordinateWorkareaRange),
                 SelectKmlTemplate: path =>
@@ -600,6 +602,7 @@ public sealed partial class MainForm : Form
                         path)));
 
         WireSiteEditor();
+        _routeWorkspace.ResolvePreviewBoundary = ReadRoutePreviewBoundary;
         _routeWorkspace.AlignBoundaryRequested += () => RunUi("沿边定向", AlignRouteToBoundary);
         _routeWorkspace.EstimateRequested += () => RunUi("设计工作量", ShowRouteWorkEstimate);
         _routeWorkspace.CheckLinesRequested += () => RunUi("检查线管理", ManageRouteCheckLines);
@@ -627,6 +630,7 @@ public sealed partial class MainForm : Form
             BuildQualityCheckTab();
             BuildOasisMapTab();
             BuildReportTab();
+            BuildSoftwareInformationTab();
             // Keep these entry points suspended while the tools are reviewed.
             // BuildExcelTab();
             // BuildAnalysisTab();

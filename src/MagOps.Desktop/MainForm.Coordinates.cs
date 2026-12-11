@@ -10,6 +10,13 @@ public sealed partial class MainForm
 {
     private IgrfModelSet? _igrfModelSet;
     private string _coordinateInputSnapshot = "";
+    private CoordinateFileImport? _nonRangeCoordinateFile;
+    private bool IsCoordinateRange(string input) => _nonRangeCoordinateFile?.InputText != input;
+    private void RequireCoordinateRange()
+    {
+        if (!IsCoordinateRange(_coordinateWorkspace.GetInputText()))
+            throw new InvalidOperationException("当前 KML 是点或轨迹。工区边界和范围导出需要面边界。");
+    }
     private string CoordinateInputSignature() => string.Join("|", _coordinateWorkspace.GetInputText(),
         _coordinateWorkspace.GetModeIndex(), _coordinateWorkspace.GetDmsSeparators(), CoordinateDecimalPlaces(), _coordinateWorkspace.GetIncludeZoneNumber());
     private string? _igrfModelSourcePath;
@@ -392,6 +399,7 @@ public sealed partial class MainForm
     private void ResetCoordinateWorkbenchForContextChange()
     {
         _coordAutoLoadedContextKey = "";
+        _nonRangeCoordinateFile = null;
         _lastCoordinateBatch = null;
         _lastCoordinateProjection = null;
         _coordinateWorkspace.ResetForContextChange();
@@ -421,6 +429,77 @@ public sealed partial class MainForm
     private static string F(double? value) =>
         value.HasValue ? value.Value.ToString("0.##########", CultureInfo.InvariantCulture) : "";
 
+    private void ImportCoordinateFile(string? path = null)
+    {
+        var history = FileInteractions.For(this, "coordinate-input");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = "导入坐标文件",
+                Filter = "坐标文件 (*.kml;*.ply;*.csv;*.txt)|*.kml;*.ply;*.csv;*.txt|KML|*.kml|Oasis PLY|*.ply|CSV|*.csv|TXT|*.txt"
+            };
+            history.Prepare(dialog);
+            if (NativeWpf.NativeSpatialDialog.ShowSystem(dialog, this) != DialogResult.OK) return;
+            path = dialog.FileName;
+        }
+
+        var input = CoordinateFileImportService.Read(path, CoordinateInputModeFromWorkspace(), _coordinateWorkspace.GetDmsSeparators());
+        string source = $"已导入 {Path.GetFileName(path)} · {input.Count} 点";
+        bool gaussKruger = _coordinateWorkspace.GetProjectionKind() == CoordinateProjectionKind.GaussKruger;
+        double? workareaMeridian = gaussKruger && IsProjectInitialized() && CurrentWorkareaRelativePath.Length > 0
+            ? _workspace.ReadWorkareaSpatialContext(Root, CurrentWorkareaRelativePath).CentralMeridian
+            : null;
+        double? meridian = workareaMeridian ?? ParseOptionalDouble(_coordinateWorkspace.GetCentralMeridianText(), "中央经线");
+        if (input.EncodedMeridian is { } encoded)
+        {
+            if (!gaussKruger || meridian is { } selected && Math.Abs(selected - encoded) > 1e-9)
+                throw new InvalidDataException($"PLY 带号对应高斯中央子午线 {encoded:g}°，请先核对当前投影设置。");
+            meridian = encoded;
+        }
+        if (input.FullBoundary is { } boundary)
+        {
+            var longitude = boundary.SelectMany(p => p.OuterRing).Select(p => p.Longitude).Order().ToArray();
+            var parameters = _coordinateWorkspace.ReadProjectionParameters(meridian ?? CoordinateService.SuggestGk3CentralMeridian(longitude[longitude.Length / 2]));
+            if (gaussKruger) parameters = parameters with { Datum = "WGS84" };
+            _coordinateWorkspace.PreviewImportedBoundary(path, parameters);
+            history.InputSucceeded(path);
+            SetStatus(source + " · 已在工区形态预览完整边界。");
+            return;
+        }
+
+        _lastCoordinateBatch = null;
+        _lastCoordinateProjection = null;
+        _nonRangeCoordinateFile = input.IsRange ? null : input;
+        _coordinateWorkspace.ShowConversionResults([], []);
+        _coordinateWorkspace.SetModeIndex((int)input.Mode);
+        if (input.EncodedMeridian is { } encodedMeridian && workareaMeridian is null)
+            _coordinateWorkspace.SetCentralMeridianText(F(encodedMeridian));
+        if (input.GeographicKml && gaussKruger) _coordinateWorkspace.SelectDatum("WGS84");
+        if (input.AxisOrder is { } axis)
+            _coordinateWorkspace.SetAxisIndex(axis == XyAxisOrder.NorthingEasting ? 1 : 0);
+        _coordinateWorkspace.SetInputText(input.InputText);
+        _coordinateWorkspace.SetProjectSourceSummary(source);
+        history.InputSucceeded(path);
+        if (input.Mode == CoordinateInputMode.ProjectedXY && gaussKruger && meridian is null)
+        {
+            _coordinateWorkspace.SetWarning("坐标已载入。请填写中央子午线，核对轴序后点击「转换坐标」。");
+            _coordinateWorkspace.SetParameterSummary("等待确认 XY 投影参数。");
+            SetStatus(source);
+            return;
+        }
+        if (gaussKruger && input.Mode != CoordinateInputMode.ProjectedXY && meridian is null)
+            _coordinateWorkspace.SetAutoMeridian(true);
+        ConvertCoordinateInput(restoring: true);
+    }
+
+    private CoordinateInputMode CoordinateInputModeFromWorkspace() => _coordinateWorkspace.GetModeIndex() switch
+    {
+        0 => CoordinateInputMode.Dms,
+        1 => CoordinateInputMode.DecimalDegrees,
+        _ => CoordinateInputMode.ProjectedXY
+    };
+
     private void ConvertCoordinates() => ConvertCoordinateInput(restoring: false);
 
     private void ConvertCoordinateInput(bool restoring)
@@ -429,12 +508,8 @@ public sealed partial class MainForm
         if (string.IsNullOrWhiteSpace(rawInput))
             throw new InvalidOperationException("请粘贴或输入坐标。");
 
-        CoordinateInputMode requestedMode = _coordinateWorkspace.GetModeIndex() switch
-        {
-            0 => CoordinateInputMode.Dms,
-            1 => CoordinateInputMode.DecimalDegrees,
-            _ => CoordinateInputMode.ProjectedXY
-        };
+        CoordinateInputMode requestedMode = CoordinateInputModeFromWorkspace();
+        bool isRange = IsCoordinateRange(rawInput);
 
         string dmsSeparators = _coordinateWorkspace.GetDmsSeparators();
         CoordinateInputMode mode = CoordinateBatchParser.ResolveInputMode(
@@ -451,12 +526,10 @@ public sealed partial class MainForm
         double? central = ParseOptionalDouble(_coordinateWorkspace.GetCentralMeridianText(), "中央经线");
         bool gk = _coordinateWorkspace.GetProjectionKind() == CoordinateProjectionKind.GaussKruger;
         WorkspaceRecord? areaReference = gk && IsProjectInitialized() && CurrentWorkareaRelativePath.Length > 0 ? _workspace.ReadWorkareaSpatialContext(Root, CurrentWorkareaRelativePath) : null;
-        if (areaReference?.CentralMeridian is { } projectCm)
-        {
-            if (!restoring && !_coordinateWorkspace.GetAutoMeridian() && central is { } entered && Math.Abs(entered - projectCm) > 1e-9)
-                throw new InvalidDataException("当前坐标中央经线与工区值不同；请通过顶部“中央经线”栏统一修改工区空间基准。");
+        bool manualChange = !restoring && !_coordinateWorkspace.GetAutoMeridian() &&
+            areaReference?.CentralMeridian is { } current && central is { } entered && Math.Abs(entered - current) > 1e-9;
+        if (!manualChange && areaReference?.CentralMeridian is { } projectCm)
             central = projectCm;
-        }
         double falseEasting = ParseRequiredDouble(_coordinateWorkspace.GetFalseEastingText(), "假东");
         double falseNorthing = ParseRequiredDouble(_coordinateWorkspace.GetFalseNorthingText(), "假北");
         var axis = _coordinateWorkspace.GetAxisIndex() == 1 ? XyAxisOrder.NorthingEasting : XyAxisOrder.EastingNorthing;
@@ -473,7 +546,18 @@ public sealed partial class MainForm
             dmsSeparators,
             decimalPlaces);
         string referenceWarning = "";
-        if (!restoring && areaReference?.CentralMeridian is { } currentCm && mode != CoordinateInputMode.ProjectedXY)
+        if (manualChange)
+        {
+            double requested = converted.CentralMeridian;
+            if (NativeWpf.NativeSpatialDialog.Message(this,
+                    $"将当前工区的中央经线从 {areaReference!.CentralMeridian:g}° 改为 {requested:g}°？\r\n" +
+                    "确认后用新基准转换坐标，原有航线需重新生成并复核。",
+                    "修改工区中央经线", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK ||
+                !ConfirmContextSwitch("修改工区中央经线并重新计算坐标"))
+                return;
+            areaReference = ApplyWorkareaCentralMeridian(requested, "USER_COORDINATE_REFERENCE_MANUAL");
+        }
+        else if (!restoring && areaReference?.CentralMeridian is { } currentCm && mode != CoordinateInputMode.ProjectedXY)
         {
             // Check the geographic input against the confirmed workarea basis before replacing it.
             var suggestion = CoordinateService.SuggestBatchGk3CentralMeridian(converted.Results);
@@ -511,7 +595,7 @@ public sealed partial class MainForm
         {
             double initialCm = converted.CentralMeridian;
             string bands = converted.SuggestedMeridians.Count > 1 ? converted.Warning : "";
-            if (NativeWpf.NativeSpatialDialog.Message(this, $"{bands}本次坐标确定中央经线为 {initialCm:0.########}°。确认作为工区空间基准？确认后各界面复用；后续可在顶部修改。",
+            if (NativeWpf.NativeSpatialDialog.Message(this, $"{bands}本次坐标确定中央经线为 {initialCm:0.########}°。确认作为工区空间基准？确认后各界面复用，后续可在投影参数中修改。",
                     "首次确认工区中央经线", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             var confirmedReference = _workspace.ConfirmWorkareaMeridian(Root, CurrentWorkareaRelativePath, initialCm, "USER_COORDINATE_REFERENCE_CONFIRMED");
@@ -528,10 +612,8 @@ public sealed partial class MainForm
                 "0.########",
                 CultureInfo.InvariantCulture));
         _coordinateInputSnapshot = CoordinateInputSignature();
-        double measuredAreaM2 = CoordinateGeometryMath.PolygonAreaSquareMeters(
-            _lastCoordinateBatch.Results);
-        string measuredAreaText = _lastCoordinateBatch.Results.Count >= 3
-            ? FormatCoordinateArea(measuredAreaM2)
+        string measuredAreaText = isRange && _lastCoordinateBatch.Results.Count >= 3
+            ? FormatCoordinateArea(CoordinateGeometryMath.PolygonAreaSquareMeters(_lastCoordinateBatch.Results))
             : "";
         _coordinateWorkspace.SetWarning(
             $"已转换 {_lastCoordinateBatch.Results.Count} 个坐标点。" +
@@ -573,13 +655,13 @@ public sealed partial class MainForm
             })
             .ToList();
 
-        _coordinateWorkspace.ShowConversionResults(
-            viewRows,
-            _lastCoordinateBatch.Results);
+        _coordinateWorkspace.ShowConversionResults(viewRows, _lastCoordinateBatch.Results, isRange,
+            isRange || _nonRangeCoordinateFile!.ConnectPoints);
 
-        var measurementRows = CoordinateRegistryService.MeasurementParameters(_lastCoordinateBatch, _lastCoordinateProjection);
+        var measurementRows = isRange ? CoordinateRegistryService.MeasurementParameters(_lastCoordinateBatch, _lastCoordinateProjection) : [];
         string M(string key) => measurementRows.Single(p => p.Name == key).Value;
-        string compact = $"测算面积：{M("测算面积_m2")} m² / {M("测算面积_km2")} km²" + Environment.NewLine +
+        string compact = !isRange ? "KML 点或轨迹坐标，可复制、登记或导出 CSV。"
+            : $"测算面积：{M("测算面积_m2")} m² / {M("测算面积_km2")} km²" + Environment.NewLine +
             $"重心 E/N：{M("工区重心_E_m")}, {M("工区重心_N_m")} m" + Environment.NewLine +
             $"重心经纬度：{M("工区重心经度_deg")}, {M("工区重心纬度_deg")}° ({M("重心经纬度基准")})" + Environment.NewLine + M("工区重心类型");
         _coordinateWorkspace.SetParameterSummary(
@@ -589,7 +671,7 @@ public sealed partial class MainForm
             (parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning + Environment.NewLine : "") +
             string.Join(Environment.NewLine, CoordinateProjectionService.DefinitionParameters(parameters).Select(p => p.Name + "：" + p.Value)) + Environment.NewLine +
             string.Join(Environment.NewLine, measurementRows.Select(p => p.Name + "：" + p.Value)) +
-            Environment.NewLine + "按输入点序计算，未验证完整工区边界；凹面或多区域的重心可能在边界外。", compact);
+            (isRange ? Environment.NewLine + "按输入点序计算，未验证完整工区边界；凹面或多区域的重心可能在边界外。" : ""), compact);
 
         SetStatus(
             $"坐标转换完成：{_lastCoordinateBatch.Results.Count} 点，中央经线 {_lastCoordinateBatch.CentralMeridian:g}°" +
@@ -679,7 +761,8 @@ public sealed partial class MainForm
             mode,
             parameters,
             CoordinateDecimalPlaces(),
-            _coordinateWorkspace.GetIncludeZoneNumber());
+            _coordinateWorkspace.GetIncludeZoneNumber(),
+            includeAreaMeasurement: IsCoordinateRange(_coordinateWorkspace.GetInputText()));
 
         RegisterGeneratedBusinessFile(
             outputPath,
@@ -694,6 +777,7 @@ public sealed partial class MainForm
 
     private void ExportOasisPly()
     {
+        RequireCoordinateRange();
         RequireCurrentCoordinateProjection();
         if (_lastCoordinateBatch is null ||
             _lastCoordinateBatch.Results.Count == 0)
@@ -1028,6 +1112,7 @@ public sealed partial class MainForm
 
     private void ExportCoordinateKmlRange()
     {
+        RequireCoordinateRange();
         var projection = RequireCurrentCoordinateProjection();
         if (_lastCoordinateBatch is null ||
             _lastCoordinateBatch.Results.Count < 3)

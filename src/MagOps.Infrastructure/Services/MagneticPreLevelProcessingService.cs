@@ -64,6 +64,8 @@ public static class MagneticPreLevelProcessingService
     public const string Formula = "dTgz = rigai + T0 - Tof";
     public const string RigaiFormula = "rigai = Rover - BaseUsed";
 
+    internal static double CenteredT0(double residualSum, int records) => -(residualSum / records);
+
     public static MagneticPreLevelProcessingSummary WriteProcessingCsv(
         string path,
         IReadOnlyList<UavMagCanonicalSample> allRover,
@@ -324,7 +326,7 @@ public static class MagneticPreLevelProcessingService
             double? fixedT0Nt = options.T0Mode switch
             {
                 MagneticT0Mode.AutoGlobal when igrfRecords > 0 =>
-                    -(rawDtSum / igrfRecords),
+                    CenteredT0(rawDtSum, igrfRecords),
                 MagneticT0Mode.ManualFixed => options.ManualT0Nt,
                 _ => null
             };

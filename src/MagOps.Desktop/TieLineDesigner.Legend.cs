@@ -1,67 +1,16 @@
 using System.Drawing.Drawing2D;
+using static MagOps.Desktop.PreviewMapStyle;
 
 namespace MagOps.Desktop;
 
 internal sealed partial class TieLineDesigner
 {
-    private enum MapInk { Boundary, Zero, One, Covered, FocusMain, Group, Other, Extension, Connector, Access, Home, Handle, Cut, Preview }
     private readonly Button legendToggle = new() { Text = "图例  ▴", AutoSize = true, TabStop = true, FlatStyle = FlatStyle.Flat, BackColor = Color.White };
     private readonly TableLayoutPanel legendHost = new() { Dock = DockStyle.Right, ColumnCount = 1, RowCount = 2, BackColor = Color.White };
     private readonly Canvas legendBody = new() { AutoScroll = true, Dock = DockStyle.Fill, BackColor = Color.White };
     private MapInk[] legendItems = [];
     private bool legendExpanded = true;
     private float Unit => wpfMapUnit ?? map.DeviceDpi / 96f;
-
-    private static (string Label, Color Color, float Width, DashStyle Dash) Style(MapInk key) => key switch
-    {
-        MapInk.Boundary => ("工区边界", Color.FromArgb(73,89,103), 1.4f, DashStyle.Solid),
-        MapInk.Zero => ("零交会", Color.FromArgb(109,75,158), 1.45f, DashStyle.DashDot),
-        MapInk.One => ("一次交会", Color.FromArgb(64,116,148), 1.4f, DashStyle.Dash),
-        MapInk.Covered => ("至少两次交会", Color.FromArgb(164,178,187), 1.05f, DashStyle.Solid),
-        MapInk.FocusMain => ("选中正式测线", Color.FromArgb(35,70,148), 2.5f, DashStyle.Solid),
-        MapInk.Group => ("当前执行段", Color.FromArgb(0,107,111), 3.3f, DashStyle.Solid),
-        MapInk.Other => ("其他切割线", Color.FromArgb(121,160,161), 1.6f, DashStyle.Solid),
-        MapInk.Extension => ("切割线外延", Color.FromArgb(0,107,111), 2.3f, DashStyle.Custom),
-        MapInk.Connector => ("连接段", Color.FromArgb(174,32,103), 2.5f, DashStyle.Dash),
-        MapInk.Access => ("接入 / 返航", Color.FromArgb(91,103,117), 2f, DashStyle.Dot),
-        MapInk.Home => ("起降点", Color.FromArgb(43,109,56), 1.7f, DashStyle.Solid),
-        MapInk.Handle => ("整组拖动手柄", Color.FromArgb(37,81,140), 1.7f, DashStyle.Solid),
-        MapInk.Cut => ("母线切点", Color.FromArgb(110,55,152), 1.5f, DashStyle.Solid),
-        MapInk.Preview => ("编辑预览", Color.DarkOrange, 2f, DashStyle.Solid),
-        _ => throw new ArgumentOutOfRangeException(nameof(key))
-    };
-
-    private static Pen MapPen(MapInk key, float unit)
-    {
-        var style = Style(key);
-        var pen = new Pen(style.Color, style.Width * unit);
-        if (style.Dash == DashStyle.Custom) pen.DashPattern = [6f, 3f];
-        else pen.DashStyle = style.Dash;
-        return pen;
-    }
-
-    private static void DrawMapSymbol(Graphics g, MapInk key, PointF p, float unit)
-    {
-        float r = unit * (key == MapInk.Cut ? 3.5f : 6.5f);
-        using var pen = MapPen(key,unit);
-        using var fill = new SolidBrush(key == MapInk.Home ? Color.Honeydew : key == MapInk.Cut ? pen.Color : Color.White);
-        if (key == MapInk.Cut) { g.FillRectangle(fill,p.X-r,p.Y-r,2*r,2*r); return; }
-        PointF[] shape = key == MapInk.Home
-            ? [new(p.X,p.Y-r),new(p.X+r,p.Y+r),new(p.X-r,p.Y+r)]
-            : [new(p.X,p.Y-r),new(p.X+r,p.Y),new(p.X,p.Y+r),new(p.X-r,p.Y)];
-        g.FillPolygon(fill,shape); g.DrawPolygon(pen,shape);
-    }
-
-    private static void Chevron(Graphics g, PointF p, float dx, float dy, Color color, float unit)
-    {
-        float r = 9f * unit;
-        PointF[] path = [new(p.X-r*dx/2-r*dy*.5f,p.Y-r*dy/2+r*dx*.5f),
-                        new(p.X+r*dx/2,p.Y+r*dy/2),
-                        new(p.X-r*dx/2+r*dy*.5f,p.Y-r*dy/2-r*dx*.5f)];
-        using var halo = new Pen(Color.White, 4.5f*unit) { LineJoin = LineJoin.Round };
-        using var ink = new Pen(color, 2.1f*unit) { LineJoin = LineJoin.Round };
-        g.DrawLines(halo,path); g.DrawLines(ink,path);
-    }
 
     private void InstallMapLegend()
     {

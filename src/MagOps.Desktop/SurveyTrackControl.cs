@@ -29,7 +29,7 @@ internal sealed class SurveyTrackControl : UserControl
             if (_roads.SelectedIndex >= 0)
                 Commit(_data with { Roads = _data.Roads.Where((_, i) => i != _roads.SelectedIndex).ToList() });
         })));
-        Controls.Add(_map); Controls.Add(_roads); Controls.Add(_status); Controls.Add(bar);
+        Controls.Add(new PreviewMapFrame("踏勘轨迹", _map)); Controls.Add(_roads); Controls.Add(_status); Controls.Add(bar);
     }
     internal void SetData(AccessPlanningData data, IEnumerable<AccessPoint>? context = null)
     {

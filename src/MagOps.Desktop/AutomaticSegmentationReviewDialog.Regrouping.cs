@@ -1,4 +1,4 @@
-﻿using MagOps.Application;
+using MagOps.Application;
 using MagOps.Infrastructure.Services;
 using MagOps.Core.Domain;
 

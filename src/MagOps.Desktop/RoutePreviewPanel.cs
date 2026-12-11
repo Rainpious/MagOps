@@ -1,3 +1,4 @@
+using static MagOps.Desktop.PreviewMapStyle;
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MagOps.Core.Routes;
@@ -7,12 +8,40 @@ namespace MagOps.Desktop;
 internal sealed partial class RoutePreviewPanel : Panel
 {
     private float UiScale => Math.Max(1f, DeviceDpi / 96f);
-    private float PlotLeft => 38f * UiScale;
-    private float PlotRight => 24f * UiScale;
-    private float PlotTop => 40f * UiScale;
-    private float PlotBottom => 52f * UiScale;
+    private float PlotLeft => 26f * UiScale;
+    private float PlotRight => 20f * UiScale;
+    private float PlotTop => 24f * UiScale;
+    private float PlotBottom => 25f * UiScale;
     private readonly PreviewNavigation _navigation;
     private RoutePlanResult? _navigationPlan;
+    private IReadOnlyList<IReadOnlyList<IReadOnlyList<AccessPoint>>> _boundary = [];
+    private IReadOnlyList<IReadOnlyList<IReadOnlyList<(double X, double Y)>>> _physicalBoundary = [];
+    private readonly HashSet<MapInk> _usedLayers = [];
+    private readonly List<(int Sortie, PointF Start, PointF End)> _routeHits = [];
+    private bool _consumeCutClick;
+    private RoutePlanResult? _physicalPlan;
+    private double _longitudeScale = 1;
+
+
+    internal event Action<int>? SortieClicked;
+    internal IEnumerable<MapInk> VisibleLayers => LegendOrder.Where(_usedLayers.Contains);
+
+    internal void SetBoundary(IReadOnlyList<IReadOnlyList<IReadOnlyList<AccessPoint>>> value)
+    {
+        _boundary = value;
+        UpdatePhysicalBoundary();
+        Invalidate();
+    }
+
+    private void UpdatePhysicalBoundary()
+    {
+        _physicalBoundary = Plan is null ? [] : _boundary.Select(polygon =>
+            (IReadOnlyList<IReadOnlyList<(double, double)>>)polygon.Select(ring =>
+                (IReadOnlyList<(double, double)>)ring.Select(AccessPhysical).ToArray()).ToArray()).ToArray();
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal IReadOnlyList<RouteSortieViewRow> SortieRows { get; set; } = [];
 
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -41,8 +70,7 @@ internal sealed partial class RoutePreviewPanel : Panel
     {
         SetStyle(ControlStyles.Selectable, true);
         DoubleBuffered = true;
-        BackColor = UiTheme.Surface;
-        BorderStyle = BorderStyle.FixedSingle;
+        BackColor = Background;
         _navigation = new PreviewNavigation(this);
         Resize += (_, _) => Invalidate();
     }
@@ -54,6 +82,7 @@ internal sealed partial class RoutePreviewPanel : Panel
     internal void BeginCutLineDrawing()
     {
         _drawCutLine = true;
+        AccessibleDescription = "拖出切分线，按 Esc 退出绘制。";
         Cursor = Cursors.Cross;
         Invalidate();
     }
@@ -71,9 +100,19 @@ internal sealed partial class RoutePreviewPanel : Panel
     {
         base.OnPaint(e);
         using var focusCue = _navigation.BeginPaint(e.Graphics);
+        _usedLayers.Clear();
+        _routeHits.Clear();
+        if (Plan is not null && !ReferenceEquals(_physicalPlan, Plan))
+        {
+            _physicalPlan = Plan;
+            _longitudeScale = Plan.Inference.Endpoints.Count > 0
+                ? Math.Cos(Plan.Inference.Endpoints.Average(point => point.Y) * Math.PI / 180d)
+                : 1;
+        }
         if (!ReferenceEquals(_navigationPlan, Plan))
         {
             _navigationPlan = Plan;
+            UpdatePhysicalBoundary();
             _navigation.SetDataKey(Plan is null ? null : new { Plan.Mode, Plan.CentralMeridian, Points = Plan.Inference.Endpoints.Select(p => new { p.X, p.Y }).ToArray() });
         }
         if (Plan is null || Plan.Inference.Endpoints.Count == 0)
@@ -87,76 +126,55 @@ internal sealed partial class RoutePreviewPanel : Panel
 
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using var basePen = new Pen(UiTheme.BorderStrong, 1f);
-        foreach (string line in Plan.Inference.OrderedLines)
+        var origin = screen((0, 0));
+        double pixelsPerMetre = scale * _navigation.Zoom / MetresPerWorldUnit;
+        using var areaBrush = new SolidBrush(AreaFill);
+        using var boundaryPen = MapPen(MapInk.Boundary, UiScale);
+        foreach (var polygon in _physicalBoundary)
         {
-            RouteEndpoint[] pair = Plan.Inference.Grouped[line];
-            if (pair.Length < 2) continue;
-            PointF a = screen(ToPhysical(pair[0]));
-            PointF b = screen(ToPhysical(pair[1]));
-            e.Graphics.DrawLine(basePen, a, b);
+            using var geometry = new GraphicsPath(FillMode.Alternate);
+            foreach (var ring in polygon.Where(r => r.Count >= 3))
+                geometry.AddPolygon(ring.Select(screen).ToArray());
+            if (geometry.PointCount == 0) continue;
+            e.Graphics.FillPath(areaBrush, geometry);
+            e.Graphics.DrawPath(boundaryPen, geometry);
+            _usedLayers.Add(MapInk.Boundary);
+        }
+        DrawGrid(e.Graphics, ClientRectangle, pixelsPerMetre, UiScale, origin);
+
+        // The overview uses the flown geometry once. Reference lines are needed
+        // before a plan exists and while choosing a cut across the mother lines.
+        if (Plan.Sorties.Count == 0 || _drawCutLine)
+        using (var basePen = MapPen(MapInk.RouteContext, UiScale))
+        {
+            foreach (string line in Plan.Inference.OrderedLines)
+            {
+                RouteEndpoint[] pair = Plan.Inference.Grouped[line];
+                if (pair.Length < 2) continue;
+                e.Graphics.DrawLine(basePen, screen(ToPhysical(pair[0])), screen(ToPhysical(pair[1])));
+                _usedLayers.Add(MapInk.RouteContext);
+            }
         }
 
-        foreach (RouteExecutionSegment segment in Plan.ExecutionSegments
-                     .Where(x => x.CutLineStartX != x.CutLineEndX || x.CutLineStartY != x.CutLineEndY)
-                     .DistinctBy(x => x.CutOperationId))
+        using (var cutPen = MapPen(MapInk.Preview, UiScale))
         {
-            PointF cutA = screen(ToPhysical(segment.CutLineStartX, segment.CutLineStartY, null));
-            PointF cutB = screen(ToPhysical(segment.CutLineEndX, segment.CutLineEndY, null));
-            using var cutPen = new Pen(Color.FromArgb(210, 40, 40), 2f) { DashStyle = DashStyle.Dash };
-            e.Graphics.DrawLine(cutPen, cutA, cutB);
-            using var cutBrush = new SolidBrush(Color.FromArgb(210, 40, 40));
-            e.Graphics.FillEllipse(cutBrush, cutA.X - 3, cutA.Y - 3, 6, 6);
-            e.Graphics.FillEllipse(cutBrush, cutB.X - 3, cutB.Y - 3, 6, 6);
+            foreach (RouteExecutionSegment segment in Plan.ExecutionSegments
+                         .Where(x => x.CutLineStartX != x.CutLineEndX || x.CutLineStartY != x.CutLineEndY)
+                         .DistinctBy(x => x.CutOperationId))
+            {
+                e.Graphics.DrawLine(cutPen, screen(ToPhysical(segment.CutLineStartX, segment.CutLineStartY, null)),
+                    screen(ToPhysical(segment.CutLineEndX, segment.CutLineEndY, null)));
+                DrawMapSymbol(e.Graphics, MapInk.Cut, screen(ToPhysical(segment.CutX, segment.CutY, null)), UiScale);
+                _usedLayers.Add(MapInk.Preview);
+                _usedLayers.Add(MapInk.Cut);
+            }
         }
 
         var accessRows = LaunchSitePlanning.Enabled ? (DraftRows ?? (ReferenceEquals(Plan, AssessedPlan) && ConfirmedRows?.Count == Plan.Sorties.Count ? ConfirmedRows : RouteAccessPlanner.Assess(Plan))) : Array.Empty<SortieAccessAssessment>();
-        for (int si = 0; si < Plan.Sorties.Count; si++)
-        {
-            PointF[] pts = Plan.Sorties[si].Points
-                .Select(p => screen(ToPhysical(p)))
-                .ToArray();
-            if (pts.Length < 2) continue;
-
-            bool selected = si == SelectedSortieIndex;
-            bool overLimit = RouteCoordinateMath.RouteLength(Plan.Sorties[si].Points, Plan.Mode, Plan.CentralMeridian)
-                > Plan.Options.MaxSortieKm * 1000d || (LaunchSitePlanning.Enabled && accessRows[si].Status == "OVER_LIMIT");
-            string sortieState = SortieStateResolver?.Invoke(Plan.Sorties[si])
-                ?? (selected ? SelectedSortieState : "自动生成");
-            using var pen = new Pen(
-                selected ? UiTheme.Accent : Color.FromArgb(44, 125, 205),
-                selected ? 3f : 1.5f)
-            {
-                LineJoin = LineJoin.Round
-            };
-
-            bool edited = sortieState.Contains("已编辑", StringComparison.Ordinal);
-            bool reversed = sortieState.Contains("已反转", StringComparison.Ordinal);
-            bool boundaryAdjusted = sortieState.Contains("边界调整", StringComparison.Ordinal);
-            if (edited && reversed)
-                pen.DashStyle = DashStyle.DashDot;
-            else if (edited)
-                pen.DashStyle = DashStyle.Dash;
-            else if (reversed)
-                pen.DashStyle = DashStyle.Dot;
-            else if (boundaryAdjusted)
-                pen.DashStyle = DashStyle.DashDotDot;
-
-            e.Graphics.DrawLines(pen, pts);
-            if (overLimit)
-            {
-                using var overLimitPen = new Pen(Color.FromArgb(210, 45, 45), 3f)
-                {
-                    LineJoin = LineJoin.Round
-                };
-                for (int pointIndex = 0; pointIndex + 1 < Plan.Sorties[si].Points.Count; pointIndex += 2)
-                {
-                    PointF lineStart = screen(ToPhysical(Plan.Sorties[si].Points[pointIndex]));
-                    PointF lineEnd = screen(ToPhysical(Plan.Sorties[si].Points[pointIndex + 1]));
-                    e.Graphics.DrawLine(overLimitPen, lineStart, lineEnd);
-                }
-            }
-        }
+        for (int i = 0; i < Plan.Sorties.Count; i++)
+            if (i != SelectedSortieIndex) DrawSortie(e.Graphics, screen, i, accessRows);
+        if (SelectedSortieIndex >= 0 && SelectedSortieIndex < Plan.Sorties.Count)
+            DrawSortie(e.Graphics, screen, SelectedSortieIndex, accessRows);
 
         if ((SiteDraft ?? Plan.AccessPlanning) is { } access)
         {
@@ -184,43 +202,104 @@ internal sealed partial class RoutePreviewPanel : Panel
         foreach (var a in accessRows)
         {
             if (a.Site is null || a.First is null || a.Last is null) continue;
-            using var ferry = new Pen(Color.FromArgb(180, Color.OrangeRed), 1.5f) { DashStyle = DashStyle.Dash };
+            using var ferry = MapPen(MapInk.Access, UiScale);
+            _usedLayers.Add(MapInk.Access);
             var site = screen(AccessPhysical(a.Site));
             e.Graphics.DrawLine(ferry, site, screen(AccessPhysical(a.First)));
             e.Graphics.DrawLine(ferry, screen(AccessPhysical(a.Last)), site);
         }
-        DrawSortieStartsAndDirections(e.Graphics, screen);
 
-        PointF start = screen(ToPhysical(Plan.StartPoint));
-        const float r = 5f;
-        using var startBrush = new SolidBrush(UiTheme.Accent);
-        e.Graphics.FillEllipse(startBrush, start.X - r, start.Y - r, r * 2, r * 2);
+        DrawMapSymbol(e.Graphics, MapInk.Start, screen(ToPhysical(Plan.StartPoint)), UiScale);
+        _usedLayers.Add(MapInk.Start);
         if (LaunchSitePlanning.Enabled && Plan.Options.TakeoffX.HasValue && Plan.Options.TakeoffY.HasValue)
         {
-            PointF takeoff = screen(ToPhysical(Plan.Options.TakeoffX.Value, Plan.Options.TakeoffY.Value, null));
-            using var takeoffPen = new Pen(Color.FromArgb(206, 70, 70), 2f);
-            e.Graphics.DrawEllipse(takeoffPen, takeoff.X - 7, takeoff.Y - 7, 14, 14);
-            e.Graphics.DrawLine(takeoffPen, takeoff.X - 10, takeoff.Y, takeoff.X + 10, takeoff.Y);
-            e.Graphics.DrawLine(takeoffPen, takeoff.X, takeoff.Y - 10, takeoff.X, takeoff.Y + 10);
+            DrawMapSymbol(e.Graphics, MapInk.Home,
+                screen(ToPhysical(Plan.Options.TakeoffX.Value, Plan.Options.TakeoffY.Value, null)), UiScale);
+            _usedLayers.Add(MapInk.Home);
         }
-
-        DrawLegend(e.Graphics);
         if (_drawCutLine && _cutLineStart != Point.Empty)
         {
-            using var cutPen = new Pen(Color.FromArgb(210, 40, 40), 2.5f) { DashStyle = DashStyle.Dash };
+            using var cutPen = MapPen(MapInk.Preview, UiScale);
             e.Graphics.DrawLine(cutPen, _cutLineStart, _cutLineCurrent);
         }
 
-        double metersPerWorldUnit = string.Equals(
-            Plan.Mode,
-            "projected",
-            StringComparison.OrdinalIgnoreCase)
-                ? 1d
-                : Math.PI * 6378137d / 180d;
-        PreviewScaleBar.Draw(
-            e.Graphics,
-            this,
-            metersPerWorldUnit / scale);
+        DrawMapReferences(e.Graphics, ClientSize, Font, UiScale, pixelsPerMetre);
+    }
+
+    private double MetresPerWorldUnit => Plan?.Mode == "projected" ? 1d : Math.PI * 6378137d / 180d;
+
+    private void DrawSortie(Graphics graphics, Func<(double X, double Y), PointF> screen,
+        int sortieIndex, IReadOnlyList<SortieAccessAssessment> accessRows)
+    {
+        var plan = Plan!;
+        var sortie = plan.Sorties[sortieIndex];
+        if (sortie.Points.Count < 2) return;
+
+        bool selected = sortieIndex == SelectedSortieIndex;
+        bool overLimit = selected && (SortieRows.Count == plan.Sorties.Count
+            ? SortieRows[sortieIndex].IsOverLimit
+            : (sortieIndex < accessRows.Count ? accessRows[sortieIndex].TotalM : null).GetValueOrDefault(
+                RouteCoordinateMath.RouteLength(sortie.Points, plan.Mode, plan.CentralMeridian)) > plan.Options.MaxSortieKm * 1000);
+        MapInk execution = selected ? (overLimit ? MapInk.Warning : MapInk.Group) : MapInk.RouteContext;
+        using var executionPen = MapPen(execution, UiScale);
+        using var connectorPen = selected ? MapPen(MapInk.Connector, UiScale) : null;
+        using var halo = selected ? new Pen(SystemInformation.HighContrast ? SystemColors.Window : Color.White,
+            Math.Max(executionPen.Width, connectorPen!.Width) + 2.5f * UiScale) : null;
+        bool paired = sortie.SourceLines.Count > 0 && sortie.Points.Count == sortie.SourceLines.Count * 2;
+        List<(PointF Position, float Dx, float Dy, Color Ink)>? arrows = selected ? [] : null;
+        var start = screen(ToPhysical(sortie.Points[0]));
+        for (int i = 1; i < sortie.Points.Count; i++)
+        {
+            var end = screen(ToPhysical(sortie.Points[i]));
+            bool connection = paired && i % 2 == 0;
+            if (!connection || selected)
+            {
+                if (halo is not null) graphics.DrawLine(halo, start, end);
+                graphics.DrawLine(connection ? connectorPen! : executionPen, start, end);
+                _usedLayers.Add(connection ? MapInk.Connector : execution);
+            }
+            if (!connection)
+                _routeHits.Add((sortieIndex, start, end));
+
+            float dx = end.X - start.X, dy = end.Y - start.Y;
+            float length = MathF.Sqrt(dx * dx + dy * dy);
+            if (arrows is not null && length >= 42 * UiScale)
+                PlaceRouteArrows(start, dx / length, dy / length, length,
+                    (connection ? connectorPen! : executionPen).Color, arrows);
+            start = end;
+        }
+
+        if (arrows is { Count: > 0 })
+        {
+            foreach (var (position, dx, dy, ink) in arrows)
+                Chevron(graphics, position, dx, dy, ink, UiScale);
+            _usedLayers.Add(MapInk.Direction);
+        }
+    }
+
+    private void PlaceRouteArrows(PointF start, float dx, float dy, float length, Color ink,
+        List<(PointF Position, float Dx, float Dy, Color Ink)> arrows)
+    {
+        float clearance = 16 * UiScale;
+        ReadOnlySpan<float> offsets = [0, 20 * UiScale, -20 * UiScale];
+        int count = Math.Clamp((int)Math.Round(length / (180 * UiScale)), 1, 3);
+        for (int arrow = 0; arrow < count; arrow++)
+        {
+            float nominal = length * (arrow + .5f) / count;
+            foreach (float offset in offsets)
+            {
+                float along = nominal + offset;
+                if (along < clearance || along > length - clearance) continue;
+                var position = new PointF(start.X + along * dx, start.Y + along * dy);
+                if (!ClientRectangle.Contains(Point.Round(position)) || arrows.Exists(existing =>
+                    Math.Abs(existing.Position.X - position.X) < clearance &&
+                    Math.Abs(existing.Position.Y - position.Y) < clearance))
+                    continue;
+
+                arrows.Add((position, dx, dy, ink));
+                break;
+            }
+        }
     }
 
     private void DrawEmptyState(Graphics graphics)
@@ -234,167 +313,14 @@ internal sealed partial class RoutePreviewPanel : Panel
             TextFormatFlags.WordBreak | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
-    private void DrawLegend(Graphics graphics)
-    {
-        string state = string.IsNullOrWhiteSpace(SelectedSortieState)
-            ? "自动生成"
-            : SelectedSortieState;
-        string partitionStart = Plan is not null &&
-            !string.IsNullOrWhiteSpace(Plan.PartitionCode)
-                ? $"   {Plan.PartitionCode} 起始侧：{DisplayPartitionStartSide(Plan.Options.PartitionStartSide)}"
-                : "";
-        int inset = (int)(8f * UiScale);
-        int available = Math.Max(0, Width - 2 * inset);
-        if (available == 0) return;
-        int line = TextRenderer.MeasureText(graphics, "架次", UiTheme.CaptionFont).Height;
-        TextRenderer.DrawText(graphics, $"当前架次：{state}{partitionStart}", UiTheme.BodyBoldFont,
-            new Rectangle(inset, inset, available, line + 2),
-            UiTheme.TextPrimary, UiTheme.Surface,
-            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-        const string legend = "● 总起点   △ 架次起点   → 首段方向   虚线 已编辑   点线 已换向";
-        TextRenderer.DrawText(graphics, legend, UiTheme.CaptionFont,
-            new Rectangle(inset, inset + line + 3, available, line * 2),
-            UiTheme.TextSecondary, UiTheme.Surface, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
-    }
-
-    private void DrawSortieStartsAndDirections(
-        Graphics graphics,
-        Func<(double X, double Y), PointF> screen)
-    {
-        if (Plan is null) return;
-
-        using var labelFont = new Font(
-            Font.FontFamily,
-            Math.Max(7f, Font.Size - 1.2f),
-            FontStyle.Bold,
-            GraphicsUnit.Point);
-
-        for (int sortieIndex = 0; sortieIndex < Plan.Sorties.Count; sortieIndex++)
-        {
-            RouteSortie sortie = Plan.Sorties[sortieIndex];
-            if (sortie.Points.Count < 2)
-                continue;
-
-            RouteEndpoint from = sortie.Points[0];
-            RouteEndpoint? to = sortie.Points
-                .Skip(1)
-                .FirstOrDefault(point =>
-                {
-                    (double X, double Y) a0 = ToPhysical(from);
-                    (double X, double Y) b0 = ToPhysical(point);
-                    return Math.Abs(a0.X - b0.X) > 1e-12 ||
-                           Math.Abs(a0.Y - b0.Y) > 1e-12;
-                });
-            if (to is null)
-                continue;
-
-            bool selected = sortieIndex == SelectedSortieIndex;
-            using var markerBrush = new SolidBrush(
-                selected ? UiTheme.Accent : Color.FromArgb(94, 108, 124));
-
-            PointF a = screen(ToPhysical(from));
-            PointF b = screen(ToPhysical(to));
-            float dx = b.X - a.X;
-            float dy = b.Y - a.Y;
-            float pixelLength = MathF.Sqrt(dx * dx + dy * dy);
-            if (pixelLength < 1f)
-                continue;
-
-            float ux = dx / pixelLength;
-            float uy = dy / pixelLength;
-            float nx = -uy;
-            float ny = ux;
-            const float marker = 4.6f;
-            PointF[] startTriangle =
-            [
-                new(a.X + ux * marker, a.Y + uy * marker),
-                new(a.X - ux * marker + nx * marker * 0.75f,
-                    a.Y - uy * marker + ny * marker * 0.75f),
-                new(a.X - ux * marker - nx * marker * 0.75f,
-                    a.Y - uy * marker - ny * marker * 0.75f)
-            ];
-            graphics.FillPolygon(markerBrush, startTriangle);
-
-            float arrowDistance = Math.Min(25f, Math.Max(11f, pixelLength * 0.28f));
-            PointF tip = new(a.X + ux * arrowDistance, a.Y + uy * arrowDistance);
-            const float arrowBack = 6.5f;
-            const float arrowHalf = 3.2f;
-            PointF[] arrow =
-            [
-                tip,
-                new(tip.X - ux * arrowBack + nx * arrowHalf,
-                    tip.Y - uy * arrowBack + ny * arrowHalf),
-                new(tip.X - ux * arrowBack - nx * arrowHalf,
-                    tip.Y - uy * arrowBack - ny * arrowHalf)
-            ];
-            graphics.FillPolygon(markerBrush, arrow);
-
-            // Do not label every sortie. Dense projects can contain dozens of
-            // sorties and the labels obscure the very geometry operators need
-            // to inspect. Only the selected sortie receives a text label; all
-            // other sorties keep the start marker + direction arrow.
-            if (!selected)
-                continue;
-
-            (double X, double Y) p0 = ToPhysical(from);
-            (double X, double Y) p1 = ToPhysical(to);
-            double azimuth = Math.Atan2(p1.X - p0.X, p1.Y - p0.Y) * 180.0 / Math.PI;
-            if (azimuth < 0) azimuth += 360.0;
-
-            string firstLine = string.IsNullOrWhiteSpace(from.Line)
-                ? "未标线"
-                : from.Line;
-            string label = $"架次{sortieIndex + 1:D2} | 首线 {firstLine} | 首段 {azimuth:0.#}°";
-            Size textSize = TextRenderer.MeasureText(
-                graphics,
-                label,
-                labelFont,
-                Size.Empty,
-                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            int labelX = (int)Math.Clamp(
-                a.X + 8f,
-                PlotLeft,
-                Math.Max(PlotLeft, Width - PlotRight - textSize.Width - 8f));
-            int preferredY = a.Y <= PlotTop + 26f
-                ? (int)(a.Y + 8f)
-                : (int)(a.Y - textSize.Height - 8f);
-            int labelY = (int)Math.Clamp(
-                preferredY,
-                PlotTop,
-                Math.Max(PlotTop, Height - PlotBottom - textSize.Height));
-            var box = new Rectangle(
-                labelX - 4,
-                labelY - 2,
-                textSize.Width + 8,
-                textSize.Height + 4);
-            using var boxBrush = new SolidBrush(Color.FromArgb(238, UiTheme.Surface));
-            using var boxPen = new Pen(UiTheme.Border);
-            graphics.FillRectangle(boxBrush, box);
-            graphics.DrawRectangle(boxPen, box);
-            TextRenderer.DrawText(
-                graphics,
-                label,
-                labelFont,
-                new Point(labelX, labelY),
-                UiTheme.TextPrimary,
-                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        }
-    }
-
-    private static string DisplayPartitionStartSide(
-        RoutePartitionStartSide side) => side switch
-    {
-        RoutePartitionStartSide.North => "北侧",
-        RoutePartitionStartSide.South => "南侧",
-        RoutePartitionStartSide.West => "西侧",
-        RoutePartitionStartSide.East => "东侧",
-        _ => "自动（共同切分边界）"
-    };
-
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (SiteDraft is not null) return;
+        if (SiteDraft is not null || _drawCutLine || _consumeCutClick)
+        {
+            _consumeCutClick = false;
+            return;
+        }
         if (e.Button != MouseButtons.Left || Plan is null || Plan.Inference.Endpoints.Count == 0)
             return;
 
@@ -416,17 +342,55 @@ internal sealed partial class RoutePreviewPanel : Panel
             }
         }
 
-        if (best is not null && bestPixels <= 14.0)
+        if (best is not null && bestPixels <= 7 * UiScale)
             EndpointClicked?.Invoke(best);
         else
         {
+            int? sortie = HitSortie(e.Location);
+            if (sortie.HasValue)
+            {
+                SortieClicked?.Invoke(sortie.Value);
+                return;
+            }
+
             var world = WorldFromScreen(e.Location);
             if (LaunchSitePlanning.Enabled && world.HasValue) MapPointClicked?.Invoke(world.Value.X, world.Value.Y);
         }
     }
 
+    private int? HitSortie(Point pointer)
+    {
+        double bestDistance = Math.Pow(7 * UiScale, 2);
+        int? best = null;
+        foreach (var (sortie, a, b) in _routeHits)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double lengthSquared = dx * dx + dy * dy;
+            if (lengthSquared <= 0) continue;
+            double fraction = Math.Clamp(((pointer.X - a.X) * dx + (pointer.Y - a.Y) * dy) / lengthSquared, 0, 1);
+            double offsetX = pointer.X - a.X - fraction * dx, offsetY = pointer.Y - a.Y - fraction * dy;
+            double distance = offsetX * offsetX + offsetY * offsetY;
+            if (distance > bestDistance) continue;
+            bestDistance = distance;
+            best = sortie;
+        }
+        return best;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode != Keys.Escape || !_drawCutLine) return;
+        _drawCutLine = false;
+        _cutLineStart = Point.Empty;
+        Cursor = Cursors.Default;
+        e.Handled = e.SuppressKeyPress = true;
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        _consumeCutClick = false;
         base.OnMouseDown(e);
         if (SiteDraft is not null && e.Button == MouseButtons.Left) { BeginSiteGesture(e.Location); return; }
         if (_drawCutLine && e.Button == MouseButtons.Left)
@@ -454,6 +418,7 @@ internal sealed partial class RoutePreviewPanel : Panel
         if (SiteDraft is not null && e.Button == MouseButtons.Left) { EndSiteGesture(e.Location); return; }
         if (!_drawCutLine || e.Button != MouseButtons.Left || _cutLineStart == Point.Empty)
             return;
+        _consumeCutClick = true;
         _cutLineCurrent = e.Location;
         PointF start = _cutLineStart;
         PointF end = _cutLineCurrent;
@@ -474,9 +439,6 @@ internal sealed partial class RoutePreviewPanel : Panel
             return false;
 
         var all = AllPhysicalPoints();
-        if (all.Count == 0)
-            return false;
-
         double minX = all.Min(p => p.X);
         double maxX = all.Max(p => p.X);
         double minY = all.Min(p => p.Y);
@@ -489,10 +451,12 @@ internal sealed partial class RoutePreviewPanel : Panel
         double sy = plotHeight / spanY;
         scale = Math.Max(1e-12, Math.Min(sx, sy));
         double resolvedScale = scale;
+        double left = PlotLeft + Math.Max(0, plotWidth - (maxX - minX) * scale) / 2;
+        double bottom = Height - PlotBottom - Math.Max(0, plotHeight - (maxY - minY) * scale) / 2;
 
         screen = point => _navigation.Apply(new PointF(
-            (float)(PlotLeft + (point.X - minX) * resolvedScale),
-            (float)(Height - PlotBottom - (point.Y - minY) * resolvedScale)));
+            (float)(left + (point.X - minX) * resolvedScale),
+            (float)(bottom - (point.Y - minY) * resolvedScale)));
         return true;
     }
 
@@ -511,6 +475,7 @@ internal sealed partial class RoutePreviewPanel : Panel
     private List<(double X, double Y)> AllPhysicalPoints()
     {
         var all = Plan!.Inference.Endpoints.Select(ToPhysical).ToList();
+        all.AddRange(_physicalBoundary.SelectMany(polygon => polygon).SelectMany(ring => ring));
         if (LaunchSitePlanning.Enabled && Plan.Options.TakeoffX.HasValue && Plan.Options.TakeoffY.HasValue) all.Add(ToPhysical(Plan.Options.TakeoffX.Value, Plan.Options.TakeoffY.Value, null));
         if (Plan.AccessPlanning is { } a)
         {
@@ -530,20 +495,24 @@ internal sealed partial class RoutePreviewPanel : Panel
             return (en.E, en.N);
         }
 
-        double lat0 = Plan.Inference.Endpoints.Average(x => x.Y) * Math.PI / 180.0;
-        return (x * Math.Cos(lat0), y);
+        if (!ReferenceEquals(_physicalPlan, plan))
+        {
+            _physicalPlan = plan;
+            _longitudeScale = plan.Inference.Endpoints.Count == 0 ? 1
+                : Math.Cos(plan.Inference.Endpoints.Average(point => point.Y) * Math.PI / 180d);
+        }
+        return (x * _longitudeScale, y);
     }
 
     private (double X, double Y)? WorldFromScreen(Point point)
     {
-        if (!TryCreateTransform(out _, out double scale) || Plan is null) return null;
-        var all = AllPhysicalPoints();
-        double minX = all.Min(p => p.X), minY = all.Min(p => p.Y);
-        PointF local = _navigation.Unapply(point);
-        double x = minX + (local.X - PlotLeft) / scale;
-        double y = minY + (Height - PlotBottom - local.Y) / scale;
+        if (!TryCreateTransform(out var screen, out double scale) || Plan is null) return null;
+        var reference = ToPhysical(Plan.Inference.Endpoints[0]);
+        var origin = screen(reference);
+        var pixelsPerUnit = scale * _navigation.Zoom;
+        double x = reference.X + (point.X - origin.X) / pixelsPerUnit;
+        double y = reference.Y - (point.Y - origin.Y) / pixelsPerUnit;
         if (Plan.Mode.Equals("projected", StringComparison.OrdinalIgnoreCase)) return (x, y);
-        double lat0 = Plan.Inference.Endpoints.Average(p => p.Y) * Math.PI / 180.0;
-        return (x / Math.Cos(lat0), y);
+        return (x / _longitudeScale, y);
     }
 }

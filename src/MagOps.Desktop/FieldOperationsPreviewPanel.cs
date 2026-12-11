@@ -110,8 +110,7 @@ internal sealed class FieldOperationsPreviewPanel : Panel
         SetStyle(ControlStyles.Selectable, true);
         _navigation = new PreviewNavigation(this);
         DoubleBuffered = true;
-        BackColor = UiTheme.Surface;
-        BorderStyle = BorderStyle.FixedSingle;
+        BackColor = PreviewMapStyle.Background;
         Resize += (_, _) => Invalidate();
     }
 

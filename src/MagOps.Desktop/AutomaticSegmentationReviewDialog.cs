@@ -493,8 +493,8 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
         _map.BorderStyle = BorderStyle.FixedSingle;
         _timeline.Dock = DockStyle.Fill;
         _timeline.BorderStyle = BorderStyle.FixedSingle;
-        visual.Controls.Add(_map, 0, 0);
-        visual.Controls.Add(_timeline, 0, 1);
+        visual.Controls.Add(_map.CreatePreviewFrame("实飞与设计测线"), 0, 0);
+        visual.Controls.Add(new PreviewMapFrame("采集时间轴", _timeline), 0, 1);
         review.Panel1.Controls.Add(visual);
 
         ConfigureGrid(_legGrid);

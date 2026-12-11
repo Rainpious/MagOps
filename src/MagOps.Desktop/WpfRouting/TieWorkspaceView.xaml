@@ -5,97 +5,7 @@
              Background="{DynamicResource TieWorkspace}" Foreground="{DynamicResource TieText}"
              UseLayoutRounding="True" SnapsToDevicePixels="True">
   <UserControl.Resources>
-    <Style x:Key="TieButton" TargetType="Button">
-      <Setter Property="Foreground" Value="{DynamicResource TieText}"/>
-      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Padding" Value="8,4"/>
-      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="4">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
-              </Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
-                <Setter TargetName="Surface" Property="BorderThickness" Value="2"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="Surface" Property="Opacity" Value=".72"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="Surface" Property="Opacity" Value=".43"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-    <Style x:Key="TieQuiet" TargetType="Button" BasedOn="{StaticResource TieButton}">
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderBrush" Value="Transparent"/>
-      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
-      <Setter Property="FontWeight" Value="Normal"/>
-    </Style>
-    <Style x:Key="TiePrimary" TargetType="Button" BasedOn="{StaticResource TieButton}">
-      <Setter Property="Foreground" Value="{DynamicResource TieOnAccent}"/>
-      <Setter Property="Background" Value="{DynamicResource TieAccent}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource TieAccent}"/>
-    </Style>
-    <Style x:Key="TieCard" TargetType="Border">
-      <Setter Property="Background" Value="{DynamicResource TieSurface}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource TieRule}"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="5"/>
-    </Style>
-    <Style x:Key="TieSmall" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource TieMuted}"/>
-      <Setter Property="FontSize" Value="{DynamicResource TieCaptionSize}"/>
-    </Style>
-    <Style x:Key="TieField" TargetType="TextBox">
-      <Setter Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="VerticalContentAlignment" Value="Center"/>
-      <Setter Property="Padding" Value="5,0"/>
-      <Setter Property="MinHeight" Value="{DynamicResource TieButtonHeight}"/>
-      <Setter Property="Margin" Value="4,0,9,0"/>
-    </Style>
-    <Style x:Key="TieFlightRow" TargetType="ListBoxItem">
-      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Margin" Value="0,0,0,3"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="Surface" CornerRadius="6" Background="{DynamicResource TieMutedSurface}"
-                    BorderBrush="{DynamicResource TieRule}" BorderThickness="1" Padding="6,4">
-              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
-              </Trigger>
-              <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource TieSelection}"/>
-                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieOutline}"/>
-              </Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource TieFocus}"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
+    <ResourceDictionary Source="PreviewStyles.xaml"/>
   </UserControl.Resources>
   <Grid x:Name="Page" Margin="12,8,12,8">
     <Grid.RowDefinitions>
@@ -129,7 +39,7 @@
           <TextBlock Text="组内间距（m）" VerticalAlignment="Center"/>
           <TextBox x:Name="IntervalInput" Style="{StaticResource TieField}" Width="70" AutomationProperties.Name="组内线距，米"/>
           <Button x:Name="CenterButton" Content="居中布设" Click="CenterClick" Margin="0,0,4,0"/>
-          <Button Content="点图布设" Click="ChooseMapClick" Style="{StaticResource TieButton}" Margin="0,0,4,0"/>
+          <Button Content="手动确认" Click="ChooseMapClick" Style="{StaticResource TieButton}" Margin="0,0,4,0"/>
           <Button Content="更多布设选项…" Click="AdvancedClick" Style="{StaticResource TieQuiet}"/>
         </WrapPanel>
       </Expander>
@@ -154,7 +64,7 @@
             <TextBlock Text="航线地图" FontWeight="SemiBold" FontSize="{DynamicResource TieSectionSize}" VerticalAlignment="Center"/>
           </DockPanel>
           <Border Grid.Row="1" BorderBrush="{DynamicResource TieRule}" BorderThickness="0,1,0,0"
-                  Background="{DynamicResource TieSurface}" CornerRadius="0,0,4,4" ClipToBounds="True">
+                  Background="{DynamicResource TieSurface}" ClipToBounds="True">
             <Grid x:Name="MapFrame" Background="{DynamicResource TieSurface}" Focusable="True" SizeChanged="MapSizeChanged"
                   AutomationProperties.Name="切割线和当前架次地图"
                   AutomationProperties.HelpText="点击切割线切换架次。拖动菱形移动整组切割线。"
@@ -166,8 +76,10 @@
           </Border>
           <Popup x:Name="LegendPopup" PlacementTarget="{Binding ElementName=LegendButton}" Placement="Bottom"
                  AllowsTransparency="True" StaysOpen="False">
-            <Border Style="{StaticResource TieCard}" Width="205" Padding="9">
-              <StackPanel x:Name="LegendItems"/>
+            <Border Style="{StaticResource TieOverlay}" Width="205" Padding="9">
+              <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="LegendItems"/>
+              </ScrollViewer>
             </Border>
           </Popup>
         </Grid>

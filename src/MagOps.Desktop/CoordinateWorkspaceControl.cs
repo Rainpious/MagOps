@@ -15,6 +15,8 @@ internal enum CoordinateKmlTemplateChoice
 internal sealed record CoordinateWorkspaceActions(
     Action ReloadProjectResult,
     Action ConvertCoordinates,
+    Action EditWorkareaMeridian,
+    Action<string?> ImportCoordinateFile,
     Action UseWorkareaRange,
     Action BindBoundary,
     Action<string?> SelectKmlTemplate,
@@ -48,6 +50,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     private readonly Label _coordProjectionNotice = new() { AutoSize = true, MaximumSize = new Size(480, 0) };
     private readonly TextBox _coordInput = new();
     private readonly TextBox _coordCentralMeridian = new();
+    private readonly Button _editWorkareaMeridian = new() { Text = "修改工区中央经线…", AutoSize = true, Visible = false };
     private readonly TextBox _coordFalseEasting = new();
     private readonly TextBox _coordFalseNorthing = new();
     private readonly ComboBox _coordAxis = new();
@@ -64,10 +67,12 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     private readonly DataGridView _coordResults = GridFactory.Create();
     private readonly TabControl _coordDisplayTabs = new SectionTabs();
     private readonly CoordinatePreviewPanel _coordPreview = new();
+    private readonly Label _coordPointDetails = new() { Dock = DockStyle.Top, AutoEllipsis = true,
+        TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "选中点坐标", Visible = false };
     private readonly TextBox _coordMeasurement = new() { ReadOnly = true, Multiline = true,
-        ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Height = 108 };
-    private readonly Button _measureA = new();
-    private readonly Button _measureB = new();
+        ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Top, Visible = false };
+    private readonly ToolStripMenuItem _measureA = new("设为测量点 A") { Enabled = false };
+    private readonly ToolStripMenuItem _measureB = new("设为测量点 B") { Enabled = false };
     private CoordinateConversionResult[] _measurementPoints = [];
     private int _measurementA = -1;
     private int _measurementB = -1;
@@ -105,9 +110,9 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
     private readonly Label _coordKmlTemplatePathLabel = new();
 
-    private bool _syncingCoordinatePreviewSelection;
     private bool _suppressKmlChoiceNotification;
     private int _previewPointCount;
+    private bool _previewIsRange = true;
 
     internal CoordinateWorkspaceControl(CoordinateWorkspaceActions actions) : this(actions, null, null) { }
 
@@ -236,8 +241,19 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         Disposed += (_, _) => inputHelp.Dispose();
         inputHelp.SetToolTip(_coordMode, "小数格式按十进制度输入经纬度。");
         inputHelp.SetToolTip(_coordInput, "可粘贴点号、经度、纬度三列，也可每点分三行输入。度分秒支持半球标记、自定义分隔符和六列 D/M/S。");
-        var convert = UiComponents.Button("转换坐标", (_, _) => _actions.ConvertCoordinates(), UiButtonRole.Primary);
-        left.Controls.Add(convert, 1, row++);
+        var coordinateActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty
+        };
+        var importFile = UiComponents.Button("导入坐标文件…", (_, _) => _actions.ImportCoordinateFile(null));
+        importFile.AccessibleDescription = "可直接拖入 KML、Oasis PLY、CSV 或 TXT。";
+        inputHelp.SetToolTip(importFile, importFile.AccessibleDescription);
+        foreach (var target in new Control[] { importFile, _coordInput })
+            FileDropSupport.EnableSingle(target, path => _actions.ImportCoordinateFile(path),
+                path => FileDropSupport.HasExtension(path, CoordinateFileImportService.Extensions), onError: SetWarning);
+        coordinateActions.Controls.Add(importFile);
+        coordinateActions.Controls.Add(UiComponents.Button("转换坐标", (_, _) => _actions.ConvertCoordinates(), UiButtonRole.Primary));
+        left.Controls.Add(coordinateActions, 1, row++);
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var dmsCaption = new Label
@@ -292,8 +308,14 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             Font = UiTheme.SectionFont,
             Margin = new Padding(3, 0, 3, 7)
         };
-        left.Controls.Add(projectionTitle, 0, row);
-        left.SetColumnSpan(projectionTitle, 2);
+        projectionTitle.Margin = new Padding(3, 8, 8, 0);
+        var projectionHeader = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+        projectionHeader.Controls.Add(projectionTitle);
+        UiComponents.SetButtonRole(_editWorkareaMeridian, UiButtonRole.Subtle);
+        _editWorkareaMeridian.Click += (_, _) => _actions.EditWorkareaMeridian();
+        projectionHeader.Controls.Add(_editWorkareaMeridian);
+        left.Controls.Add(projectionHeader, 0, row);
+        left.SetColumnSpan(projectionHeader, 2);
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         row++;
 
@@ -563,68 +585,45 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         };
         var previewLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            Margin = Padding.Empty, Padding = Padding.Empty
         };
-        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        previewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var previewInstructions = new Label
-        {
-            Text = "单击选点；设为 A/B 测量。方向键平移，+/− 缩放，Home 全图。末首虚线仅作点序预览。",
-            AutoSize = true,
-            MaximumSize = new Size(760, 0),
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 0, 0, 4)
-        };
-        previewLayout.Controls.Add(previewInstructions, 0, 0);
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        previewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var previewNavigation = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            WrapContents = true,
-            AutoScroll = false,
-            Margin = new Padding(0, 0, 0, 6),
-            Padding = Padding.Empty
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
+            Margin = new Padding(0, 0, 0, 4), Padding = Padding.Empty
         };
-        previewNavigation.Controls.Add(UiComponents.Button(
-            "← 上一点",
-            (_, _) => StepCoordinatePreview(-1),
-            UiButtonRole.Subtle,
-            minimumHeight: 30));
-        previewNavigation.Controls.Add(UiComponents.Button(
-            "下一点 →",
-            (_, _) => StepCoordinatePreview(1),
-            UiButtonRole.Subtle,
-            minimumHeight: 30));
-        previewLayout.SizeChanged += (_, _) =>
-        {
-            int width = Math.Max(80, previewLayout.ClientSize.Width - 12);
-            previewInstructions.MaximumSize = new Size(width, 0);
-        };
-        previewLayout.Controls.Add(previewNavigation, 0, 1);
-        previewLayout.Controls.Add(_coordPreview, 0, 2);
-        // Keep measurement on the map page so endpoint selection and its result stay visible together.
-        previewLayout.RowCount = 4;
-        previewLayout.RowStyles.Insert(2, new RowStyle(SizeType.Absolute, 108));
-        previewLayout.SetRow(_coordPreview, 3);
-        _measureA.Text = "选中点设为 A";
-        _measureB.Text = "选中点设为 B";
-        foreach (var button in new[] { _measureA, _measureB })
-        {
-            button.AutoSize = true;
-            button.MinimumSize = new Size(0, 30);
-            previewNavigation.Controls.Add(button);
-        }
+        previewNavigation.Controls.Add(UiComponents.Button("上一点", (_, _) => StepCoordinatePreview(-1), UiButtonRole.Subtle));
+        previewNavigation.Controls.Add(UiComponents.Button("下一点", (_, _) => StepCoordinatePreview(1), UiButtonRole.Subtle));
+        previewLayout.Controls.Add(previewNavigation, 0, 0);
+        var pointMap = new PreviewMapFrame("坐标点与工区", _coordPreview, _coordPreview.Legend);
+        previewLayout.Controls.Add(pointMap, 0, 1);
+
+        var measure = UiComponents.ActionMenu("测量 ▾");
         _measureA.Click += (_, _) => SetMeasurementEndpoint(true);
         _measureB.Click += (_, _) => SetMeasurementEndpoint(false);
-        previewNavigation.Controls.Add(UiComponents.Button("清除测量", (_, _) => ClearMeasurement(),
-            UiButtonRole.Subtle, minimumHeight: 30));
+        var clearMeasurement = new ToolStripMenuItem("清除测量", null, (_, _) => ClearMeasurement());
+        measure.ContextMenuStrip!.Items.AddRange([_measureA, _measureB, clearMeasurement]);
+        warningTip.SetToolTip(measure, "先点选边界点，再设为测量点 A 或 B。");
+        previewNavigation.Controls.Add(measure);
+        _coordPointDetails.BackColor = UiTheme.SurfaceMuted;
+        _coordPointDetails.Font = UiTheme.CaptionFont;
+        _coordPointDetails.Padding = new Padding(7, 0, 7, 0);
+        _coordPointDetails.Height = UiTheme.CaptionFont.Height + 10;
+        _coordPointDetails.Margin = new Padding(0, 4, 0, 0);
+        _coordPreview.SelectionChanged += () =>
+        {
+            UpdatePreviewPointDetails();
+            warningTip.SetToolTip(_coordPointDetails, _coordPointDetails.Text);
+        };
+        previewLayout.Controls.Add(_coordPointDetails, 0, 2);
         _coordMeasurement.AccessibleName = "两点跨度测量（投影米）";
-        previewLayout.Controls.Add(_coordMeasurement, 0, 2);
+        previewLayout.Controls.Add(_coordMeasurement, 0, 3);
         previewTab.Controls.Add(previewLayout);
 
         _coordDisplayTabs.TabPages.Add(resultTab);
@@ -652,19 +651,6 @@ internal sealed class CoordinateWorkspaceControl : UserControl
                 SelectCoordinatePreviewPoint(
                     previewIndex,
                     switchToPreview: true);
-            }
-        };
-        _coordResults.SelectionChanged += (_, _) =>
-        {
-            if (_syncingCoordinatePreviewSelection)
-                return;
-
-            if (_coordResults.CurrentRow is not null &&
-                TryGetCoordinatePreviewIndex(
-                    _coordResults.CurrentRow,
-                    out int previewIndex))
-            {
-                _coordPreview.SelectedIndex = previewIndex;
             }
         };
         _coordPreview.PointSelected += index =>
@@ -710,8 +696,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         copyButton.Click += (_, _) => copyMenu.Show(copyButton, new Point(0, copyButton.Height));
         copyButton.Disposed += (_, _) => copyMenu.Dispose();
         copyActions.Controls.Add(copyButton);
-        copyActions.Controls.Add(UiComponents.ActionMenu("坐标工具 ▾",
-            ("IGRF 主场…", () => _actions.CalculateIgrfField())));
+        var coordinateTools = UiComponents.ActionMenu("坐标工具 ▾", ("IGRF 主场…", () => _actions.CalculateIgrfField()));
+        copyActions.Controls.Add(coordinateTools);
         resultActions.Controls.Add(copyActions, 0, 0);
 
         var exportActions = new FlowLayoutPanel
@@ -728,23 +714,57 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         exportActions.Controls.Add(exportKml);
         var exportMenu = new ContextMenuStrip();
         exportMenu.Items.Add("导出坐标 CSV", null, (_, _) => _actions.ExportCoordinates());
-        exportMenu.Items.Add("导出 Oasis PLY", null, (_, _) => _actions.ExportOasisPly());
+        var exportPly = exportMenu.Items.Add("导出 Oasis PLY", null, (_, _) => _actions.ExportOasisPly());
         var exportButton = Button("其他导出 ▾", (_, _) => { });
         exportButton.ContextMenuStrip = exportMenu;
         exportButton.Click += (_, _) => exportMenu.Show(exportButton, new Point(0, exportButton.Height));
         exportButton.Disposed += (_, _) => exportMenu.Dispose();
         exportActions.Controls.Add(exportButton);
+
+        var previewActions = UiComponents.ActionMenu("成果 ▾");
+        var previewMenu = previewActions.ContextMenuStrip!;
+        var previewCopy = AddPreviewGroup("复制坐标", copyMenu);
+        var previewApply = AddPreviewGroup("应用到工区", apply.ContextMenuStrip!);
+        var previewKml = previewMenu.Items.Add(exportKml.Text, null, (_, _) => _actions.ExportKmlRange());
+        var previewExport = AddPreviewGroup("其他导出", exportMenu);
+        AddPreviewGroup("坐标工具", coordinateTools.ContextMenuStrip!);
+        previewNavigation.Controls.Add(previewActions);
+        ToolStripMenuItem AddPreviewGroup(string title, ContextMenuStrip source)
+        {
+            var group = new ToolStripMenuItem(title);
+            foreach (ToolStripItem command in source.Items)
+                group.DropDownItems.Add(command.Text, null, (_, _) => command.PerformClick());
+            previewMenu.Items.Add(group);
+            return group;
+        }
+
         void RefreshResultActions()
         {
             bool hasPoints = _coordResults.DataSource is not null && _previewPointCount > 0;
-            copyButton.Visible = exportKml.Visible = exportButton.Visible = hasPoints;
-            apply.Visible = hasPoints && _previewPointCount >= 2;
+            copyButton.Visible = exportButton.Visible = hasPoints;
+            exportKml.Visible = hasPoints && _previewIsRange;
+            exportPly.Available = _previewIsRange;
+            bool canApply = hasPoints && _previewIsRange && _previewPointCount >= 2;
+            apply.Visible = canApply;
+            previewCopy.Available = previewExport.Available = hasPoints;
+            previewApply.Available = canApply;
+            previewKml.Available = hasPoints && _previewIsRange;
+            previewExport.DropDownItems[1].Available = _previewIsRange;
+        }
+
+        void LayoutResultActions()
+        {
+            bool previewSelected = _coordDisplayTabs.SelectedTab == previewTab;
+            resultActions.Visible = !previewSelected;
+            right.RowStyles[1].Height = previewSelected ? 0 : LogicalToDeviceUnits(77);
         }
         _coordResults.DataSourceChanged += (_, _) => RefreshResultActions();
         RefreshResultActions();
         resultActions.Controls.Add(exportActions, 0, 1);
         right.Controls.Add(resultActions, 0, 1);
-
+        _coordDisplayTabs.SelectedIndexChanged += (_, _) => LayoutResultActions();
+        right.DpiChangedAfterParent += (_, _) => LayoutResultActions();
+        LayoutResultActions();
         converterBody.Controls.Add(right, 1, 0);
         converterTab.Controls.Add(converterBody);
 
@@ -914,6 +934,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         UpdateCoordinateModeUi();
     }
 
+    internal void SetWorkareaMeridianEditAvailable(bool available) => _editWorkareaMeridian.Visible = available;
+
     internal CoordinateProjectionKind GetProjectionKind() => (CoordinateProjectionKind)Math.Max(0, _coordProjection.SelectedIndex);
     internal ProjectionParameters ReadProjectionParameters(double? central) => CoordinateProjectionService.Normalize(new(
         GetDatumText(), central, double.Parse(GetFalseEastingText(), CultureInfo.InvariantCulture),
@@ -1044,69 +1066,20 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             return;
         }
 
-        _syncingCoordinatePreviewSelection =
-            true;
-        try
+        _coordPreview.SelectedIndex = index;
+        DataGridViewRow? row = _coordResults.Rows.Cast<DataGridViewRow>().FirstOrDefault(candidate =>
+            TryGetCoordinatePreviewIndex(candidate, out int rowIndex) && rowIndex == index);
+        if (row is not null)
         {
-            _coordPreview.SelectedIndex =
-                index;
-
-            DataGridViewRow? row =
-                _coordResults.Rows
-                    .Cast<DataGridViewRow>()
-                    .FirstOrDefault(x =>
-                        TryGetCoordinatePreviewIndex(
-                            x,
-                            out int rowIndex) &&
-                        rowIndex == index);
-
-            if (row is not null)
+            var column = _coordResults.Columns[nameof(CoordinateConversionGridRow.Index)];
+            if (column is not null) _coordResults.CurrentCell = row.Cells[column.Index];
+            if (!row.Selected)
             {
-                DataGridViewColumn? sequenceColumn =
-                    _coordResults.Columns
-                        .Cast<DataGridViewColumn>()
-                        .FirstOrDefault(x =>
-                            x.DataPropertyName.Equals(
-                                nameof(CoordinateConversionGridRow.Index),
-                                StringComparison.OrdinalIgnoreCase));
-
-                if (sequenceColumn is not null &&
-                    _coordResults.CurrentCell !=
-                        row.Cells[
-                            sequenceColumn.Index])
-                {
-                    _coordResults.CurrentCell =
-                        row.Cells[
-                            sequenceColumn.Index];
-                }
-
-                if (!row.Selected)
-                {
-                    _coordResults.ClearSelection();
-                    row.Selected =
-                        true;
-                }
-
-                if (row.Index >= 0 &&
-                    row.Index <
-                        _coordResults.RowCount)
-                {
-                    try
-                    {
-                        _coordResults.FirstDisplayedScrollingRowIndex =
-                            row.Index;
-                    }
-                    catch
-                    {
-                        // Layout can temporarily reject scrolling.
-                    }
-                }
+                _coordResults.ClearSelection();
+                row.Selected = true;
             }
-        }
-        finally
-        {
-            _syncingCoordinatePreviewSelection =
-                false;
+            if (_coordResults.Visible && !row.Displayed && row.Visible)
+                _coordResults.FirstDisplayedScrollingRowIndex = row.Index;
         }
 
         if (switchToPreview &&
@@ -1322,12 +1295,12 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
     internal void ShowConversionResults(
         IReadOnlyList<CoordinateConversionGridRow> rows,
-        IReadOnlyList<CoordinateConversionResult> previewPoints)
+        IReadOnlyList<CoordinateConversionResult> previewPoints, bool isRange = true, bool connectPoints = true)
     {
         _previewPointCount =
             previewPoints.Count;
-        _coordPreview.SetPoints(
-            previewPoints);
+        _previewIsRange = isRange;
+        _coordPreview.SetPoints(previewPoints, isRange, connectPoints);
         _measurementPoints = previewPoints.ToArray();
         _measurementInvalidReason = null;
         if (_measurementPoints.Any(p => !double.IsFinite(p.Easting) || !double.IsFinite(p.Northing) ||
@@ -1388,6 +1361,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     {
         if (_measurementPoints.Length > 0)
             SetParameterSummary("输入或参数已改变，面积、重心及转换结果需重新计算。");
+        _coordPreview.SelectedIndex = -1;
         _measurementPoints = [];
         _measurementInvalidReason = null;
         ClearMeasurement();
@@ -1424,7 +1398,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         layout.Controls.Add(toolbar, 0, 0);
         _boundaryDetails.AccessibleName = "完整边界测量来源与投影结果";
         layout.Controls.Add(_boundaryDetails, 0, 1);
-        layout.Controls.Add(_boundaryPreview, 0, 2);
+        layout.Controls.Add(new PreviewMapFrame("完整工区", _boundaryPreview, _boundaryPreview.Legend), 0, 2);
         tab.Controls.Add(layout);
         return tab;
     }
@@ -1447,11 +1421,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
                 return value;
             }
             var projection = ReadProjectionParameters(ReadNumber(_coordCentralMeridian, "中央经线"));
-            var measurement = SpatialBoundaryMeasurementService.MeasureKml(path, projection, requireCompleteRings: true);
-            _boundaryPreview.SetMeasurement(measurement, new { Source = Path.GetFullPath(path), projection, measurement.Vertices });
-            _locateBoundaryCentroid.Enabled = true;
-            FileInteractions.For(this, "coordinate-boundary").InputSucceeded(path);
-            _boundaryDetails.Text = FormattableString.Invariant($"来源：{Path.GetFullPath(path)}\r\n{projection.Datum}；中央经线 {projection.CentralMeridian:0.######}°；假东/北 {projection.FalseEasting:0.###} / {projection.FalseNorthing:0.###} m；E=东 / N=北\r\n区域 {measurement.Vertices.Select(v => v.Polygon).Distinct().Count()} 个；孔洞 {measurement.Vertices.Where(v => v.Ring > 0).Select(v => (v.Polygon, v.Ring)).Distinct().Count()} 个；净投影面积 {measurement.AreaSquareMetres:0.###} m²\r\n面积重心 E={measurement.CentroidEasting:0.###} m；N={measurement.CentroidNorthing:0.###} m\r\n外环加权、孔洞扣除；重心可能位于有效范围外。按本次导入快照测量，外部文件更新后请重新导入；不写工区、报告或生产数据。滚轮缩放、左/中键拖动、Home 全图。");
+            ApplyBoundaryMeasurement(path, projection);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or FormatException or System.Xml.XmlException)
         {
@@ -1459,14 +1429,52 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         }
     }
 
+    internal void PreviewImportedBoundary(string path, ProjectionParameters projection)
+    {
+        ApplyBoundaryMeasurement(path, projection);
+        if (_sections is not null) _sections.SelectedIndex = 2;
+    }
+
+    private void ApplyBoundaryMeasurement(string path, ProjectionParameters projection)
+    {
+        var measurement = SpatialBoundaryMeasurementService.MeasureKml(path, projection, requireCompleteRings: true);
+        _boundaryPreview.SetMeasurement(measurement, new { Source = Path.GetFullPath(path), projection, measurement.Vertices });
+        _locateBoundaryCentroid.Enabled = true;
+        FileInteractions.For(this, "coordinate-boundary").InputSucceeded(path);
+        _boundaryDetails.Text = FormattableString.Invariant($"来源：{Path.GetFullPath(path)}\r\n{projection.Datum}；中央经线 {projection.CentralMeridian:0.######}°；假东/北 {projection.FalseEasting:0.###} / {projection.FalseNorthing:0.###} m；E=东 / N=北\r\n区域 {measurement.Vertices.Select(v => v.Polygon).Distinct().Count()} 个；孔洞 {measurement.Vertices.Where(v => v.Ring > 0).Select(v => (v.Polygon, v.Ring)).Distinct().Count()} 个；净投影面积 {measurement.AreaSquareMetres:0.###} m²\r\n面积重心 E={measurement.CentroidEasting:0.###} m；N={measurement.CentroidNorthing:0.###} m\r\n外环加权、孔洞扣除；重心可能位于有效范围外。按本次导入快照测量，外部文件更新后请重新导入；不写工区、报告或生产数据。滚轮缩放、左/中键拖动、Home 全图。");
+    }
+
+    private void UpdatePreviewPointDetails()
+    {
+        _measureA.Enabled = _measureB.Enabled =
+            _coordPreview.SelectedIndex >= 0 && _coordPreview.SelectedIndex < _measurementPoints.Length;
+        var point = _coordPreview.SelectedPoint;
+        _coordPointDetails.Visible = point is not null;
+        if (point is null)
+        {
+            _coordPointDetails.Text = "";
+            return;
+        }
+
+        string name = string.IsNullOrWhiteSpace(point.PointId)
+            ? $"点 {_coordPreview.SelectedIndex + 1}" : $"点 {point.PointId}";
+        _coordPointDetails.Text = FormattableString.Invariant(
+            $"{name}  ·  经度 {point.LongitudeDecimal}°  纬度 {point.LatitudeDecimal}°  ·  E {point.Easting:0.###} m  N {point.Northing:0.###} m");
+    }
+
+    private void ShowMeasurement(string text)
+    {
+        _coordMeasurement.Text = text;
+        _coordMeasurement.Height = LogicalToDeviceUnits(text.Contains('\n') ? 80 : 27);
+        _coordMeasurement.Visible = text.Length > 0;
+    }
+
     private void ClearMeasurement()
     {
         _measurementA = _measurementB = -1;
         _coordPreview.SetMeasurementEndpoints(-1, -1);
-        _measureA.Enabled = _measureB.Enabled = _measurementPoints.Length > 0;
-        _coordMeasurement.Text = _measurementPoints.Length == 0
-            ? _measurementInvalidReason ?? "两点测量：请先转换当前输入；输入、参数或工区变化后需重新转换。"
-            : "两点测量：单击预览或通过上一点 / 下一点选点，再分别设为 A、B。跨度使用本次转换的投影坐标（米）；仅测量，不修改工区。";
+        UpdatePreviewPointDetails();
+        ShowMeasurement(_measurementInvalidReason ?? "");
     }
 
     private void SetMeasurementEndpoint(bool start)
@@ -1474,7 +1482,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         int index = _coordPreview.SelectedIndex;
         if (index < 0 || index >= _measurementPoints.Length)
         {
-            _coordMeasurement.Text = "请先在预览中选中一个点，再设为 A 或 B。";
+            ShowMeasurement("请先在预览中选中一个点，再设为 A 或 B。");
             return;
         }
         if (start) _measurementA = index;
@@ -1491,7 +1499,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             text += FormattableString.Invariant($"\r\n{a.Datum}；中央经线 {a.CentralMeridian:0.######}°；{a.AxisOrderLabel}\r\nΔX = {dx:0.###} m；ΔY = {dy:0.###} m；|ΔX| = {Math.Abs(dx):0.###} m；|ΔY| = {Math.Abs(dy):0.###} m\r\nΔE = {de:0.###} m；ΔN = {dn:0.###} m；平面距离 = {Math.Sqrt(de * de + dn * dn):0.###} m");
             text += "\r\n按转换快照的未舍入投影坐标计算，不含带号前缀；仅测量，不修改工区。";
         }
-        _coordMeasurement.Text = text;
+        ShowMeasurement(text);
     }
 
     internal void ShowRegistryRows(

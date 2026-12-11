@@ -8,6 +8,7 @@ public sealed partial class MainForm
 {
     private void BindCoordinateBoundary()
     {
+        RequireCoordinateRange();
         RequireBoundaryWorkarea();
         var projection = RequireCurrentCoordinateProjection();
         var points = _lastCoordinateBatch!.Results.Select(p => new GeoCoordinate(p.Longitude, p.Latitude));

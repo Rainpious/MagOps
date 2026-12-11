@@ -36,11 +36,10 @@ internal static class UiComponents
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(minimumWidth, minimumHeight),
-            Padding = new Padding(10, 1, 10, 1),
+            Padding = new Padding(8, 2, 8, 2),
             Margin = new Padding(3, 2, 3, 2)
         };
         ButtonHeights.Add(button, new ButtonHeight(minimumHeight));
-        button.DpiChangedAfterParent += (_, _) => FitButtonHeight(button);
         button.Click += click;
         SetButtonRole(button, role);
         return button;
@@ -48,8 +47,10 @@ internal static class UiComponents
 
     internal static void FitButtonHeight(Button button)
     {
-        if (!ButtonHeights.TryGetValue(button, out var height)) return;
-        int minimum = button.LogicalToDeviceUnits(height.LogicalHeight);
+        int logical = ButtonHeights.TryGetValue(button, out var height)
+            ? Math.Max(UiTheme.ButtonHeight, height.LogicalHeight) : UiTheme.ButtonHeight;
+        if (!button.AutoSize && height is null) return;
+        int minimum = button.LogicalToDeviceUnits(logical);
         if (button.MinimumSize.Height < minimum)
             button.MinimumSize = new Size(button.MinimumSize.Width, minimum);
     }
@@ -76,9 +77,43 @@ internal static class UiComponents
         Margin = Padding.Empty
     };
 
-    public static Panel WorkspaceSection(string title, Control content)
+    internal static void SetDialogContent(Form dialog, Control body, FlowLayoutPanel actions, Padding padding)
     {
-        var surface = new WorkspaceSurface
+        var shell = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = padding
+        };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Dock = DockStyle.Fill;
+        body.Margin = Padding.Empty;
+        actions.Dock = DockStyle.Fill;
+        actions.AutoSize = true;
+        actions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        actions.WrapContents = true;
+        shell.Controls.Add(body, 0, 0);
+        shell.Controls.Add(actions, 0, 1);
+        dialog.Controls.Add(shell);
+        dialog.Load += (_, _) => UiLayout.FitFormToWorkingArea(dialog, dialog.Owner);
+    }
+
+    internal static void WrapDialogText(Control viewport, params Label[] labels)
+    {
+        void Fit()
+        {
+            int available = viewport.Width - viewport.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth;
+            if (available <= 0) return;
+            foreach (var label in labels)
+                label.MaximumSize = new Size(Math.Max(1, available - label.Margin.Horizontal), 0);
+        }
+        viewport.SizeChanged += (_, _) => Fit();
+        Fit();
+    }
+
+    public static Panel WorkspaceSection(string title, Control content, bool independentCard = false)
+    {
+        var surface = new WorkspaceSurface(independentCard ? UiTheme.CardRadius : UiTheme.PanelRadius)
         {
             Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(14, 11, 14, 10), Margin = Padding.Empty,

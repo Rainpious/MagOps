@@ -14,8 +14,19 @@ public sealed class GlobalWorkspaceSettings
 /// <summary>Local routing preferences only. Saving never moves projects, libraries or inputs.</summary>
 public sealed class GlobalWorkspaceService
 {
-    public static string DefaultRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "MagOps");
+    public static string DefaultRoot
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows() && DriveInfo.GetDrives().Any(drive =>
+                    drive.Name.Equals(@"D:\", StringComparison.OrdinalIgnoreCase) &&
+                    drive.DriveType == DriveType.Fixed && drive.IsReady))
+                return @"D:\MagOps";
+
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "MagOps");
+        }
+    }
     public static string? SettingsPathOverride { get; set; }
     public static string SettingsPath => SettingsPathOverride ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagOps", "workspace-settings.json");

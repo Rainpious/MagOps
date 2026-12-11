@@ -13,6 +13,13 @@ public sealed partial class MainForm
     private void BuildOasisMapTab()
     {
         var page = new TabPage("Oasis成图");
+        async Task UpdateInputUi(Action update)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            try { await InvokeAsync(() => { if (!page.IsDisposed) update(); }); }
+            catch (InvalidOperationException) when (IsDisposed || Disposing || !IsHandleCreated) { }
+        }
+
         var content = new TableLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, Padding = UiTheme.PagePadding
@@ -21,25 +28,33 @@ public sealed partial class MainForm
         content.Controls.Add(UiComponents.PageHeader("Oasis 成图"), 0, 0);
         var inputStatus = UiComponents.HelpLabel("");
         inputStatus.Text = "选择一份分线成果，或拖入 CSV / CSV.GZ。";
+        var nextStep = Button("前往分线与处理", (_, _) =>
+            NavigateFeature(FeatureIds.SegmentationProcessing), UiButtonRole.Subtle);
+        nextStep.Visible = false;
         var resultStatus = UiComponents.HelpLabel("");
         resultStatus.ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : UiTheme.Success;
         string mapsDirectory = "";
         var results = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Visible = false };
         results.Controls.Add(resultStatus);
+        results.Controls.Add(Button("查看图件", (_, _) => RunUi("查看 Oasis 图件", () =>
+        {
+            using var viewer = new OasisResultViewer(mapsDirectory);
+            viewer.ShowDialog(this);
+        })));
         results.Controls.Add(Button("打开图件目录", (_, _) => RunUi("打开图件目录", () =>
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(mapsDirectory) { UseShellExecute = true }))));
         void ShowMapsResult(string result, bool current)
         {
             mapsDirectory = Path.Combine(result, "maps");
             results.Visible = Directory.Exists(mapsDirectory);
-            resultStatus.Text = current
+            resultStatus.Text = !results.Visible ? "" : current
                 ? "本次已保存 · 单图、KMZ 和合并图"
-                : $"上次本地成图 · {Directory.GetLastWriteTime(mapsDirectory):yyyy-MM-dd HH:mm}";
+                : $"当前工区已有图件 · {Directory.GetLastWriteTime(mapsDirectory):yyyy-MM-dd HH:mm}";
             _toolTip.SetToolTip(resultStatus, mapsDirectory);
         }
         var row = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 2,
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 3,
             BackColor = UiTheme.Surface, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 6)
         };
         row.ColumnStyles.Add(new(SizeType.AutoSize));
@@ -63,7 +78,7 @@ public sealed partial class MainForm
 
         var browse = Button("选择 CSV…", (_, _) =>
         {
-            using var open = new OpenFileDialog { Filter = "航磁测点 CSV|*.csv;*.csv.gz", Title = "选择分线后的 dTgz 或 dT 成果" };
+            using var open = new OpenFileDialog { Filter = "航磁测点 CSV|*.csv;*.csv.gz", Title = "选择含 dT、dTgz 或 rigai 的分线表" };
             FileInteractions.For(this, "processing_oasis").Prepare(open, InputPath());
             if (open.ShowDialog(this) == DialogResult.OK) input.Text = open.FileName;
         }, UiButtonRole.Primary);
@@ -72,8 +87,9 @@ public sealed partial class MainForm
             if (DrawOasisMaps(InputPath()) is not { } result) return;
             ShowMapsResult(result, current: true);
         }), UiButtonRole.Primary);
-        draw.Enabled = draw.Visible = false;
-        input.TextChanged += (_, _) =>
+        draw.Enabled = false;
+        int inputRevision = 0;
+        input.TextChanged += async (_, _) =>
         {
             if (!filling)
             {
@@ -81,18 +97,48 @@ public sealed partial class MainForm
                 _oasisInputIsManual = input.TextLength > 0;
             }
             string path = InputPath();
-            draw.Enabled = draw.Visible = OasisSurveyInput.IsSurveyFile(path) && File.Exists(path);
-            UiComponents.SetButtonRole(browse, draw.Enabled ? UiButtonRole.Neutral : UiButtonRole.Primary);
+            int revision = ++inputRevision;
+            draw.Enabled = false;
+            UiComponents.SetButtonRole(browse, UiButtonRole.Primary);
             _toolTip.SetToolTip(input, path);
             var area = _projectWorkareaContext.Current;
+            nextStep.Visible = area.HasWorkarea && path.Length == 0;
+            if (path.Length == 0)
+            {
+                inputStatus.Text = area.HasWorkarea ? "当前工区尚未选用处理用 CSV。可从分线页生成，或手动拖入。"
+                    : "选择工区以查找已有处理成果，也可以直接拖入 CSV。";
+                return;
+            }
+            if (!OasisSurveyInput.IsSurveyFile(path) || !File.Exists(path))
+            {
+                inputStatus.Text = "文件不可用，请重新选择分线成果。";
+                return;
+            }
             string origin = !filling ? "手动选用"
                 : path.Equals(_latestOasisExport, StringComparison.OrdinalIgnoreCase) ? "本次分线成果"
                 : "当前工区已有成果";
-            inputStatus.Text = draw.Enabled
-                ? $"{origin} · {Path.GetFileName(path)} · 文件更新 {File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}"
-                : path.Length > 0 ? "文件不可用，请重新选择分线成果。"
-                : area.HasWorkarea ? "当前工区尚未选用处理用 CSV。可从分线页生成，或手动拖入。"
-                : "选择工区以查找已有处理成果，也可以直接拖入 CSV。";
+            string fileName = Path.GetFileName(path);
+            inputStatus.Text = $"正在检查表头 · {fileName}";
+            try
+            {
+                var header = await Task.Run(() => OasisSurveyInput.InspectHeader(path)).ConfigureAwait(false);
+                await UpdateInputUi(() =>
+                {
+                    if (revision != inputRevision) return;
+                    draw.Enabled = header.Ready;
+                    nextStep.Visible = area.HasWorkarea && !header.Ready && !header.HasLine;
+                    UiComponents.SetButtonRole(browse, header.Ready ? UiButtonRole.Neutral : UiButtonRole.Primary);
+                    inputStatus.Text = header.Ready ? $"{origin} · {fileName} · {header.Message}" : $"{fileName} · {header.Message}";
+                });
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or Microsoft.VisualBasic.FileIO.MalformedLineException or ArgumentException)
+            {
+                await UpdateInputUi(() =>
+                {
+                    if (revision == inputRevision) inputStatus.Text = $"无法读取 {fileName} 的 CSV 表头。{ex.Message}";
+                });
+            }
         };
         FileDropSupport.EnableSingle(input, path => input.Text = path, OasisSurveyInput.IsSurveyFile,
             onError: _ => SetStatus("请拖入一份分线成果 .csv 或 .csv.gz 文件。"));
@@ -102,6 +148,13 @@ public sealed partial class MainForm
         row.Controls.Add(draw, 3, 0);
         row.Controls.Add(inputStatus, 0, 1);
         row.SetColumnSpan(inputStatus, 4);
+        row.Controls.Add(nextStep, 0, 2);
+        row.SetColumnSpan(nextStep, 4);
+        row.ClientSizeChanged += (_, _) =>
+        {
+            var maximum = new Size(Math.Max(1, row.ClientSize.Width - row.Padding.Horizontal - inputStatus.Margin.Horizontal), 0);
+            if (inputStatus.MaximumSize != maximum) inputStatus.MaximumSize = maximum;
+        };
         content.Controls.Add(row, 0, 1);
         content.Controls.Add(results, 0, 2);
         page.Controls.Add(content);
@@ -113,13 +166,16 @@ public sealed partial class MainForm
             if (!area.HasProject || !area.HasWorkarea) return;
             if (mapsDirectory.Length == 0)
             {
-                var scope = FileInteractionContext(projectLevel: false).Scope;
-                var recentResult = new FileInteractionHistoryService().LastResult(scope, "processing_oasis");
-                if (recentResult is { IsDirectory: true } && File.Exists(Path.Combine(recentResult.Path, "result.json")))
-                    ShowMapsResult(recentResult.Path, current: false);
+                if (FindLocalOasisResult(area) is { } previous)
+                    ShowMapsResult(previous, current: false);
             }
             if (_oasisInputIsManual && File.Exists(InputPath())) return;
             _oasisInputIsManual = false;
+            if (input.TextLength == 0)
+            {
+                nextStep.Visible = true;
+                inputStatus.Text = "当前工区尚未选用处理用 CSV。可从分线页生成，或手动拖入。";
+            }
             Fill("");
             input.PlaceholderText = "正在查找当前工区的处理用 CSV…";
             using var lookup = new CancellationTokenSource();
@@ -127,24 +183,35 @@ public sealed partial class MainForm
             string recent = _latestOasisExport;
             try
             {
-                string found = await Task.Run(() => FindOasisProcessingFile(area, recent, lookup.Token), lookup.Token);
-                if (!lookup.IsCancellationRequested && !page.IsDisposed) Fill(found);
+                string found = await Task.Run(() => FindOasisProcessingFile(area, recent, lookup.Token), lookup.Token).ConfigureAwait(false);
+                await UpdateInputUi(() =>
+                {
+                    if (!lookup.IsCancellationRequested) Fill(found);
+                });
             }
             catch (OperationCanceledException) when (lookup.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (!lookup.IsCancellationRequested && !page.IsDisposed) SetStatus($"查找工区处理用 CSV 失败：{ex.Message}");
+                await UpdateInputUi(() =>
+                {
+                    if (!lookup.IsCancellationRequested) SetStatus($"查找工区处理用 CSV 失败：{ex.Message}");
+                });
             }
             finally
             {
-                if (ReferenceEquals(_oasisLookup, lookup))
+                await UpdateInputUi(() =>
                 {
+                    if (!ReferenceEquals(_oasisLookup, lookup)) return;
                     _oasisLookup = null;
-                    if (!page.IsDisposed) input.PlaceholderText = inputHint;
-                }
+                    input.PlaceholderText = inputHint;
+                });
             }
         }
-        page.Disposed += (_, _) => _oasisLookup?.Cancel();
+        page.Disposed += (_, _) =>
+        {
+            _oasisLookup?.Cancel();
+            _oasisLookup = null;
+        };
         RegisterFeaturePage(FeatureIds.OasisProcessing, page, activated: RefreshInput,
             deactivated: () => _oasisLookup?.Cancel(), contextChanged: _ =>
             {
@@ -158,23 +225,46 @@ public sealed partial class MainForm
             });
     }
 
+    private string? FindLocalOasisResult(ProjectWorkareaContextSnapshot area)
+    {
+        if (!area.HasProject || !area.HasWorkarea) return null;
+        var scope = FileInteractionContext(projectLevel: false).Scope;
+        var previous = new FileInteractionHistoryService().LastResult(scope, "processing_oasis");
+        if (previous is { IsDirectory: true } && HasOasisMaps(previous.Path)) return previous.Path;
+
+        string directory = ManagedOutputPreview("processing_oasis", area.WorkareaRelativePath);
+        return Directory.Exists(directory) ? Directory.EnumerateDirectories(directory)
+            .Where(HasOasisMaps).OrderByDescending(Directory.GetLastWriteTimeUtc).FirstOrDefault() : null;
+    }
+
+    private static bool HasOasisMaps(string directory) =>
+        File.Exists(Path.Combine(directory, "result.json")) && Directory.Exists(Path.Combine(directory, "maps"));
+
     private string? DrawOasisMaps(string inputPath)
     {
-        var (isLevelled, azimuth, spacing, firstCell) = BusyOperationDialog.RunCancellable(this, "检查航磁测点",
+        var prep = BusyOperationDialog.RunCancellable(this, "检查航磁测点",
             "读取测线、通道与坐标配准信息…", (_, token) => OasisPreparation.Inspect(inputPath, token));
+        var (isLevelled, azimuth, spacing, firstCell) = prep;
         FileInteractions.For(this, "processing_oasis").InputSucceeded(inputPath);
         using var dialog = new Form
         {
             Text = "Oasis 航磁成图",
             StartPosition = FormStartPosition.CenterParent,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
+            AutoScaleMode = AutoScaleMode.Dpi,
+            Size = new Size(720, 520),
+            MinimumSize = new Size(510, 380),
             MaximizeBox = false,
             MinimizeBox = false
         };
-        var layout = new TableLayoutPanel { AutoSize = true, Padding = new Padding(14), ColumnCount = 2, Dock = DockStyle.Fill };
-        dialog.Controls.Add(layout);
+        var body = new Panel { AutoScroll = true };
+        var layout = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, Dock = DockStyle.Top, Margin = Padding.Empty
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 214));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        body.Controls.Add(layout);
         void Row(string label, Control control)
         {
             int r = layout.RowCount++;
@@ -183,11 +273,13 @@ public sealed partial class MainForm
         }
         TextBox Field(string label, string initial)
         {
-            var control = new TextBox { Text = initial, Width = 300 };
+            var control = new TextBox { Text = initial, Dock = DockStyle.Top };
             Row(label, control);
             return control;
         }
         Row("输入通道", new Label { AutoSize = true, Text = isLevelled ? "dT · 从成品网格化开始" : "dTgz · 先调用 Oasis 微调平" });
+        var reduction = new Label { AutoSize = true, Text = prep.ReductionSummary(OasisMapOptions.DefaultReductionInclinationThreshold) };
+        Row("自动化极／化赤", reduction);
         int firstEngineRow = layout.RowCount;
         var executable = Field("Oasis 程序（omscore.exe）", FindOasisEngine());
         var locate = new Button { Text = "选择 Oasis 安装程序…", AutoSize = true };
@@ -205,6 +297,12 @@ public sealed partial class MainForm
         var step = Field("候选格距步长（m）", "1");
         var last = Field("候选格距上限（m）", Math.Max(Math.Max(firstCell, 3), Math.Ceiling(spacing / 2)).ToString(CultureInfo.InvariantCulture));
         var hanning = Field("汉宁滤波遍数", "5");
+        var threshold = Field("化极／化赤倾角阈值（°）", OasisMapOptions.DefaultReductionInclinationThreshold.ToString(CultureInfo.InvariantCulture));
+        bool TryReductionThreshold(out double value) =>
+            double.TryParse(threshold.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            && OasisMapOptions.IsValidReductionThreshold(value);
+        threshold.TextChanged += (_, _) => reduction.Text = TryReductionThreshold(out double value)
+            ? prep.ReductionSummary(value) : "倾角阈值应为 0–90°。";
         var amplitude = Field("化极振幅校正倾角（°）", "20");
         var advancedFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= firstAdvancedRow).ToArray();
         var engineFields = layout.Controls.Cast<Control>()
@@ -252,14 +350,23 @@ public sealed partial class MainForm
         run.DialogResult = DialogResult.OK;
         var cancel = UiComponents.Button("取消", (_, _) => { }, UiButtonRole.Subtle);
         cancel.DialogResult = DialogResult.Cancel;
-        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var actions = new FlowLayoutPanel { Margin = new Padding(0, 8, 0, 0) };
         actions.Controls.AddRange([run, cancel]);
-        Row("", actions);
+        UiComponents.SetDialogContent(dialog, body, actions, new Padding(14));
         dialog.AcceptButton = run;
         dialog.CancelButton = cancel;
-        dialog.FormClosing += (_, e) =>
+        dialog.FormClosing += (sender, e) =>
         {
-            if (dialog.DialogResult != DialogResult.OK || scale.SelectedIndex != 2) return;
+            if (dialog.DialogResult != DialogResult.OK) return;
+            if (!TryReductionThreshold(out _))
+            {
+                e.Cancel = true;
+                MessageBox.Show(dialog, "化极／化赤倾角阈值应为 0–90°。", "倾角阈值");
+                advanced.Checked = true;
+                threshold.Focus();
+                return;
+            }
+            if (scale.SelectedIndex != 2) return;
             foreach (var box in new[] { fieldLimit, firstLimit, secondLimit })
             {
                 if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
@@ -279,6 +386,7 @@ public sealed partial class MainForm
             int.Parse(hanning.Text), Number(amplitude.Text))
         {
             AreaTitle = title.Text,
+            ReductionInclinationThreshold = Number(threshold.Text),
             Scale = scale.SelectedIndex == 2
                 ? new(OasisScaleMode.Locked, Number(fieldLimit.Text), Number(firstLimit.Text), Number(secondLimit.Text))
                 : new(scale.SelectedIndex == 1 ? OasisScaleMode.Full : OasisScaleMode.Auto)

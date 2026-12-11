@@ -45,6 +45,24 @@ internal sealed class DemHeightPreviewPanel : Panel
         _navigation.SetDataKey(new { key, _profile, Count = points.Length, First = points.FirstOrDefault()?.InputIndex, Last = points.LastOrDefault()?.InputIndex });
         Invalidate();
     }
+    internal IEnumerable<PreviewLegendItem> Legend()
+    {
+        if (_validHeightCount > 0)
+        {
+            yield return new PreviewLegendItem("离地高度（低 → 高）", (g, u, p) =>
+            {
+                using var gradient = new System.Drawing.Drawing2D.LinearGradientBrush(
+                    new RectangleF(p.X - 17 * u, p.Y - 3 * u, 34 * u, 6 * u),
+                    Color.FromArgb(55, 120, 195), Color.FromArgb(210, 58, 71), 0f);
+                g.FillRectangle(gradient, p.X - 17 * u, p.Y - 3 * u, 34 * u, 6 * u);
+            });
+        }
+        if (_input.Any(p => p.AboveGroundHeightM < 0))
+            yield return PreviewMapFrame.DotKey("负离地高度", Color.Firebrick);
+        if (!_profile && _points.Any(p => p.Point.AboveGroundHeightM is null))
+            yield return PreviewMapFrame.DotKey("缺项", Color.Gray);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);

@@ -1,3 +1,4 @@
+using static MagOps.Desktop.PreviewMapStyle;
 using System.Drawing.Drawing2D;
 using MagOps.Infrastructure.Services;
 
@@ -14,8 +15,7 @@ internal sealed class BoundaryMeasurementPreviewPanel : Panel
     internal BoundaryMeasurementPreviewPanel()
     {
         Dock = DockStyle.Fill;
-        BackColor = SystemColors.Window;
-        BorderStyle = BorderStyle.FixedSingle;
+        BackColor = Background;
         DoubleBuffered = true;
         SetStyle(ControlStyles.Selectable | ControlStyles.ResizeRedraw, true);
         AccessibleName = "完整边界与面积重心预览";
@@ -43,11 +43,20 @@ internal sealed class BoundaryMeasurementPreviewPanel : Panel
         Focus();
     }
 
+    internal IEnumerable<PreviewLegendItem> Legend()
+    {
+        if (_measurement is not { Vertices.Count: > 0 }) yield break;
+        yield return PreviewMapFrame.MapLayer(MapInk.Boundary);
+        if (_showCentroid) yield return PreviewMapFrame.MapLayer(MapInk.Centroid);
+    }
+
+    private double MetreScale => Math.Min(Math.Max(1, ClientSize.Width - 80) / Math.Max(1e-9, _maxE - _minE),
+        Math.Max(1, ClientSize.Height - 80) / Math.Max(1e-9, _maxN - _minN));
+
     private PointF ProjectToBase(double e, double n)
     {
         if (_measurement is not { Vertices.Count: > 0 } measurement) return PointF.Empty;
-        double scale = Math.Min(Math.Max(1, ClientSize.Width - 80) / Math.Max(1e-9, _maxE - _minE),
-            Math.Max(1, ClientSize.Height - 80) / Math.Max(1e-9, _maxN - _minN));
+        double scale = MetreScale;
         return new PointF((float)(ClientSize.Width / 2d + (e - (_minE + _maxE) / 2d) * scale),
             (float)(ClientSize.Height / 2d - (n - (_minN + _maxN) / 2d) * scale));
     }
@@ -66,9 +75,9 @@ internal sealed class BoundaryMeasurementPreviewPanel : Panel
                 TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
             return;
         }
-        using var fill = new SolidBrush(Color.FromArgb(35, SystemColors.Highlight));
-        using var outerPen = new Pen(SystemColors.ControlText, 1.6f);
-        using var holePen = new Pen(SystemColors.ControlText, 1.4f) { DashStyle = DashStyle.Dash };
+        float unit = DeviceDpi / 96f;
+        using var fill = new SolidBrush(AreaFill);
+        using var outline = MapPen(MapInk.Boundary, unit);
         foreach (var polygon in measurement.Vertices.GroupBy(v => v.Polygon))
         {
             using var path = new GraphicsPath(FillMode.Alternate);
@@ -79,24 +88,17 @@ internal sealed class BoundaryMeasurementPreviewPanel : Panel
                 path.AddPolygon(points);
             }
             e.Graphics.FillPath(fill, path);
-            foreach (var ring in polygon.GroupBy(v => v.Ring))
-            {
-                var points = ring.OrderBy(v => v.Index).Select(v => ToScreen(v.Easting, v.Northing)).ToArray();
-                if (points.Length >= 3) e.Graphics.DrawPolygon(ring.Key == 0 ? outerPen : holePen, points);
-            }
+            e.Graphics.DrawPath(outline, path);
         }
+        double pixelsPerMetre = MetreScale * _navigation.Zoom;
+        DrawGrid(e.Graphics, ClientRectangle, pixelsPerMetre, unit, ToScreen(0, 0));
+        DrawMapReferences(e.Graphics, ClientSize, Font, unit, pixelsPerMetre);
         if (_showCentroid)
         {
             var center = ToScreen(measurement.CentroidEasting, measurement.CentroidNorthing);
-            using var marker = new Pen(SystemColors.Highlight, 2.5f);
-            e.Graphics.DrawEllipse(marker, center.X - 7, center.Y - 7, 14, 14);
-            e.Graphics.DrawLine(marker, center.X - 12, center.Y, center.X + 12, center.Y);
-            e.Graphics.DrawLine(marker, center.X, center.Y - 12, center.X, center.Y + 12);
+            DrawMapSymbol(e.Graphics, MapInk.Centroid, center, unit);
             TextRenderer.DrawText(e.Graphics, "面积重心", Font, new Point((int)center.X + 14, (int)center.Y),
                 SystemColors.Highlight, SystemColors.Window);
         }
-        TextRenderer.DrawText(e.Graphics, "N ↑  E →  · 实线外环 / 虚线孔洞", Font,
-            new Rectangle(8, 6, Math.Max(0, Width - 16), 24), SystemColors.GrayText,
-            TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
     }
 }

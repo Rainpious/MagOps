@@ -470,7 +470,7 @@ internal sealed class PartitionRouteOverviewPanel : UserControl
             SetStyle(ControlStyles.Selectable, true);
             _navigation = new PreviewNavigation(this);
             DoubleBuffered = true;
-            BackColor = UiTheme.Surface;
+            BackColor = PreviewMapStyle.Background;
             BorderStyle = BorderStyle.FixedSingle;
             Cursor = Cursors.Hand;
             Resize += (_, _) => Invalidate();
@@ -513,10 +513,8 @@ internal sealed class PartitionRouteOverviewPanel : UserControl
                     _screenPolygons[entry.PartitionCode] = polygon;
                     using var fill = new SolidBrush(selected
                         ? Color.FromArgb(34, UiTheme.Accent)
-                        : Color.FromArgb(12, UiTheme.Accent));
-                    using var border = new Pen(
-                        selected ? UiTheme.Accent : UiTheme.BorderStrong,
-                        selected ? 2.5f : 1.2f);
+                        : PreviewMapStyle.AreaFill);
+                    using var border = PreviewMapStyle.MapPen(selected ? MapInk.FocusMain : MapInk.Boundary, DeviceDpi / 96f);
                     e.Graphics.FillPolygon(fill, polygon);
                     e.Graphics.DrawPolygon(border, polygon);
                 }
@@ -534,12 +532,8 @@ internal sealed class PartitionRouteOverviewPanel : UserControl
                             screen(new SurveyBoundaryPoint(pair[1].X, pair[1].Y)));
                     }
 
-                    using var routePen = new Pen(
-                        selected ? UiTheme.Accent : Color.FromArgb(72, 113, 172),
-                        selected ? 2.2f : 1.2f)
-                    {
-                        LineJoin = LineJoin.Round
-                    };
+                    using var routePen = PreviewMapStyle.MapPen(selected ? MapInk.Group : MapInk.Other, DeviceDpi / 96f);
+                    routePen.LineJoin = LineJoin.Round;
                     foreach (RouteSortie sortie in entry.Plan.Sorties)
                     {
                         PointF[] points = sortie.Points

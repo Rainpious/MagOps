@@ -609,11 +609,21 @@ public static class CoordinateBatchParser
                 @"[°º′’'″”""NSEW]",
                 RegexOptions.IgnoreCase))
         {
+            // An ID or scientific-notation exponent can contain a hemisphere letter.
+            try
+            {
+                if (ParseRows(text, requestedMode, dmsSeparators).All(p => IsNumeric(p.First) && IsNumeric(p.Second)))
+                    return requestedMode;
+            }
+            catch (FormatException) { }
             return CoordinateInputMode.Dms;
         }
 
         return requestedMode;
     }
+
+    private static bool IsNumeric(string value) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number);
 
     public static IReadOnlyList<CoordinateInputPair> ParseRows(
         string rawInput,
@@ -939,6 +949,10 @@ public static class CoordinateBatchParser
 
         foreach (char separator in new[] { '\t', ',', ';', '，', '；' })
         {
+            if (mode != CoordinateInputMode.Dms &&
+                value.Split(separator, StringSplitOptions.TrimEntries) is [var pointId, var first, var second] &&
+                IsNumeric(first) && IsNumeric(second))
+                return new CoordinateInputPair(first, second, pointId.Length > 0 ? pointId : null);
             int pos = value.IndexOf(separator);
             if (pos > 0 && pos < value.Length - 1)
             {

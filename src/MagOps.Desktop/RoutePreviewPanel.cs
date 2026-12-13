@@ -2,6 +2,7 @@ using static MagOps.Desktop.PreviewMapStyle;
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MagOps.Core.Routes;
+using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
 
@@ -25,6 +26,20 @@ internal sealed partial class RoutePreviewPanel : Panel
 
     internal event Action<int>? SortieClicked;
     internal IEnumerable<MapInk> VisibleLayers => LegendOrder.Where(_usedLayers.Contains);
+    private TerrainContours? _terrain;
+    private ContourStyle TerrainStyle => ContourStyle.For(ContourView.Design, Math.Min(Width, Height) / UiScale, _navigation.Zoom);
+
+    internal IEnumerable<PreviewLegendItem> MapLegend()
+    {
+        if (_terrain != null) yield return TerrainStyle.Legend(_terrain.Interval);
+        foreach (var ink in VisibleLayers) yield return PreviewMapFrame.MapLayer(ink);
+    }
+
+    internal void SetTerrain(TerrainContours? layer)
+    {
+        _terrain = layer;
+        Invalidate();
+    }
 
     internal void SetBoundary(IReadOnlyList<IReadOnlyList<IReadOnlyList<AccessPoint>>> value)
     {
@@ -141,6 +156,9 @@ internal sealed partial class RoutePreviewPanel : Panel
             _usedLayers.Add(MapInk.Boundary);
         }
         DrawGrid(e.Graphics, ClientRectangle, pixelsPerMetre, UiScale, origin);
+        if (_terrain != null)
+            TerrainStyle.Draw(e.Graphics, ClientSize, UiScale, _terrain,
+                (x, y) => screen(Plan.Mode == "projected" ? (x, y) : ToPhysical(x, y, false)), [], false);
 
         // The overview uses the flown geometry once. Reference lines are needed
         // before a plan exists and while choosing a cut across the mother lines.

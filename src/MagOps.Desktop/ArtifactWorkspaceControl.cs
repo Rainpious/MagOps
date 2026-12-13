@@ -364,34 +364,31 @@ internal sealed class ArtifactWorkspaceControl : UserControl
 
     private Control BuildDetailPanel()
     {
-        var group = new GroupBox
-        {
-            Text = "资料详情",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(8)
-        };
+        var group = UiComponents.Card(new Padding(10));
+        group.AccessibleName = "资料详情";
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.Controls.Add(UiComponents.SectionLabel("", "资料详情"), 0, 0);
 
         _detailTitle.AutoSize = false;
         _detailTitle.Dock = DockStyle.Top;
         _detailTitle.Height = 32;
         _detailTitle.AutoEllipsis = true;
-        _detailTitle.Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold);
+        _detailTitle.Font = UiTheme.BodyBoldFont;
         _detailTitle.Text = "未选择资料";
         _detailTitle.TextAlign = ContentAlignment.MiddleLeft;
-        layout.Controls.Add(_detailTitle, 0, 0);
+        layout.Controls.Add(_detailTitle, 0, 1);
 
         _detailText.Dock = DockStyle.Fill;
         _detailText.ReadOnly = true;
@@ -400,7 +397,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         _detailText.DetectUrls = false;
         _detailText.WordWrap = true;
         _detailText.TabStop = false;
-        layout.Controls.Add(_detailText, 0, 1);
+        layout.Controls.Add(_detailText, 0, 2);
 
         var buttons = new FlowLayoutPanel
         {
@@ -413,7 +410,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         buttons.Controls.Add(Button("编辑备注", (_, _) => _actions.EditCurrentNotes(), UiButtonRole.Subtle));
         buttons.Controls.Add(Button("设置工区归属", (_, _) => _actions.AssignCurrentWorkarea(), UiButtonRole.Subtle));
         buttons.Controls.Add(Button("定位文件", (_, _) => _actions.RevealCurrentArtifact(), UiButtonRole.Subtle));
-        layout.Controls.Add(buttons, 0, 2);
+        layout.Controls.Add(buttons, 0, 3);
         group.Controls.Add(layout);
         return group;
     }
@@ -450,7 +447,7 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             SortMode = DataGridViewColumnSortMode.NotSortable,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
             FillWeight = 48,
-            MinimumWidth = 54
+            MinimumWidth = LogicalToDeviceUnits(48)
         });
         AddTextColumn(nameof(ArtifactRecord.ModifiedAt), "修改时间", 121, 116);
     }
@@ -466,7 +463,8 @@ internal sealed class ArtifactWorkspaceControl : UserControl
             SortMode = DataGridViewColumnSortMode.NotSortable,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
             FillWeight = fillWeight,
-            MinimumWidth = minimumWidth
+            MinimumWidth = Math.Max(minimumWidth,
+                TextRenderer.MeasureText(header, UiTheme.BodyBoldFont).Width + LogicalToDeviceUnits(14))
         });
     }
 
@@ -813,14 +811,14 @@ internal sealed class ArtifactWorkspaceControl : UserControl
         if (_centerDetailSplit is not null &&
             !_centerDetailSplit.IsDisposed)
         {
-            bool compact = _centerDetailSplit.ClientSize.Width < 760;
+            bool compact = _centerDetailSplit.ClientSize.Width < LogicalToDeviceUnits(760);
             _centerDetailSplit.Panel2Collapsed = compact;
             if (!compact && _centerDetailSplit.ClientSize.Width > 700)
             {
                 int detailWidth = Math.Clamp(
                     _centerDetailSplit.ClientSize.Width / 3,
-                    300,
-                    380);
+                    LogicalToDeviceUnits(218),
+                    LogicalToDeviceUnits(315));
                 _centerDetailSplit.SplitterDistance = Math.Max(
                     360,
                     _centerDetailSplit.ClientSize.Width -

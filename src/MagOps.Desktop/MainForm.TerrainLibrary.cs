@@ -4,6 +4,120 @@ using MagOps.Infrastructure.Services;
 namespace MagOps.Desktop;
 public sealed partial class MainForm
 {
+    private TerrainContours? ReadDesignContours(Func<IEnumerable<(double Lon, double Lat)>> points,
+        double? meridian, string datum)
+    {
+        try
+        {
+            var area = CurrentWorkareaRelativePath;
+            string root = IsProjectInitialized() ? Root : "";
+            string path = _routeWorkspace.GetTerrainDemPath();
+            var coverage = new RouteTerrainCoverage(points(), []);
+            return BusyOperationDialog.RunCancellable(this, "预览地形", "正在读取本地 DEM…", (progress, token) =>
+            {
+                if (string.IsNullOrWhiteSpace(path) && root.Length > 0)
+                    path = new WorkareaTerrainService().Resolve(root, area, out _) ?? "";
+                var sampler = !string.IsNullOrWhiteSpace(path) ? new TerrainSetSampler(path)
+                    : new TerrainSetSampler(coverage.FindLocal(new TerrainLibraryService())
+                        ?? throw new InvalidOperationException("请在地形库中补齐当前范围的 DEM。"));
+                var layer = TerrainContours.Read(sampler, coverage.Extent, token);
+                if (layer.Segments.Count == 0) throw new InvalidOperationException("当前范围没有可绘制的等高线。");
+                if (meridian is not double cm) return layer;
+                // Project once per load, outside the paint loop, using the map's own meridian and datum.
+                var projected = new List<ContourSegment>(layer.Segments.Count);
+                foreach (var s in layer.Segments)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var a = CoordinateService.GaussKrugerForward(s.X1, s.Y1, cm, datum);
+                    var b = CoordinateService.GaussKrugerForward(s.X2, s.Y2, cm, datum);
+                    projected.Add(new(a.Easting, a.Northing, b.Easting, b.Northing, s.Level));
+                }
+                return layer with { Segments = projected };
+            });
+        }
+        catch (OperationCanceledException) { SetStatus("已取消预览地形。"); }
+        catch (Exception ex) { SetStatus("等高线未显示。" + ex.Message); }
+        return null;
+    }
+
+    private void ShowBoundaryTerrain(bool afterExport)
+    {
+        var batch = _lastCoordinateBatch;
+        string prefix = afterExport ? "范围 KML 已保存。" : "";
+        _coordinateWorkspace.SetContours(null);
+        if (batch == null || batch.Results.Count < 3) return;
+        try
+        {
+            string area = CurrentWorkareaRelativePath;
+            bool managed = IsProjectInitialized() && area.Length != 0;
+            string root = managed ? Root : "";
+            long revision = _projectWorkareaContext.Current.Revision;
+            var coverage = new RouteTerrainCoverage(batch.Results.Select(p => (p.Longitude, p.Latitude)), []);
+            var workareas = new WorkareaTerrainService();
+            var prefs = afterExport ? Aw3d30DownloadPreferences.Load()
+                : new Aw3d30DownloadPreferences { DownloadMissingOnMatch = false };
+            string? path = null;
+            TerrainSelection? selection = null;
+            string? previewError = null;
+            var contours = BusyOperationDialog.RunCancellable<TerrainContours?>(this,
+                afterExport ? "范围 KML 已保存 · 准备地形" : "预览本地地形",
+                "正在检查工区地形和本地资料库…", (progress, token) =>
+                {
+                    if (managed) path = workareas.Resolve(root, area, out _);
+                    var sampler = path == null ? null : new TerrainSetSampler(path);
+                    if (sampler == null || !coverage.Covers(sampler, out _, token))
+                    {
+                        if (afterExport) new GlobalWorkspaceService().EnsureDefaultLibrary();
+                        if (string.IsNullOrWhiteSpace(new TerrainLibraryService().Settings().DefaultDirectory))
+                            throw new InvalidOperationException("请先设置公共地形资料库。");
+                        selection = coverage.MatchBoundaryAsync(prefs, progress, token).GetAwaiter().GetResult();
+                        if (selection == null)
+                            throw new InvalidOperationException("本地 DEM 未覆盖当前范围，请在地形下载中补齐。");
+                        sampler = new TerrainSetSampler(selection);
+                    }
+                    progress.Report("正在提取工区及周边等高线…");
+                    try
+                    {
+                        var layer = TerrainContours.Read(sampler, coverage.Extent, token);
+                        token.ThrowIfCancellationRequested();
+                        return layer;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        previewError = ex.Message;
+                        return null;
+                    }
+                });
+            if (!ReferenceEquals(batch, _lastCoordinateBatch) || revision != _projectWorkareaContext.Current.Revision ||
+                (managed && TerrainContextKey() != Path.GetFullPath(root) + "|" + area))
+                return;
+            if (afterExport && managed)
+            {
+                if (selection != null) path = workareas.Bind(root, area, selection);
+                _routeWorkspace.SetTerrainDemPath(path!);
+                _routeTerrainLoadedProjectRoot = TerrainContextKey();
+                prefix += "工区地形已就绪。";
+            }
+            if (contours is null || contours.Segments.Count == 0)
+            {
+                SetStatus(prefix + (previewError ?? "预览范围内没有可绘制的等高线。"));
+                return;
+            }
+            _coordinateWorkspace.SetContours(contours);
+            SetStatus(prefix + $"基础等高距 {contours.Interval} m，随缩放调整显示。DEM 高程 {contours.Minimum:F0}～{contours.Maximum:F0} m。" +
+                (contours.MissingSamples > 0 ? "缺测区域已留空。" : ""));
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus(prefix + "已取消地形准备。");
+        }
+        catch (Exception ex)
+        {
+            SetStatus(prefix + "地形未就绪。" + ex.Message);
+            TransientNotice.Show(this, ex.Message, prefix + "地形未就绪");
+        }
+    }
+
     private void DownloadAw3d30Terrain()
     {
         var points = GetCurrentRouteWorkareaLonLat();
@@ -91,21 +205,6 @@ public sealed partial class MainForm
         if(points.Count==0)throw new InvalidOperationException("请先生成航线，获得当前范围后匹配；也可直接导入并多选瓦片。");
         var library=new TerrainLibraryService();
         var preferences = Aw3d30DownloadPreferences.Load();
-        if (preferences.DownloadMissingOnMatch)
-        {
-            var request = new TerrainCoverageRequest(Math.Max(-180, points.Min(p => p.Lon) - .001), Math.Max(-90, points.Min(p => p.Lat) - .001),
-                Math.Min(180, points.Max(p => p.Lon) + .001), Math.Min(90, points.Max(p => p.Lat) + .001));
-            var missing = BusyOperationDialog.Run(this, "检查本地地形", "核对所选数据源瓦片，已有完整瓦片直接复用…", () => preferences.DownloadSource == CopernicusDem.Jaxa
-                ? new Aw3d30TerrainProvider().Inspect(request).Missing.Count
-                : CopernicusDem.MissingCount(request, preferences.DownloadSource == CopernicusDem.Glo90 ? 90 : 30));
-            if (missing > 0)
-            {
-                using var download = new Aw3d30DownloadDialog(request.West, request.South, request.East, request.North) { StartDownloadOnShown = true };
-                download.ShowTerrainDialog(this);
-                if (!download.DownloadCompleted) throw new OperationCanceledException("补下载未完成，保留原工区地形选用。");
-                preferences = Aw3d30DownloadPreferences.Load();
-            }
-        }
         var assets=library.Query(points.Min(p=>p.Lon),points.Min(p=>p.Lat),points.Max(p=>p.Lon),points.Max(p=>p.Lat));
         if(assets.Count==0)throw new InvalidOperationException("公共库没有覆盖当前范围的候选瓦片，请先导入所需GeoTIFF。");
         using var selectionDialog=new TerrainTileSelectionDialog(assets, preferences.DownloadSource);

@@ -109,20 +109,32 @@ public static class IntermediateCsvSegmentationService
         string header = records.Current;
         char delimiter = DetectDelimiter(header);
         string[] columns = Fields(header, delimiter);
-        if (columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != columns.Length)
-            throw new InvalidDataException("CSV 表头有重复列名，请先区分列名。");
+        var indexed = columns.Select((name, index) => (name, index)).ToArray();
+        static string Locations(IEnumerable<(string name, int index)> matches) =>
+            string.Join("、", matches.Select(x => $"第 {x.index + 1} 列“{x.name}”"));
+        var repeated = indexed.GroupBy(x => x.name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(Locations).ToArray();
+        if (repeated.Length > 0)
+            throw new InvalidDataException("CSV 表头有重复列名。请区分以下列名后重新导入。\n" + string.Join("\n", repeated));
         if (columns.Any(c => AddedColumns.Contains(c, StringComparer.OrdinalIgnoreCase) || c == "MagOps_ExclusionReason"))
             throw new InvalidDataException("该文件已有 MagOps 分线字段，请选择原中间成果文件以恢复同一核验会话。");
-        int Find(params string[] names)
+        var map = new Dictionary<string, int>();
+        var problems = new List<string>();
+        void RequireColumn(string key, string label, string[] names)
         {
-            var indices = columns.Select((c, i) => (c, i)).Where(x => names.Contains(x.c, StringComparer.OrdinalIgnoreCase)).ToArray();
-            return indices.Length == 1 ? indices[0].i : throw new InvalidDataException("字段缺失或有歧义：" + string.Join("/", names));
+            var matches = indexed.Where(x => names.Contains(x.name, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length == 0)
+                problems.Add($"缺少{label}列。可用列名为 {string.Join("、", names)}。");
+            else if (matches.Length > 1)
+                problems.Add($"{label}列冲突。{Locations(matches)} 均表示{label}，请只保留一个匹配列名。");
+            else map[key] = matches[0].index;
         }
-        var map = new Dictionary<string, int>
-        {
-            ["Date"] = Find(SurveyTableChannels.Date), ["Time"] = Find(SurveyTableChannels.Time),
-            ["Longitude"] = Find(SurveyTableChannels.Longitude), ["Latitude"] = Find(SurveyTableChannels.Latitude)
-        };
+        RequireColumn("Date", "日期", SurveyTableChannels.Date);
+        RequireColumn("Time", "时间", SurveyTableChannels.Time);
+        RequireColumn("Longitude", "经度", SurveyTableChannels.Longitude);
+        RequireColumn("Latitude", "纬度", SurveyTableChannels.Latitude);
+        if (problems.Count > 0)
+            throw new InvalidDataException("请修改中间 CSV 表头后重新导入。\n" + string.Join("\n", problems));
         foreach (var (role, aliases) in new[]
         {
             ("SourceLine", SurveyTableChannels.Line), ("Altitude", SurveyTableChannels.Altitude),

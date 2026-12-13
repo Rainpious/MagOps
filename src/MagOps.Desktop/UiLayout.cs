@@ -377,13 +377,19 @@ internal sealed class EmptyStateDataGridView : DataGridView
             return;
 
         Rectangle rect = ClientRectangle;
-        rect.Inflate(-24, -24);
+        if (ColumnHeadersVisible && Columns.Count > 0)
+        {
+            rect.Y += ColumnHeadersHeight;
+            rect.Height -= ColumnHeadersHeight;
+        }
+        if (rect.Height < Font.Height) return;
+        rect.Inflate(-Math.Min(LogicalToDeviceUnits(12), rect.Width / 6), 0);
         TextRenderer.DrawText(
             e.Graphics,
             EmptyText,
             Font,
             rect,
-            SystemColors.GrayText,
+            SystemInformation.HighContrast ? SystemColors.WindowText : UiTheme.TextSecondary,
             TextFormatFlags.HorizontalCenter |
             TextFormatFlags.VerticalCenter |
             TextFormatFlags.WordBreak |

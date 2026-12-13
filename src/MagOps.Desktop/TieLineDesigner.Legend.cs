@@ -10,6 +10,7 @@ internal sealed partial class TieLineDesigner
     private readonly Canvas legendBody = new() { AutoScroll = true, Dock = DockStyle.Fill, BackColor = Color.White };
     private MapInk[] legendItems = [];
     private bool legendExpanded = true;
+    internal readonly CheckBox TerrainToggle = new() { Text = "等高线", AutoSize = true, Anchor = AnchorStyles.Left };
     private float Unit => wpfMapUnit ?? map.DeviceDpi / 96f;
 
     private void InstallMapLegend()
@@ -18,10 +19,20 @@ internal sealed partial class TieLineDesigner
         legendToggle.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         legendBody.Paint += PaintLegend;
         legendHost.RowStyles.Add(new(SizeType.AutoSize));
+        legendHost.RowCount = 3;
+        legendHost.RowStyles.Add(new(SizeType.AutoSize));
         legendHost.RowStyles.Add(new(SizeType.Percent,100));
         legendHost.ColumnStyles.Add(new(SizeType.Percent,100));
         legendHost.Controls.Add(legendToggle,0,0);
-        legendHost.Controls.Add(legendBody,0,1);
+        legendHost.Controls.Add(TerrainToggle,0,1);
+        legendHost.Controls.Add(legendBody,0,2);
+        TerrainToggle.CheckedChanged += (_, _) =>
+        {
+            terrain = TerrainToggle.Checked ? LoadTerrain() : null;
+            if (terrain == null) TerrainToggle.Checked = false;
+            map.Invalidate();
+            NotifyPresentationChanged();
+        };
         map.Controls.Add(legendHost);
         void ResizeLegend()
         {
@@ -30,6 +41,7 @@ internal sealed partial class TieLineDesigner
                 + (int)Math.Ceiling(61*Unit) + SystemInformation.VerticalScrollBarWidth
                 : legendToggle.PreferredSize.Width + legendToggle.Margin.Horizontal;
             legendBody.Visible=legendExpanded;
+            TerrainToggle.Visible=legendExpanded;
             map.Invalidate();
         }
         legendToggle.Click += (_,_) =>

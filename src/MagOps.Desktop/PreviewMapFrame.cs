@@ -15,7 +15,8 @@ internal sealed class PreviewMapFrame : UserControl
     private ToolStripDropDown? _popup;
     private bool _ignoreAnchorClick;
 
-    internal PreviewMapFrame(string title, Control canvas, Func<IEnumerable<PreviewLegendItem>>? getLegend = null)
+    internal PreviewMapFrame(string title, Control canvas, Func<IEnumerable<PreviewLegendItem>>? getLegend = null,
+        Control? headerAction = null)
     {
         Canvas = canvas;
         Title = title;
@@ -37,7 +38,13 @@ internal sealed class PreviewMapFrame : UserControl
         _legend = new Button { Text = "图例 ▾", AutoSize = true, AccessibleName = "图例",
             AccessibleDescription = "收起", Visible = getLegend is not null };
         UiComponents.SetButtonRole(_legend, UiButtonRole.Subtle);
-        header.Controls.Add(_legend, 1, 0);
+        if (headerAction != null)
+        {
+            header.ColumnCount = 3;
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.Controls.Add(headerAction, 1, 0);
+        }
+        header.Controls.Add(_legend, header.ColumnCount - 1, 0);
         if (getLegend is not null)
             _legend.Click += (_, _) => ToggleLegend(getLegend);
 

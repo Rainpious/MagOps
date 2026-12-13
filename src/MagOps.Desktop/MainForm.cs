@@ -392,6 +392,7 @@ public sealed partial class MainForm : Form
                     RunUi(
                         "导出 KML 范围",
                         ExportCoordinateKmlRange),
+                ShowContours: () => ShowBoundaryTerrain(afterExport: false),
                 ExportOasisPly: () =>
                     RunUi(
                         "导出 Oasis PLY",
@@ -488,7 +489,8 @@ public sealed partial class MainForm : Form
                 GenerateFromSelectedSource: () =>
                     RunUi(
                         "生成航线",
-                        GenerateRouteFromSelectedSource),
+                        GenerateRouteFromSelectedSource,
+                        message => _routeWorkspace?.SetRouteCommandFeedback(generation: true, message)),
                 SplitOverlongExecutionSegment: () =>
                     RunUi(
                         "切分超长测线",
@@ -533,7 +535,9 @@ public sealed partial class MainForm : Form
                 ExportAllAndRegister: () =>
                     RunUi(
                         "统一导出航线",
-                        ExportRouteAllAndRegister),
+                        ExportRouteAllAndRegister,
+                        message => _routeWorkspace?.SetRouteCommandFeedback(generation: false, message)),
+                DescribeExportScope: DescribeRouteExportScope,
                 ExportSubset: (kml, csv, kmz) =>
                     RunUi(
                         kml
@@ -603,6 +607,9 @@ public sealed partial class MainForm : Form
 
         WireSiteEditor();
         _routeWorkspace.ResolvePreviewBoundary = ReadRoutePreviewBoundary;
+        _routeWorkspace.ReadDesignTerrain = plan => ReadDesignContours(
+            () => plan.Inference.Endpoints.Select(p => RouteCoordinateMath.ToLonLat(p, plan.Mode, plan.CentralMeridian)),
+            plan.Mode == "projected" ? plan.CentralMeridian : null, "WGS84");
         _routeWorkspace.AlignBoundaryRequested += () => RunUi("沿边定向", AlignRouteToBoundary);
         _routeWorkspace.EstimateRequested += () => RunUi("设计工作量", ShowRouteWorkEstimate);
         _routeWorkspace.CheckLinesRequested += () => RunUi("检查线管理", ManageRouteCheckLines);
@@ -1202,7 +1209,7 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private void RunUi(string context, Action action)
+    private void RunUi(string context, Action action, Action<string>? reportFailure = null)
     {
         try
         {
@@ -1211,10 +1218,12 @@ public sealed partial class MainForm : Form
         }
         catch (OperationCanceledException)
         {
+            reportFailure?.Invoke("操作已取消，可继续核对当前设置。");
             SetStatus("操作已取消。");
         }
         catch (Exception ex)
         {
+            reportFailure?.Invoke(ex.Message);
             string log = LogService.LogException(Directory.Exists(Root) ? Root : null, ex, context);
             SetStatus($"操作失败：{ex.Message}");
             ShowOperationError(context, ex, log);

@@ -21,6 +21,11 @@ internal sealed class WorkspaceFieldBorder : NativeWindow
         field.GotFocus += (_, _) => field.Invalidate();
         field.LostFocus += (_, _) => field.Invalidate();
         field.EnabledChanged += (_, _) => field.Invalidate();
+        if (field is TextBoxBase text)
+        {
+            text.ClientSizeChanged += (_, _) => FitTextMargins();
+            text.ReadOnlyChanged += (_, _) => FitTextMargins();
+        }
         if (field.IsHandleCreated) Attach();
     }
 
@@ -32,6 +37,20 @@ internal sealed class WorkspaceFieldBorder : NativeWindow
 
     private void FitTextMargins()
     {
+        if (Handle != IntPtr.Zero && _field is TextBoxBase { Multiline: true, ReadOnly: true } text &&
+            text.BorderStyle == BorderStyle.None && !SystemInformation.HighContrast)
+        {
+            // EM_SETRECTNP reserves breathing room without wrapping the native edit
+            // control, so selection, links and scrollbars retain their usual behaviour.
+            var size = text.ClientSize;
+            if (size.Width < 48 || size.Height < text.Font.Height) return;
+            int dx = text.LogicalToDeviceUnits(9);
+            int dy = Math.Min(text.LogicalToDeviceUnits(6), (size.Height - text.Font.Height) / 2);
+            var rect = new EditRect(dx, dy, size.Width - dx, size.Height - dy);
+            SetDisplayRect(Handle, 0x00B4, IntPtr.Zero, ref rect);
+            text.Invalidate();
+            return;
+        }
         if (Handle == IntPtr.Zero || _field is not TextBox { Multiline: false, BorderStyle: BorderStyle.FixedSingle })
             return;
         int margin = SystemInformation.HighContrast ? 0xffff : _field.LogicalToDeviceUnits(UiTheme.ControlRadius);
@@ -45,7 +64,7 @@ internal sealed class WorkspaceFieldBorder : NativeWindow
         if (message.Msg is not (Paint or PaintFrame) || SystemInformation.HighContrast || Handle == IntPtr.Zero ||
             _field.Disposing || _field.Width < 18 || _field.Height < 12)
             return;
-        if (_field is TextBox { Multiline: true } or TextBox { BorderStyle: not BorderStyle.FixedSingle }
+        if (_field is RichTextBox or TextBox { Multiline: true } or TextBox { BorderStyle: not BorderStyle.FixedSingle }
             or ComboBox { DropDownStyle: ComboBoxStyle.Simple })
             return;
 
@@ -79,6 +98,12 @@ internal sealed class WorkspaceFieldBorder : NativeWindow
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct EditRect(int Left, int Top, int Right, int Bottom);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SetDisplayRect(IntPtr window, int message, IntPtr wParam, ref EditRect rectangle);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindowDC(IntPtr window);

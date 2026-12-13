@@ -24,6 +24,7 @@ internal sealed record CoordinateWorkspaceActions(
     Action<string> CopyCoordinateColumns,
     Action ExportCoordinates,
     Action ExportKmlRange,
+    Action ShowContours,
     Action ExportOasisPly,
     Action RefreshCoordinateRecords,
     Action RegisterCoordinates,
@@ -67,6 +68,10 @@ internal sealed class CoordinateWorkspaceControl : UserControl
     private readonly DataGridView _coordResults = GridFactory.Create();
     private readonly TabControl _coordDisplayTabs = new SectionTabs();
     private readonly CoordinatePreviewPanel _coordPreview = new();
+    private readonly CheckBox _contours = new()
+    {
+        Text = "等高线", AutoSize = true, Enabled = false, Margin = new Padding(6, 8, 6, 0)
+    };
     private readonly Label _coordPointDetails = new() { Dock = DockStyle.Top, AutoEllipsis = true,
         TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "选中点坐标", Visible = false };
     private readonly TextBox _coordMeasurement = new() { ReadOnly = true, Multiline = true,
@@ -611,6 +616,19 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         measure.ContextMenuStrip!.Items.AddRange([_measureA, _measureB, clearMeasurement]);
         warningTip.SetToolTip(measure, "先点选边界点，再设为测量点 A 或 B。");
         previewNavigation.Controls.Add(measure);
+        previewNavigation.Controls.Add(_contours);
+        warningTip.SetToolTip(_contours, "按缩放自动调整疏密。右键可切换地形强调，图例显示当前间距。");
+        var contourMenu = new ContextMenuStrip();
+        var emphasis = new ToolStripMenuItem("突出地形") { CheckOnClick = true };
+        emphasis.CheckedChanged += (_, _) => _coordPreview.SetTerrainEmphasis(emphasis.Checked);
+        contourMenu.Items.Add(emphasis);
+        _contours.ContextMenuStrip = contourMenu;
+        _contours.Disposed += (_, _) => contourMenu.Dispose();
+        _contours.Click += (_, _) =>
+        {
+            if (_contours.Checked) _actions.ShowContours();
+            else SetContours(null);
+        };
         _coordPointDetails.BackColor = UiTheme.SurfaceMuted;
         _coordPointDetails.Font = UiTheme.CaptionFont;
         _coordPointDetails.Padding = new Padding(7, 0, 7, 0);
@@ -729,6 +747,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         var previewExport = AddPreviewGroup("其他导出", exportMenu);
         AddPreviewGroup("坐标工具", coordinateTools.ContextMenuStrip!);
         previewNavigation.Controls.Add(previewActions);
+        foreach (var button in previewNavigation.Controls.OfType<Button>())
+            button.Padding = new Padding(3, 2, 3, 2);
         ToolStripMenuItem AddPreviewGroup(string title, ContextMenuStrip source)
         {
             var group = new ToolStripMenuItem(title);
@@ -1284,13 +1304,21 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             null;
         _previewPointCount =
             0;
-        _coordPreview.SetPoints(
-            null);
+        _coordPreview.SetPoints(null);
+        SetContours(null);
+        _contours.Enabled = false;
         _coordWarning.Text =
             "输入坐标，或进入本页读取当前工区已有成果。";
         _coordParameterSummary.Text =
             "等待坐标输入。";
         SetProjectSourceSummary("");
+    }
+
+    internal void SetContours(TerrainContours? layer)
+    {
+        _coordPreview.SetContours(layer);
+        _contours.Checked = layer != null;
+        if (layer != null) _coordDisplayTabs.SelectedIndex = 1;
     }
 
     internal void ShowConversionResults(
@@ -1301,6 +1329,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
             previewPoints.Count;
         _previewIsRange = isRange;
         _coordPreview.SetPoints(previewPoints, isRange, connectPoints);
+        SetContours(null);
+        _contours.Enabled = isRange && previewPoints.Count >= 3;
         _measurementPoints = previewPoints.ToArray();
         _measurementInvalidReason = null;
         if (_measurementPoints.Any(p => !double.IsFinite(p.Easting) || !double.IsFinite(p.Northing) ||
@@ -1359,6 +1389,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
     private void InvalidateMeasurement()
     {
+        SetContours(null);
+        _contours.Enabled = false;
         if (_measurementPoints.Length > 0)
             SetParameterSummary("输入或参数已改变，面积、重心及转换结果需重新计算。");
         _coordPreview.SelectedIndex = -1;

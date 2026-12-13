@@ -73,11 +73,11 @@ public sealed partial class MainForm
     {
         var top = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3,
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 6,
             Margin = new Padding(0, 0, 0, 6), BackColor = UiTheme.Workspace
         };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 3; i++) top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < top.RowCount; i++) top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         top.Controls.Add(UiComponents.PageHeader("外业管理"), 0, 0);
         var sources = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         _fieldDataFolder.Dock = DockStyle.None;
@@ -107,13 +107,12 @@ public sealed partial class MainForm
             RunUi("导入外业数据", () => ImportFieldDataFilesCore(null, selectFiles: true)), UiButtonRole.Subtle);
         _fieldChooseImportFiles.Visible = false;
         sources.Controls.Add(_fieldChooseImportFiles);
-        top.RowCount = 5;
-        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         top.Controls.Add(sources, 0, 1);
         _fieldIntakeStatus.Visible = false;
         _fieldIntakeStatus.Dock = DockStyle.Top;
         top.Controls.Add(_fieldIntakeStatus, 0, 4);
+        top.Controls.Add(_fieldUnknownLink, 0, 5);
+        _fieldUnknownLink.LinkClicked += (_, _) => ShowUnknownFieldFiles();
         _fieldIntakeStatus.TextChanged += (_, _) => _toolTip.SetToolTip(_fieldIntakeStatus, _fieldIntakeStatus.Text);
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         _fieldDataImportRecursive.AutoSize = true;
@@ -168,10 +167,8 @@ public sealed partial class MainForm
             int available = top.Parent is null ? top.ClientSize.Width : top.Parent.ClientSize.Width - top.Parent.Padding.Horizontal;
             if (available > 200)
             {
-                var maximum = new Size(available, 0);
-                if (top.MaximumSize != maximum) top.MaximumSize = maximum;
-                if (sources.MaximumSize != maximum) sources.MaximumSize = maximum;
-                if (options.MaximumSize != maximum) options.MaximumSize = maximum;
+                // The parent owns the available width. Reassigning MaximumSize with
+                // height zero during layout can collapse the entire header on resize.
                 var statusMaximum = new Size(available - _fieldIntakeStatus.Margin.Horizontal, 0);
                 if (_fieldIntakeStatus.MaximumSize != statusMaximum) _fieldIntakeStatus.MaximumSize = statusMaximum;
             }
@@ -204,7 +201,8 @@ public sealed partial class MainForm
         };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            Height = LogicalToDeviceUnits(300),
             ColumnCount = 2,
             RowCount = 2,
             Margin = Padding.Empty,
@@ -227,7 +225,7 @@ public sealed partial class MainForm
 
         root.Controls.Add(BuildFieldRecordHubCard(
             "日变站",
-            "日变站登记入口已移至外业管理顶部；此处用于查看完整历史记录和资料证据。",
+            "查看日变站历史记录和资料证据。登记新站请使用顶部的日变站菜单。",
             "查看日变站记录…",
             () => ShowFieldRecordWindow(
                 "base", "日变站记录", BuildBaseStationWorkspaceControl),
@@ -253,6 +251,8 @@ public sealed partial class MainForm
             AddIssue), 1, 1);
 
         page.Controls.Add(root);
+        page.SizeChanged += (_, _) => root.Height = page.LogicalToDeviceUnits(
+            page.ClientSize.Width < page.LogicalToDeviceUnits(850) ? 332 : 274);
         return page;
     }
 
@@ -319,32 +319,29 @@ public sealed partial class MainForm
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 800,
-            MinimumSize = new Size(0, 800),
             ColumnCount = 1,
-            RowCount = 5,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
             BackColor = UiTheme.Workspace
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 338));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(158)));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(276)));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(48)));
 
         var summaryCard = UiComponents.Card(new Padding(10));
         summaryCard.Margin = new Padding(0, 0, 0, 8);
-        summaryCard.MinimumSize = new Size(0, 198);
         var summaryLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = false,
             ColumnCount = 1,
-            RowCount = 5,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
-        summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -369,7 +366,7 @@ public sealed partial class MainForm
         _fieldDataSummary.ScrollBars = RichTextBoxScrollBars.Vertical;
         _fieldDataSummary.Text =
             "扫描后显示机载与基站记录。";
-        summaryLayout.Controls.Add(_fieldDataSummary, 0, 4);
+        summaryLayout.Controls.Add(_fieldDataSummary, 0, 3);
         summaryCard.Controls.Add(summaryLayout);
         root.Controls.Add(summaryCard, 0, 0);
 
@@ -386,7 +383,7 @@ public sealed partial class MainForm
         dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         dateLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        dateLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        dateLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(106)));
         dateLayout.Controls.Add(UiComponents.SectionLabel("", "作业日与日变覆盖"), 0, 0);
         ConfigureFieldSourceStatusLabel(_fieldCoverageStatus);
         _fieldCoverageStatus.Text = "日变覆盖等待扫描。";
@@ -412,7 +409,7 @@ public sealed partial class MainForm
         };
         dateLayout.Controls.Add(_fieldDateGrid, 0, 2);
         var coverageFrame = new PreviewMapFrame("日变记录覆盖", _fieldCoveragePreview);
-        coverageFrame.MinimumSize = new Size(0, LogicalToDeviceUnits(112));
+        coverageFrame.Margin = new Padding(0, 6, 0, 0);
         dateLayout.Controls.Add(coverageFrame, 0, 3);
         dateCard.Controls.Add(dateLayout);
         root.Controls.Add(dateCard, 0, 1);
@@ -439,8 +436,21 @@ public sealed partial class MainForm
         };
         filesLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         filesLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        filesLayout.Controls.Add(UiComponents.SectionLabel("", "识别文件"), 0, 0);
+        filesLayout.Controls.Add(UiComponents.SectionLabel("", "识别文件（项目时区）"), 0, 0);
         GridFactory.SetEmptyText(_fieldDataFileGrid, "尚未识别项目数据文件。\r\n日常新增数据优先使用“导入新数据…”，需要核查既有目录时使用“扫描/核对”。");
+        _fieldDataFileGrid.CellFormatting += (_, e) =>
+        {
+            if (e.ColumnIndex < 0 || e.Value is not string path ||
+                _fieldDataFileGrid.Columns[e.ColumnIndex].DataPropertyName != nameof(FieldMagFileGridRow.File)) return;
+            e.Value = Path.GetFileName(path);
+            e.FormattingApplied = true;
+        };
+        _fieldDataFileGrid.CellToolTipTextNeeded += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex >= 0 &&
+                _fieldDataFileGrid.Columns[e.ColumnIndex].DataPropertyName == nameof(FieldMagFileGridRow.File))
+                e.ToolTipText = _fieldDataFileGrid[e.ColumnIndex, e.RowIndex].Value?.ToString();
+        };
         filesLayout.Controls.Add(_fieldDataFileGrid, 0, 1);
         filesCard.Controls.Add(filesLayout);
         split.Panel1.Controls.Add(filesCard);
@@ -460,6 +470,7 @@ public sealed partial class MainForm
         qcLayout.Controls.Add(UiComponents.SectionLabel("", "质量记录（UTC）"), 0, 0);
         GridFactory.SetEmptyText(_fieldDataQcGrid, "暂无 QC 结果。\r\n质量规则只标记风险，不自动删除原始记录。 ");
         qcLayout.Controls.Add(_fieldDataQcGrid, 0, 1);
+        _fieldDataQcGrid.CellFormatting += FormatFieldSeverity;
         qcCard.Controls.Add(qcLayout);
         split.Panel2.Controls.Add(qcCard);
         split.HandleCreated += (_, _) => split.BeginInvoke((Action)(() =>
@@ -473,8 +484,9 @@ public sealed partial class MainForm
         actionsCard.Margin = new Padding(0, 8, 0, 0);
         var actions = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             AutoScroll = false,
             Margin = Padding.Empty,
@@ -542,28 +554,39 @@ public sealed partial class MainForm
 
         actionsCard.Controls.Add(actions);
         root.Controls.Add(actionsCard, 0, 3);
-        actions.Layout += (_, _) =>
+        bool fitting = false;
+        void FitContent()
+        {
+            if (fitting || page.ClientSize.Width < 200 || page.IsDisposed) return;
+            fitting = true;
+            try
+            {
+                int D(int dip) => page.LogicalToDeviceUnits(dip);
+                bool stacked = page.ClientSize.Width < D(1120);
+                int space = page.ClientSize.Height - page.Padding.Vertical;
+                int footer = Math.Max(D(48), actions.Height + actionsCard.Padding.Vertical + actionsCard.Margin.Vertical);
+                int summary = Math.Clamp((space - footer) / 5, D(170), D(195));
+                int dates = Math.Clamp((space - footer) * 38 / 100, D(stacked ? 301 : 281), D(355));
+                if (root.RowStyles[3].Height != footer) root.RowStyles[3].Height = footer;
+                if (root.RowStyles[0].Height != summary) root.RowStyles[0].Height = summary;
+                if (root.RowStyles[1].Height != dates) root.RowStyles[1].Height = dates;
+                int height = Math.Max(space, summary + dates + D(stacked ? 356 : 180) + footer);
+                if (root.Height != height) root.Height = height;
+            }
+            finally { fitting = false; }
+        }
+        actions.SizeChanged += (_, _) =>
         {
             int available = Math.Max(100, page.ClientSize.Width - actionsCard.Padding.Horizontal - 12);
             var maximum = new Size(available, 0);
             if (datumSettings.MaximumSize != maximum) datumSettings.MaximumSize = maximum;
             if (_diurnalQualityBanner.MaximumSize != maximum) _diurnalQualityBanner.MaximumSize = maximum;
-            int bottom = actions.Controls.Cast<Control>().Where(c => c.Visible)
-                .Select(c => c.Bottom + c.Margin.Bottom).DefaultIfEmpty(0).Max();
-            int height = bottom + actionsCard.Padding.Vertical;
-            if (height > 0 && actionsCard.MinimumSize.Height != height)
-            {
-                actionsCard.MinimumSize = new Size(0, height);
-                int dataHeight = (int)(root.RowStyles[0].Height + root.RowStyles[1].Height + root.RowStyles[2].Height);
-                root.Height = Math.Max(root.MinimumSize.Height, dataHeight + height + actionsCard.Margin.Vertical);
-            }
+            FitContent();
         };
 
-        page.SizeChanged += (_, _) =>
-        {
-            int width = page.ClientSize.Width - page.Padding.Horizontal;
-            if (width > 200 && root.MaximumSize.Width != width) root.MaximumSize = new Size(width, 0);
-        };
+        page.ClientSizeChanged += (_, _) => FitContent();
+        page.VisibleChanged += (_, _) => FitContent();
+        page.DpiChangedAfterParent += (_, _) => FitContent();
         page.Controls.Add(root);
         return page;
     }
@@ -574,8 +597,6 @@ public sealed partial class MainForm
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 720,
-            MinimumSize = new Size(0, 720),
             ColumnCount = 1,
             RowCount = 3,
             Margin = Padding.Empty,
@@ -583,18 +604,16 @@ public sealed partial class MainForm
             BackColor = UiTheme.Workspace
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(152)));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(76)));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var sourceCard = UiComponents.Card(new Padding(10, 7, 10, 7));
-        sourceCard.AutoSize = true;
-        sourceCard.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         sourceCard.Margin = new Padding(0, 0, 0, 8);
         var sourceLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
+            Dock = DockStyle.Fill,
+            AutoSize = false,
             ColumnCount = 1,
             RowCount = 5,
             Margin = Padding.Empty,
@@ -743,9 +762,28 @@ public sealed partial class MainForm
 
         root.Controls.Add(sourceCard, 0, 0);
         root.Controls.Add(BuildFieldOperationsStats(), 0, 1);
-        root.Controls.Add(BuildFieldOperationsMainArea(), 0, 2);
+        var mainArea = BuildFieldOperationsMainArea();
+        root.Controls.Add(mainArea, 0, 2);
         page.Controls.Add(root);
-        page.SizeChanged += (_, _) => root.Height = Math.Max(720, page.ClientSize.Height - 4);
+        void FitProgress()
+        {
+            int header = dateBar.Height + dateBar.Margin.Vertical + routeSourceRow.Height +
+                sourceCard.Padding.Vertical + sourceCard.Margin.Vertical + 3 * (_fieldGsm19TStatus.Height + _fieldGsm19TStatus.Margin.Vertical);
+            if (root.RowStyles[0].Height != header) root.RowStyles[0].Height = header;
+            int minimum = header + (int)root.RowStyles[1].Height + page.LogicalToDeviceUnits(460);
+            int height = Math.Max(minimum, page.ClientSize.Height - page.Padding.Vertical);
+            if (root.Height != height) root.Height = height;
+            int left = page.ClientSize.Width < page.LogicalToDeviceUnits(1000) ? 45 : 37;
+            if (mainArea.ColumnStyles[0].Width != left)
+            {
+                mainArea.ColumnStyles[0].Width = left;
+                mainArea.ColumnStyles[1].Width = 100 - left;
+            }
+        }
+        page.ClientSizeChanged += (_, _) => FitProgress();
+        dateBar.SizeChanged += (_, _) => FitProgress();
+        routeSourceRow.SizeChanged += (_, _) => FitProgress();
+        page.VisibleChanged += (_, _) => FitProgress();
         return page;
     }
 
@@ -779,7 +817,7 @@ public sealed partial class MainForm
         return layout;
     }
 
-    private Control BuildFieldOperationsMainArea()
+    private TableLayoutPanel BuildFieldOperationsMainArea()
     {
         var layout = new TableLayoutPanel
         {
@@ -1047,10 +1085,37 @@ public sealed partial class MainForm
         return card;
     }
 
+    private static void FormatFieldSeverity(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (sender is not DataGridView grid || e.ColumnIndex < 0 || e.CellStyle == null ||
+            grid.Columns[e.ColumnIndex].DataPropertyName != nameof(FieldDataQcGridRow.Severity)) return;
+        var (label, colour) = e.Value?.ToString()?.ToUpperInvariant() switch
+        {
+            "ERROR" => ("错误", UiTheme.Danger),
+            "WARNING" => ("警告", UiTheme.Warning),
+            "INFO" => ("信息", UiTheme.Accent),
+            _ => (null, Color.Empty)
+        };
+        if (label is null) return;
+        e.Value = label;
+        e.FormattingApplied = true;
+        if (!SystemInformation.HighContrast)
+            e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = colour;
+    }
+
     private void NormalizeFieldDataSplit(SplitContainer split)
     {
-        if (split.IsDisposed || split.Orientation != Orientation.Vertical)
+        if (split.IsDisposed || split.ClientSize.Height < 100 || split.ClientSize.Width < 200)
             return;
+        var orientation = split.ClientSize.Width < split.LogicalToDeviceUnits(1120)
+            ? Orientation.Horizontal : Orientation.Vertical;
+        if (split.Orientation != orientation) split.Orientation = orientation;
+        if (split.Orientation == Orientation.Horizontal)
+        {
+            if (split.ClientSize.Height > 100)
+                split.SplitterDistance = (split.ClientSize.Height - split.SplitterWidth) / 2;
+            return;
+        }
         int usable = split.ClientSize.Width - split.SplitterWidth;
         if (usable < 200)
             return;
@@ -1072,7 +1137,7 @@ public sealed partial class MainForm
     {
         label.AutoSize = false;
         label.Dock = DockStyle.Fill;
-        label.Height = 22;
+        label.Height = Math.Max(label.LogicalToDeviceUnits(19), label.Font.Height + 2);
         label.AutoEllipsis = true;
         label.TextAlign = ContentAlignment.MiddleLeft;
         label.ForeColor = UiTheme.TextSecondary;
@@ -1283,19 +1348,52 @@ public sealed partial class MainForm
     }
 
     private readonly Label _fieldIntakeStatus = UiComponents.HelpLabel("");
+    private readonly LinkLabel _fieldUnknownLink = new()
+    {
+        AutoSize = true, Visible = false, Margin = new Padding(4, 0, 4, 4),
+        LinkBehavior = LinkBehavior.HoverUnderline, AccessibleName = "查看本批未识别文件"
+    };
+    private string _fieldUnknownDetails = "";
+
+    private void ShowUnknownFieldFiles()
+    {
+        if (_fieldUnknownDetails.Length == 0) return;
+        using var dialog = new Form
+        {
+            Text = "本批未识别文件", StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, MinimizeBox = false, AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(700, 410), MinimumSize = new Size(420, 250), Padding = new Padding(12)
+        };
+        var content = new TextBox
+        {
+            AccessibleName = "未识别文件与来源路径", Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = ScrollBars.Both, WordWrap = false, Text = _fieldUnknownDetails
+        };
+        var close = Button("关闭", (_, _) => dialog.Close());
+        dialog.CancelButton = close;
+        UiComponents.SetDialogContent(dialog, content, new FlowLayoutPanel
+            { FlowDirection = FlowDirection.RightToLeft, Controls = { close } }, Padding.Empty);
+        dialog.Shown += (_, _) => content.Select(0, 0);
+        dialog.ShowDialog(this);
+    }
     private Button? _fieldChooseImportFiles;
     private string _fieldIntakeIssue = "";
     private bool _fieldIntakeBusy;
     private void ImportFieldDataFiles() => ImportFieldDataFilesCore(null);
 
-    private void ShowFieldIntakeStatus(string message, bool offerFilePicker = false)
+    private void ShowFieldIntakeStatus(string message, bool offerFilePicker = false,
+        FieldIntakeReport? report = null, string sourceRoot = "", string? briefStatus = null)
     {
+        _fieldUnknownDetails = report is { Unknown: > 0 }
+            ? $"来源目录  {sourceRoot}\r\n按归档文件计数，同一内容的来源列在一起。\r\n\r\n{report.Details}" : "";
+        _fieldUnknownLink.Text = $"查看未识别文件（{report?.Unknown ?? 0}）";
+        _fieldUnknownLink.Visible = _fieldUnknownDetails.Length != 0;
         _fieldIntakeStatus.Text = message;
         _fieldIntakeStatus.Visible = message.Length > 0;
         if (_fieldChooseImportFiles is not null) _fieldChooseImportFiles.Visible = offerFilePicker;
         _fieldIntakeIssue = offerFilePicker ? message : "";
         if (IsFeatureActive(FeatureIds.SegmentationProcessing)) UpdateProcessingContextStatus();
-        SetStatus(message);
+        SetStatus(briefStatus is not null && IsFeatureActive(FeatureIds.FieldOperations) ? briefStatus : message);
     }
 
     private bool ImportFieldDataFilesCore(IReadOnlyList<string>? droppedPaths, bool selectFiles = false)
@@ -1371,22 +1469,19 @@ public sealed partial class MainForm
                 .Select(x => x.SourcePath).ToArray();
             if (acceptedPaths.Length > 0) files.InputSucceeded(acceptedPaths);
 
-            string detail = $"新增入库 {imported.ImportedCount:N0} · 重复 {imported.DuplicateCount:N0}";
+            string counts = $"新增入库 {imported.ImportedCount:N0} · 重复 {imported.DuplicateCount:N0}";
+            string detail = counts;
             var scan = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis;
+            FieldIntakeReport? report = null;
             if (scan is not null)
             {
-                var destinations = imported.Items.Select(x => x.DestinationPath).Where(x => !string.IsNullOrWhiteSpace(x))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var batchFiles = scan.Files.Where(file => destinations.Contains(file.Path)).ToArray();
-                int uav = batchFiles.Count(file => file.SensorFamily == FieldMagSensorFamily.UavOpticalPump && file.RecordCount > 0);
-                int station = batchFiles.Count(file => file.SensorFamily == FieldMagSensorFamily.Gsm19T && file.RecordCount > 0);
-                int unrecognized = destinations.Count - batchFiles.Count(file => file.RecordCount > 0
-                    && file.SensorFamily is FieldMagSensorFamily.UavOpticalPump or FieldMagSensorFamily.Gsm19T);
-                detail += $" · 机载 {uav:N0} 个 · 基站 {station:N0} 个 · 未识别为机载或基站 {unrecognized:N0} 个";
+                report = FieldIntakeReport.Create(imported, scan, location);
+                detail += $" · 机载 {report.Uav:N0} 个 · 基站 {report.Station:N0} 个 · 未识别为机载或基站 {report.Unknown:N0} 个";
             }
             string coverage = BuildCoverageImportDetail(imported);
             if (coverage.Length > 0) detail += "\r\n" + coverage;
-            ShowFieldIntakeStatus($"{sourceSummary}\r\n{detail}", offerFilePicker: scan is not { UavSamples.Count: > 0 });
+            ShowFieldIntakeStatus($"{sourceSummary}\r\n{detail}", offerFilePicker: scan is not { UavSamples.Count: > 0 },
+                report: report, sourceRoot: location, briefStatus: $"本批导入完成 · {counts}");
             return true;
         }
         finally { _fieldIntakeBusy = false; }
@@ -2362,17 +2457,17 @@ public sealed partial class MainForm
             [nameof(FieldMagFileGridRow.Sensor)] = "传感器",
             [nameof(FieldMagFileGridRow.Role)] = "角色",
             [nameof(FieldMagFileGridRow.Records)] = "记录",
-            [nameof(FieldMagFileGridRow.UtcRange)] = "作业时间（项目时区）",
+            [nameof(FieldMagFileGridRow.UtcRange)] = "作业时间",
             [nameof(FieldMagFileGridRow.Evidence)] = "识别依据"
         });
         UiLayout.ApplyFillWeights(_fieldDataFileGrid, new Dictionary<string, float>
         {
             [nameof(FieldMagFileGridRow.File)] = 180,
-            [nameof(FieldMagFileGridRow.Sensor)] = 86,
+            [nameof(FieldMagFileGridRow.Sensor)] = 106,
             [nameof(FieldMagFileGridRow.Role)] = 92,
-            [nameof(FieldMagFileGridRow.Records)] = 62,
+            [nameof(FieldMagFileGridRow.Records)] = 78,
             [nameof(FieldMagFileGridRow.UtcRange)] = 155,
-            [nameof(FieldMagFileGridRow.Evidence)] = 220
+            [nameof(FieldMagFileGridRow.Evidence)] = 175
         }, minimumWidth: 55);
 
         _fieldDateGrid.DataSource = null;
@@ -2398,12 +2493,12 @@ public sealed partial class MainForm
             .ToList();
         GridHeaders.Apply(_fieldDateGrid, new Dictionary<string, string>
         {
-            [nameof(FieldDateGridRow.UtcDate)] = "项目时区日期",
+            [nameof(FieldDateGridRow.UtcDate)] = "作业日",
             [nameof(FieldDateGridRow.UavFiles)] = "UAV 文件",
             [nameof(FieldDateGridRow.UavRecords)] = "UAV 记录",
-            [nameof(FieldDateGridRow.BaseFiles)] = "Base 文件",
-            [nameof(FieldDateGridRow.BaseRecords)] = "Base 记录",
-            [nameof(FieldDateGridRow.BaseCoverage)] = "19T覆盖",
+            [nameof(FieldDateGridRow.BaseFiles)] = "基站文件",
+            [nameof(FieldDateGridRow.BaseRecords)] = "基站记录",
+            [nameof(FieldDateGridRow.BaseCoverage)] = "19T 覆盖",
             [nameof(FieldDateGridRow.UtcRange)] = "项目时区范围",
             [nameof(FieldDateGridRow.FlaggedRecords)] = "风险记录"
         });
@@ -2412,12 +2507,18 @@ public sealed partial class MainForm
             [nameof(FieldDateGridRow.UtcDate)] = 85,
             [nameof(FieldDateGridRow.UavFiles)] = 65,
             [nameof(FieldDateGridRow.UavRecords)] = 75,
-            [nameof(FieldDateGridRow.BaseFiles)] = 65,
+            [nameof(FieldDateGridRow.BaseFiles)] = 75,
             [nameof(FieldDateGridRow.BaseRecords)] = 75,
             [nameof(FieldDateGridRow.BaseCoverage)] = 105,
             [nameof(FieldDateGridRow.UtcRange)] = 160,
             [nameof(FieldDateGridRow.FlaggedRecords)] = 72
         }, minimumWidth: 55);
+
+        foreach (DataGridViewColumn column in _fieldDateGrid.Columns)
+        {
+            int width = TextRenderer.MeasureText(column.HeaderText, UiTheme.BodyBoldFont).Width;
+            column.MinimumWidth = Math.Max(column.MinimumWidth, width + LogicalToDeviceUnits(14));
+        }
 
         _fieldDataQcGrid.DataSource = null;
         _fieldDataQcGrid.DataSource = analysis.QualityIssues
@@ -2435,7 +2536,7 @@ public sealed partial class MainForm
         {
             [nameof(FieldDataQcGridRow.Severity)] = 65,
             [nameof(FieldDataQcGridRow.Code)] = 110,
-            [nameof(FieldDataQcGridRow.Scope)] = 70,
+            [nameof(FieldDataQcGridRow.Scope)] = 85,
             [nameof(FieldDataQcGridRow.UtcRange)] = 150,
             [nameof(FieldDataQcGridRow.Message)] = 300
         }, minimumWidth: 55);
@@ -4129,6 +4230,8 @@ public sealed partial class MainForm
         CancelFieldCacheRestore();
         _fieldIntakeIssue = "";
         _fieldIntakeStatus.Visible = false;
+        _fieldUnknownDetails = "";
+        _fieldUnknownLink.Visible = false;
         if (_fieldChooseImportFiles is not null) _fieldChooseImportFiles.Visible = false;
         _fieldExportAnalysisDependencies = null;
         _fieldExportAnalysisContext = "";

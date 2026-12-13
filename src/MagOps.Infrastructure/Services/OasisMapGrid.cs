@@ -2,6 +2,11 @@ using System.Globalization;
 
 namespace MagOps.Infrastructure.Services;
 
+public sealed record OasisGapLocation(string LeftLine, string RightLine, double StartX, double StartY, double EndX, double EndY);
+public sealed record OasisCoverageCheck(double X, double Y, string Reason);
+public sealed record OasisGapReport(double LongestGapM, int ComparedSections, OasisGapLocation? LongestStrip,
+    double CentralGapM, int ProtectedSamples, OasisCoverageCheck? FilledSample);
+
 public sealed record OasisMapGrid(int Width, int Height, double X, double Y, double Cell, float[] Values)
 {
     public static OasisMapGrid Read(string grd, string xyz) => Read(grd, xyz, CancellationToken.None);
@@ -65,6 +70,21 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
     public (double LongestGapM, int ComparedSections) InspectGaps(OasisSurveyInput input, double spacing, double azimuth,
         double minimumOverlap, CancellationToken token)
     {
+        var report = InspectCoverage(input, spacing, azimuth, minimumOverlap, [], token);
+        return (report.LongestGapM, report.ComparedSections);
+    }
+
+    private readonly record struct Run(int Count, double X, double Y, int CentralCount);
+
+    // Keep the same projected test points for every radius and cell size.
+    // Only protect centres that were blank in the original fine grid.
+    public OasisGapReport InspectCoverage(OasisSurveyInput input, double spacing, double azimuth,
+        double minimumOverlap, List<OasisCoverageCheck> protectedPoints, CancellationToken token, bool collect = false)
+    {
+        void Protect(double x, double y, string reason)
+        {
+            if (collect && !HasData(x, y)) protectedPoints.Add(new(x, y, reason));
+        }
         double sin = Math.Sin(azimuth * Math.PI / 180), cos = Math.Cos(azimuth * Math.PI / 180);
         var sections = new SortedDictionary<int, Dictionary<int, double>>();
         for (int id = 0; id < input.Lines.Count; id++)
@@ -75,7 +95,12 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
                 token.ThrowIfCancellationRequested();
                 var a = points[i - 1]; var b = points[i];
                 double da = (a.X - X) * sin + (a.Y - Y) * cos, db = (b.X - X) * sin + (b.Y - Y) * cos;
-                if (da == db || double.Hypot(b.X - a.X, b.Y - a.Y) > spacing) continue;
+                if (double.Hypot(b.X - a.X, b.Y - a.Y) > spacing)
+                {
+                    Protect((a.X + b.X) / 2, (a.Y + b.Y) / 2, $"测线 {input.Lines[id].Name} 采样中断");
+                    continue;
+                }
+                if (da == db) continue;
                 for (int bin = (int)Math.Ceiling(Math.Min(da, db) / Cell); bin <= Math.Floor(Math.Max(da, db) / Cell); bin++)
                 {
                     double t = (bin * Cell - da) / (db - da);
@@ -86,22 +111,29 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
             }
         }
         int probes = Math.Max(3, (int)Math.Ceiling(1.5 * spacing / Cell));
-        var previous = new Dictionary<(int Left, int Right, int Probe), int>();
+        var previous = new Dictionary<(int Left, int Right, int Probe), Run>();
         var overlap = new Dictionary<(int Left, int Right), (int Bin, int Count)>();
         int longestOverlap = 0;
         int previousBin = int.MinValue;
-        int compared = 0, longest = 0;
+        int compared = 0, longest = 0, central = 0;
+        OasisGapLocation? strip = null;
         foreach (var (bin, observations) in sections)
         {
             token.ThrowIfCancellationRequested();
-            var current = new Dictionary<(int Left, int Right, int Probe), int>();
+            var current = new Dictionary<(int Left, int Right, int Probe), Run>();
             if (previousBin != bin - 1) previous.Clear();
             var tracks = observations.OrderBy(o => o.Value).ToArray();
             for (int j = 1; j < tracks.Length; j++)
             {
                 var left = tracks[j - 1]; var right = tracks[j];
                 double gap = right.Value - left.Value;
-                if (gap < spacing * 0.5 || gap > spacing * 1.5 || input.Lines[left.Key].Name == input.Lines[right.Key].Name) continue;
+                if (gap > spacing * 1.5)
+                {
+                    double mid = (left.Value + right.Value) / 2;
+                    Protect(X + bin * Cell * sin + mid * cos, Y + bin * Cell * cos - mid * sin, "超宽线间空白");
+                    continue;
+                }
+                if (gap < spacing * 0.5 || input.Lines[left.Key].Name == input.Lines[right.Key].Name) continue;
                 compared++;
                 var pair = (left.Key, right.Key);
                 int overlapCount = overlap.TryGetValue(pair, out var last) && last.Bin == bin - 1 ? last.Count + 1 : 1;
@@ -110,13 +142,26 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
                 for (int k = 1; k < probes; k++)
                 {
                     double cross = left.Value + gap * k / probes, along = bin * Cell;
-                    if (HasData(X + along * sin + cross * cos, Y + along * cos - cross * sin)) continue;
+                    double x = X + along * sin + cross * cos, y = Y + along * cos - cross * sin;
+                    if (HasData(x, y)) continue;
                     var key = (left.Key, right.Key, k);
-                    int length = 1 + Math.Max(previous.GetValueOrDefault(key), Math.Max(
-                        previous.GetValueOrDefault((left.Key, right.Key, k - 1)),
-                        previous.GetValueOrDefault((left.Key, right.Key, k + 1))));
-                    current[key] = length;
-                    longest = Math.Max(longest, length);
+                    var best = previous.GetValueOrDefault(key);
+                    var lower = previous.GetValueOrDefault((left.Key, right.Key, k - 1));
+                    var upper = previous.GetValueOrDefault((left.Key, right.Key, k + 1));
+                    // Require a sustained strip within the middle third. An edge void
+                    // that only touches the centre once must not trigger a wider search.
+                    int centre = 3 * k >= probes && 3 * k <= 2 * probes
+                        ? 1 + Math.Max(best.CentralCount, Math.Max(lower.CentralCount, upper.CentralCount)) : 0;
+                    if (lower.Count > best.Count) best = lower;
+                    if (upper.Count > best.Count) best = upper;
+                    var run = best.Count == 0 ? new Run(1, x, y, centre) : best with { Count = best.Count + 1, CentralCount = centre };
+                    current[key] = run;
+                    if (run.Count > longest)
+                    {
+                        longest = run.Count;
+                        strip = new(input.Lines[left.Key].Name, input.Lines[right.Key].Name, run.X, run.Y, x, y);
+                    }
+                    central = Math.Max(central, centre);
                 }
             }
             previous = current;
@@ -124,6 +169,7 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
         }
         if (compared < 3 || longestOverlap * Cell < minimumOverlap)
             throw new InvalidDataException("相邻实测线的连续共同覆盖不足以判断条状空隙，请核对线距、方位和所选测线。");
-        return (longest * Cell, compared);
+        return new(longest * Cell, compared, strip, central * Cell, protectedPoints.Count,
+            protectedPoints.FirstOrDefault(p => HasData(p.X, p.Y)));
     }
 }

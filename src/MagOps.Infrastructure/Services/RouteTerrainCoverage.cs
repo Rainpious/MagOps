@@ -78,6 +78,27 @@ public sealed class RouteTerrainCoverage
         catch (Exception ex) when (ex is IOException or InvalidDataException) { return false; }
     }
 
+    public async Task<TerrainSelection?> MatchBoundaryAsync(Aw3d30DownloadPreferences preferences,
+        IProgress<string> progress, CancellationToken token)
+    {
+        var library = new TerrainLibraryService();
+        token.ThrowIfCancellationRequested();
+        var local = FindLocal(library);
+        token.ThrowIfCancellationRequested();
+        if (local != null || !preferences.DownloadMissingOnMatch) return local;
+        progress.Report($"正在补齐工区地形（{preferences.DownloadSource}）…");
+        if (preferences.DownloadSource is CopernicusDem.Glo30 or CopernicusDem.Glo90)
+            return await CompleteAsync(preferences.DownloadSource == CopernicusDem.Glo90 ? 90 : 30, progress, token)
+                .ConfigureAwait(false);
+        if (preferences.DownloadSource != CopernicusDem.Jaxa)
+            throw new InvalidDataException("请在地形下载中重新选择默认数据源。");
+        var assets = await new Aw3d30TerrainProvider().EnsureAvailableAsync(DownloadExtent(30), progress, token)
+            .ConfigureAwait(false);
+        var selection = library.Select(assets);
+        if (!Covers(new TerrainSetSampler(selection), out string reason, token)) throw new InvalidDataException(reason);
+        return selection;
+    }
+
     public async Task<TerrainSelection> CompleteAsync(int resolution, IProgress<string> progress, CancellationToken token)
     {
         var assets = await CopernicusDem.EnsureAsync(DownloadExtent(resolution), resolution, progress, token).ConfigureAwait(false);

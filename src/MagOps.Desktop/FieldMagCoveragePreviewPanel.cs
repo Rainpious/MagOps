@@ -62,12 +62,12 @@ internal sealed class FieldMagCoveragePreviewPanel : Control
             return;
         }
 
-        const int labelWidth = 54;
-        int left = labelWidth;
+        int left = TextRenderer.MeasureText("UAV", Font).Width + LogicalToDeviceUnits(10);
         int right = Math.Max(left + 20, Width - 8);
-        int laneHeight = 12;
-        int uavY = 16;
-        int baseY = 42;
+        int laneHeight = LogicalToDeviceUnits(10);
+        int pitch = Math.Max(Font.Height + 2, (Height - Font.Height - 8) / 2);
+        int uavY = (pitch - laneHeight) / 2;
+        int baseY = uavY + pitch;
 
         DrawLaneBackground(g, left, right, uavY, laneHeight);
         DrawLaneBackground(g, left, right, baseY, laneHeight);
@@ -126,8 +126,8 @@ internal sealed class FieldMagCoveragePreviewPanel : Control
         }
         g.Restore(clip);
 
-        TextRenderer.DrawText(g, "UAV", Font, new Point(8, uavY - 2), UiTheme.TextSecondary);
-        TextRenderer.DrawText(g, "19T", Font, new Point(8, baseY - 2), UiTheme.TextSecondary);
+        TextRenderer.DrawText(g, "UAV", Font, new Point(8, uavY + (laneHeight - Font.Height) / 2), UiTheme.TextSecondary);
+        TextRenderer.DrawText(g, "19T", Font, new Point(8, baseY + (laneHeight - Font.Height) / 2), UiTheme.TextSecondary);
 
         // Label the visible interval, rather than leaving all day ticks off-screen after zoom.
         double firstSeconds = (visibleStart.X - left) / (right - left) * 86400d;

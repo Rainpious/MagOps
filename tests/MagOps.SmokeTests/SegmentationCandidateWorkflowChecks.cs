@@ -15,6 +15,25 @@ internal static class SegmentationCandidateWorkflowChecks
         var rows = Enumerable.Range(0, 81).Select(i => string.Join(',', "20261030",
             TimeOnly.MinValue.Add(TimeSpan.FromSeconds(i)).ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             (111 + i * .00006).ToString("R", CultureInfo.InvariantCulture), "30", "unchanged-business-channel")).ToArray();
+        void RejectHeader(string header, params string[] expected)
+        {
+            File.WriteAllLines(csv, new[] { header }.Concat(rows));
+            try { IntermediateCsvSegmentationService.Read(csv); }
+            catch (InvalidDataException ex)
+            {
+                Check(expected.All(ex.Message.Contains), ex.Message);
+                return;
+            }
+            throw new Exception("Accepted invalid header: " + header);
+        }
+        RejectHeader("Day,Time,Longitude,Latitude,Raw", "缺少日期列", "UTCData", "UTCDate");
+        RejectHeader("Date,Time,Longitude,Latitude,UTCDate", "日期列冲突", "第 1 列“Date”", "第 5 列“UTCDate”");
+        RejectHeader("Date,Time,Longitude,Latitude,Date", "重复列名", "第 1 列", "第 5 列");
+        RejectHeader("Date,T,X,Y,Raw", "缺少时间列", "UTCTime", "缺少经度列", "Lon", "缺少纬度列", "Lat");
+        File.WriteAllLines(csv, new[] { "UTCData,UTCTime,Lon,Lat,Raw" }.Concat(rows));
+        var normal = IntermediateCsvSegmentationService.Read(csv);
+        Check(normal.InvalidRecords == 0 && normal.Mapping["Date"] == 0 && normal.Mapping["Latitude"] == 3,
+            "Intermediate CSV aliases preserve mapping");
         File.WriteAllLines(csv, new[] { "Date,Time,Longitude,Latitude,Raw" }.Concat(rows));
         var input = new SegmentationCandidateInput(csv, "intermediate-csv") { AxisDegrees = 90 };
         var workflow = new SegmentationCandidateWorkflow();

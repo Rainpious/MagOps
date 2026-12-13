@@ -11,7 +11,7 @@ public sealed class TerrainSetSampler
     public TerrainSetSampler(string path) : this(path, path.EndsWith(".terrain.json", StringComparison.OrdinalIgnoreCase)
         ? TerrainLibraryService.Read<TerrainSelection>(path) : null) { }
 
-    internal TerrainSetSampler(TerrainSelection selection) : this("", selection) { }
+    public TerrainSetSampler(TerrainSelection selection) : this("", selection) { }
 
     private TerrainSetSampler(string path, TerrainSelection? selection)
     {

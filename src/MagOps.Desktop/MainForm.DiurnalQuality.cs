@@ -20,11 +20,12 @@ public sealed partial class MainForm
 
     private TabPage BuildDiurnalQualityPage()
     {
-        var page=new TabPage("日变质量"); _diurnalQualityPage=page;
+        var page=new TabPage("日变质量") { AutoScroll = true }; _diurnalQualityPage=page;
         _diurnalQualityFilter.AccessibleName="日变质量区间筛选";
         _diurnalQualityGrid.AccessibleName="日变质量时间区间";
         _diurnalQualityDetail.AccessibleName="日变质量来源与原因";
-        var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=UiTheme.PagePadding };
+        var root=new TableLayoutPanel { Dock=DockStyle.Top, ColumnCount=1, RowCount=5, Padding=UiTheme.PagePadding };
+        page.ClientSizeChanged += (_, _) => root.Height = Math.Max(page.LogicalToDeviceUnits(535), page.ClientSize.Height);
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,58));
@@ -41,7 +42,15 @@ public sealed partial class MainForm
         root.Controls.Add(toolbar,0,0); root.Controls.Add(_diurnalQualitySummary,0,1);
         foreach(var column in new[] { ("Category","类别",110),("Reason","原因",240),("StartUtc","开始 UTC",160),
             ("EndUtc","结束 UTC",160),("Count","点数",65),("Line","测线",140),("SourceFile","来源",240) })
-            _diurnalQualityGrid.Columns.Add(new DataGridViewTextBoxColumn {DataPropertyName=column.Item1,HeaderText=column.Item2,Width=column.Item3});
+            _diurnalQualityGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName=column.Item1, HeaderText=column.Item2,
+                AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill, FillWeight=column.Item3,
+                MinimumWidth=Math.Max(column.Item3,TextRenderer.MeasureText(column.Item2,UiTheme.BodyBoldFont).Width+LogicalToDeviceUnits(20)) });
+        foreach (DataGridViewColumn column in _diurnalQualityGrid.Columns)
+        {
+            if (column.DataPropertyName is not ("StartUtc" or "EndUtc")) continue;
+            column.DefaultCellStyle.Format = "yyyy-MM-dd HH:mm:ss";
+            column.MinimumWidth = TextRenderer.MeasureText("2000-12-31 23:59:59", UiTheme.BodyFont).Width + LogicalToDeviceUnits(16);
+        }
         _diurnalQualityGrid.SelectionChanged+=(_,_)=>SelectDiurnalQualityInterval();
         root.Controls.Add(_diurnalQualityGrid,0,2);root.Controls.Add(new PreviewMapFrame("日变质量", _diurnalQualityMap),0,3);root.Controls.Add(_diurnalQualityDetail,0,4);
         page.Controls.Add(root); InvalidateDiurnalQuality();return page;
@@ -52,7 +61,10 @@ public sealed partial class MainForm
         _motherLineProductionWorkspace.ResolveImportContext = () =>
             (_workspace.GetWorkspace(Root).ProjectId, ResolveManagedWorkareaId(CurrentWorkareaRelativePath));
         _motherLineProductionWorkspace.CandidateSaved += RememberLatestGeneratedBusinessFile;
-        var page = new TabPage("母线候选") { Padding = Padding.Empty };
+        var page = new TabPage("母线候选") { Padding = Padding.Empty, AutoScroll = true };
+        _motherLineProductionWorkspace.Dock = DockStyle.Top;
+        page.ClientSizeChanged += (_, _) => _motherLineProductionWorkspace.Height =
+            Math.Max(page.LogicalToDeviceUnits(600), page.ClientSize.Height);
         page.Controls.Add(_motherLineProductionWorkspace);
         return page;
     }

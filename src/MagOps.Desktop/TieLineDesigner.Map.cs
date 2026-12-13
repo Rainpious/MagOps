@@ -9,6 +9,14 @@ namespace MagOps.Desktop;
 internal sealed partial class TieLineDesigner
 {
     private Dictionary<string,int> mainCoverage = [];
+    private TerrainContours? terrain;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Func<IEnumerable<(double Lon, double Lat)>>, double?, string, TerrainContours?>? ReadTerrain { get; set; }
+
+    private TerrainContours? LoadTerrain() => ReadTerrain?.Invoke(
+        () => context.Region.Rings().SelectMany(ring => ring).Select(p =>
+            MagOps.Core.Coordinates.CoordinateService.GaussKrugerInverse(p.X, p.Y, context.Meridian, context.Datum)),
+        context.Meridian, context.Datum);
     private readonly ListBox flightChoice = new() { Dock = DockStyle.Fill, IntegralHeight = false, FormattingEnabled = true, AccessibleName = "架次列表" };
     private readonly Label flightSummary = new() { AutoSize = true, Padding = new(3,2,3,4) };
     private TieSortie? CurrentFlight => drawFlights.Checked ? flightChoice.SelectedItem as TieSortie : null;
@@ -184,6 +192,13 @@ internal sealed partial class TieLineDesigner
                 foreach (var hole in poly.Holes) path.AddPolygon(hole.Select(Px).ToArray());
                 g.FillPath(tint,path); g.DrawPath(PenFor(MapInk.Boundary),path);
             }
+            TerrainLegend = null;
+            if (terrain != null)
+            {
+                var style = ContourStyle.For(ContourView.Design, Math.Min(width, mapHeight) / u, 1);
+                TerrainLegend = style.Legend(terrain.Interval);
+                style.Draw(g, new Size((int)width, (int)mapHeight), u, terrain, (x, y) => Px(new P(x, y)), [], false);
+            }
             string? activeMain=net.SelectedIndex>=0 && net.SelectedIndex<displayedMains.Length ? displayedMains[net.SelectedIndex].LineId : null;
             foreach (var m in context.Mains.OrderBy(m=>m.LineId==activeMain))
             {
@@ -279,6 +294,8 @@ internal sealed partial class TieLineDesigner
     }
 
     internal IReadOnlyList<MapInk> WpfLegendLayers { get; private set; } = [];
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal PreviewLegendItem? TerrainLegend { get; private set; }
 
     private double ProjectedGridStep(float unit) => GridStep(scale, unit);
 

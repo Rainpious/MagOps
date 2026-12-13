@@ -106,7 +106,7 @@ internal static class UiTheme
                 observedButton.DpiChangedAfterParent += (_, _) => UiComponents.FitButtonHeight(observedButton);
                 _ = new WorkspaceButtonAppearance(observedButton);
             }
-            if (control is TextBox or ComboBox)
+            if (control is TextBox or ComboBox or RichTextBox)
                 _ = new WorkspaceFieldBorder(control);
             if (control is ListBox { DrawMode: DrawMode.Normal } observedList)
             {
@@ -120,6 +120,10 @@ internal static class UiTheme
             {
                 observedGrid.ColumnAdded += (_, e) => AlignNumber(e.Column);
                 observedGrid.DataBindingComplete += (_, _) => AlignNumbers(observedGrid);
+                observedGrid.RowPostPaint += MarkSelectedRow;
+                observedGrid.DpiChangedAfterParent += (_, _) => ApplyGrid(observedGrid);
+                if (observedGrid is EmptyStateDataGridView)
+                    GridHeaders.UseFlushRightNumericHeaders(observedGrid);
             }
         }
         switch (control)
@@ -147,16 +151,11 @@ internal static class UiTheme
                 ApplyGrid(grid);
                 break;
 
-            case TextBox textBox:
-                textBox.BackColor = textBox.ReadOnly ? SurfaceMuted : Surface;
+            case TextBoxBase textBox when textBox is TextBox or RichTextBox:
+                bool detail = textBox.ReadOnly && textBox.Multiline && !SystemInformation.HighContrast;
+                textBox.BackColor = detail ? Color.FromArgb(246, 249, 251) : textBox.ReadOnly ? SurfaceMuted : Surface;
                 textBox.ForeColor = TextPrimary;
-                textBox.BorderStyle = BorderStyle.FixedSingle;
-                break;
-
-            case RichTextBox richTextBox:
-                richTextBox.BackColor = richTextBox.ReadOnly ? SurfaceMuted : Surface;
-                richTextBox.ForeColor = TextPrimary;
-                richTextBox.BorderStyle = BorderStyle.FixedSingle;
+                textBox.BorderStyle = detail ? BorderStyle.None : BorderStyle.FixedSingle;
                 break;
 
             case ComboBox combo:
@@ -250,29 +249,43 @@ internal static class UiTheme
         }
     }
 
+    private static void MarkSelectedRow(object? sender, DataGridViewRowPostPaintEventArgs e)
+    {
+        if (sender is not DataGridView { RowHeadersVisible: false, SelectionMode: DataGridViewSelectionMode.FullRowSelect } grid ||
+            SystemInformation.HighContrast || (e.State & DataGridViewElementStates.Selected) == 0) return;
+        using var brush = new SolidBrush(Accent);
+        e.Graphics.FillRectangle(brush, e.RowBounds.Left, e.RowBounds.Top, grid.LogicalToDeviceUnits(3), e.RowBounds.Height - 1);
+    }
+
     public static void ApplyGrid(DataGridView grid)
     {
         AlignNumbers(grid);
         grid.BackgroundColor = Surface;
         grid.BorderStyle = BorderStyle.None;
         grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
-        grid.GridColor = Border;
+        grid.GridColor = Color.FromArgb(226, 233, 238);
         grid.EnableHeadersVisualStyles = false;
         grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
         grid.ColumnHeadersDefaultCellStyle.Font = BodyBoldFont;
-        grid.ColumnHeadersDefaultCellStyle.BackColor = SurfaceMuted;
-        grid.ColumnHeadersDefaultCellStyle.ForeColor = TextPrimary;
-        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = SurfaceMuted;
-        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = TextPrimary;
+        var header = grid.ColumnHeadersDefaultCellStyle;
+        header.BackColor = header.SelectionBackColor = Color.FromArgb(232, 240, 244);
+        header.ForeColor = header.SelectionForeColor = Color.FromArgb(49, 73, 91);
         grid.DefaultCellStyle.BackColor = Surface;
         grid.DefaultCellStyle.ForeColor = TextPrimary;
-        grid.DefaultCellStyle.SelectionBackColor = AccentSoft;
-        grid.DefaultCellStyle.SelectionForeColor = TextPrimary;
-        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 251, 252);
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(215, 238, 241);
+        grid.DefaultCellStyle.SelectionForeColor = Color.FromArgb(15, 63, 76);
+        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(248, 250, 252);
         grid.RowHeadersDefaultCellStyle.BackColor = SurfaceMuted;
         grid.RowHeadersDefaultCellStyle.ForeColor = TextSecondary;
-        grid.ColumnHeadersHeight = Math.Max(grid.ColumnHeadersHeight, Math.Max(32, grid.Font.Height + 10));
-        grid.RowTemplate.Height = Math.Max(grid.RowTemplate.Height, Math.Max(28, grid.Font.Height + 8));
+        bool list = grid.ReadOnly && grid.SelectionMode == DataGridViewSelectionMode.FullRowSelect;
+        if (list)
+        {
+            int inset = grid.LogicalToDeviceUnits(5);
+            header.Padding = grid.DefaultCellStyle.Padding = new Padding(inset, 0, inset, 0);
+        }
+        if (grid.ColumnHeadersHeightSizeMode != DataGridViewColumnHeadersHeightSizeMode.AutoSize)
+            grid.ColumnHeadersHeight = Math.Max(grid.ColumnHeadersHeight, Math.Max(32, grid.Font.Height + grid.LogicalToDeviceUnits(list ? 12 : 8)));
+        grid.RowTemplate.Height = Math.Max(grid.RowTemplate.Height, Math.Max(28, grid.Font.Height + grid.LogicalToDeviceUnits(list ? 8 : 6)));
         if (SystemInformation.HighContrast)
         {
             grid.EnableHeadersVisualStyles = true;

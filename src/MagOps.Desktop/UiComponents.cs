@@ -18,17 +18,18 @@ internal static class UiComponents
         public UiButtonRole Role { get; }
     }
 
-    private sealed record ButtonHeight(int LogicalHeight);
+    private sealed record ButtonMetrics(int LogicalHeight, bool ContrastingFocus);
 
     private static readonly ConditionalWeakTable<Button, RoleHolder> ButtonRoles = new();
-    private static readonly ConditionalWeakTable<Button, ButtonHeight> ButtonHeights = new();
+    private static readonly ConditionalWeakTable<Button, ButtonMetrics> ButtonSizes = new();
 
     public static Button Button(
         string text,
         EventHandler click,
         UiButtonRole role = UiButtonRole.Neutral,
         int minimumWidth = 0,
-        int minimumHeight = UiTheme.ButtonHeight)
+        int minimumHeight = UiTheme.ButtonHeight,
+        bool contrastingFocus = false)
     {
         var button = new Button
         {
@@ -39,7 +40,7 @@ internal static class UiComponents
             Padding = new Padding(8, 2, 8, 2),
             Margin = new Padding(3, 2, 3, 2)
         };
-        ButtonHeights.Add(button, new ButtonHeight(minimumHeight));
+        ButtonSizes.Add(button, new ButtonMetrics(minimumHeight, contrastingFocus));
         button.Click += click;
         SetButtonRole(button, role);
         return button;
@@ -47,13 +48,16 @@ internal static class UiComponents
 
     internal static void FitButtonHeight(Button button)
     {
-        int logical = ButtonHeights.TryGetValue(button, out var height)
-            ? Math.Max(UiTheme.ButtonHeight, height.LogicalHeight) : UiTheme.ButtonHeight;
-        if (!button.AutoSize && height is null) return;
+        int logical = ButtonSizes.TryGetValue(button, out var metrics)
+            ? Math.Max(UiTheme.ButtonHeight, metrics.LogicalHeight) : UiTheme.ButtonHeight;
+        if (!button.AutoSize && metrics is null) return;
         int minimum = button.LogicalToDeviceUnits(logical);
         if (button.MinimumSize.Height < minimum)
             button.MinimumSize = new Size(button.MinimumSize.Width, minimum);
     }
+
+    internal static bool UsesContrastingFocus(Button button) =>
+        ButtonSizes.TryGetValue(button, out var metrics) && metrics.ContrastingFocus;
 
     public static void SetButtonRole(Button button, UiButtonRole role)
     {

@@ -64,16 +64,16 @@ internal sealed class OasisResultViewer : Form
             old?.Dispose();
             empty.Text = file?.Type == "KMZ" ? "使用「打开 KMZ」在本机地图软件中查看。" : "请选择图件。";
             if (file is null) return;
-            string image = file.Type == "KMZ" ? FindPairedImage(file.Path) : file.Path;
-            if (image.Length == 0) { empty.BringToFront(); return; }
             try
             {
-                using var source = Image.FromFile(image);
-                _image.Image = new Bitmap(source);
+                using var stream = file.Type == "KMZ" ? new MemoryStream(OasisMapImage.PreviewOverlay(file.Path)) : null;
+                using var source = stream == null ? Image.FromFile(file.Path) : Image.FromStream(stream);
+                double ratio = Math.Min(1d, 2600d / Math.Max(source.Width, source.Height));
+                _image.Image = new Bitmap(source, Math.Max(1, (int)(source.Width * ratio)), Math.Max(1, (int)(source.Height * ratio)));
                 _image.BringToFront();
-                if (file.Type == "KMZ") _detail.Text += " · 左侧为同名图件";
+                if (file.Type == "KMZ") _detail.Text += " · 瓦片预览";
             }
-            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 empty.Text = "图件读取失败。可打开成果目录检查文件。";
                 empty.BringToFront();
@@ -98,9 +98,6 @@ internal sealed class OasisResultViewer : Form
             _ => null
         };
     }
-
-    private static string FindPairedImage(string path) => new[] { ".png", ".jpg", ".jpeg" }
-        .Select(ext => Path.ChangeExtension(path, ext)).FirstOrDefault(File.Exists) ?? "";
 
     private void Open(string path)
     {

@@ -14,6 +14,11 @@ internal partial class RouteSortieRail : System.Windows.Controls.UserControl
             if (!_syncing && Sorties.SelectedItem is RouteSortieViewRow row)
                 SortieSelected?.Invoke(row.Index - 1);
         };
+        Sorties.SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged && Sorties.SelectedItem is { } selected)
+                Sorties.ScrollIntoView(selected);
+        };
     }
 
     internal void SetRows(IReadOnlyList<RouteSortieViewRow> rows, int index)

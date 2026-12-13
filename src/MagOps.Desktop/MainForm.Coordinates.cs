@@ -1189,6 +1189,7 @@ public sealed partial class MainForm
             this,
             $"KML 范围已生成：{Path.GetFileName(outputPath)}",
             "文件写入成功");
+        if (managed) ShowBoundaryTerrain(afterExport: true);
     }
 
     private void RegisterCoordinates()

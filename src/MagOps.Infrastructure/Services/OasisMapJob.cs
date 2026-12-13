@@ -15,13 +15,16 @@ public sealed record OasisMapOptions(string Executable, double Spacing, double A
     public static bool IsValidReductionThreshold(double value) => value is >= 0 and <= 90;
     public static bool UsesEquatorReduction(double inclination, double threshold) => Math.Abs(inclination) < threshold;
 
-    public OasisMapScale Scale { get; init; } = new();
+    public OasisDisplayResolution Resolution { get; init; } = new();
+    public OasisMapScale Scale { get; init; } = new(OasisScaleMode.Native);
     public string AreaTitle { get; init; } = "";
 }
 
 public sealed record OasisMapProduct(string Engine, string GridDirectory, string OutputDirectory, string Name,
     string Unit, OasisMapGrid Grid, double Meridian, string Format, string Title)
 {
+    public OasisDisplayResolution Resolution { get; init; } = new();
+    public string? NativeImage { get; init; }
     public double? ColourLimit { get; init; }
     public string SourceGrid { get; init; } = Name;
     public string AreaTitle { get; init; } = "";
@@ -30,7 +33,7 @@ public sealed record OasisMapProduct(string Engine, string GridDirectory, string
     public OasisMapLegend[] Comparison { get; init; } = [];
 }
 
-public static class OasisMapJob
+public static partial class OasisMapJob
 {
     public static string FindEngine() => DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.Fixed)
         .SelectMany(drive => new[] { "Program Files (x86)", "Program Files" }.Select(folder =>
@@ -61,6 +64,11 @@ public static class OasisMapJob
         if (!OasisMapOptions.IsValidReductionThreshold(o.ReductionInclinationThreshold))
             throw new InvalidDataException("化极／化赤倾角阈值应为 0–90°。");
         o.Scale.Validate();
+        o.Resolution.Validate();
+        bool native = o.Scale.Mode == OasisScaleMode.Native;
+        OasisColourTable? table = native ? null : o.Scale.Unified
+            ? OasisMapPalette.Table
+            : OasisColourTable.Read(o.Scale.Custom!.Table);
         progress?.Report("正在核验处理用 CSV 与测线数据…");
         string inputHash = SourceHash(csv, token);
         var survey = OasisSurveyInput.Read(csv, token);
@@ -74,10 +82,13 @@ public static class OasisMapJob
         string work = Path.Combine(outputRoot, id + ".working"), final = Path.Combine(outputRoot, id);
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(work);
-        var attempts = new List<object>();
+        var attempts = new List<GridTrial>();
         var products = new List<(string Name, string Title, string ParentGrid, string Unit, string Path)>();
         var limits = new Dictionary<string, double>();
         var legends = new Dictionary<string, OasisMapLegend>();
+        var artifacts = new Dictionary<string, string>();
+        var display = new Dictionary<string, object>();
+        var pngDimensions = new Dictionary<string, object>();
         var comparisons = new List<string>();
         try
         {
@@ -85,49 +96,7 @@ public static class OasisMapJob
             string prepared = Path.Combine(work, "input");
             Directory.CreateDirectory(prepared);
             string fieldFile = Prepare(prepared, survey, o, token);
-            double xmin = survey.Lines.Min(l => l.Points.Min(p => p.X)), xmax = survey.Lines.Max(l => l.Points.Max(p => p.X));
-            double ymin = survey.Lines.Min(l => l.Points.Min(p => p.Y)), ymax = survey.Lines.Max(l => l.Points.Max(p => p.Y));
-            string? selected = null;
-            OasisMapGrid? selectedGrid = null;
-            int cell = 0;
-            foreach (int trial in Enumerable.Range(0, (o.LastCell - o.FirstCell) / o.CellStep + 1).Select(i => o.FirstCell + i * o.CellStep))
-            {
-                if ((Math.Ceiling((xmax - xmin) / trial) + 3) * (Math.Ceiling((ymax - ymin) / trial) + 3) > 12000000)
-                    throw new InvalidDataException($"候选 {trial} m 超过单幅 1200 万格点，请调整起始格距或分区。");
-                progress?.Report($"正在试算 {trial} m 格网…");
-                string dir = Path.Combine(work, $"cell_{trial}");
-                Directory.CreateDirectory(dir);
-                bool firstTrial = trial == o.FirstCell;
-                if (firstTrial)
-                {
-                    File.Copy(fieldFile, Path.Combine(dir, "survey.xyz"));
-                    Template(dir, ["X", "Y", "dT"]);
-                }
-                // Reopen the first trial's GDB. Candidates still run in separate directories and stop at the first passing grid.
-                string open = firstTrial ? OpenSurvey : $"CURRENT Database,\"..\\cell_{o.FirstCell}\\survey.gdb\"\n";
-                string script = open + Setting("RANGRID.CHAN", "dT") + Setting("RANGRID.GRID", "dt.grd")
-                    + Setting("RANGRID.CS", F(trial)) + "GX rangrid.gx\n" + ExportGrid("dt");
-                string[] expected = firstTrial ? ["survey.gdb", "dt.grd", "dt.xyz"] : ["dt.grd", "dt.xyz"];
-                Execute(o.Executable, dir, "grid", script, token, expected);
-                progress?.Report($"正在检查 {trial} m 格网的连续空隙…");
-                var grid = OasisMapGrid.Read(Path.Combine(dir, "dt.grd"), Path.Combine(dir, "dt.xyz"), token);
-                var result = grid.InspectGaps(survey, o.Spacing, o.Azimuth, o.StripLength, token);
-                attempts.Add(new { cellM = trial, result.LongestGapM, result.ComparedSections });
-                WriteJson(work, "grid-trials.json", attempts);
-                if (result.LongestGapM >= o.StripLength)
-                {
-                    // Keep the imported GDB and first trial template for subsequent trials and replay.
-                    foreach (string scratch in new[] { "dt.xyz", "dt.grd", "dt.grd.gi", "dt.grd.xml" })
-                        File.Delete(Path.Combine(dir, scratch));
-                    continue;
-                }
-                selected = dir;
-                selectedGrid = grid;
-                cell = trial;
-                break;
-            }
-            if (selected is null) throw new InvalidDataException("候选格距均有连续条状空隙。详见 grid-trials.json。");
-
+            var (selected, selectedGrid, cell) = SelectGrid(work, fieldFile, survey, o, attempts, progress, token);
             string maps = Path.Combine(work, "maps");
             Directory.CreateDirectory(maps);
             // Common scales require seeing all products before exporting. Reuse a bounded set of grids.
@@ -139,8 +108,11 @@ public static class OasisMapJob
                 token.ThrowIfCancellationRequested();
                 string path = Path.Combine(selected, name);
                 grid ??= OasisMapGrid.Read(path + ".grd", path + ".xyz", token);
-                double limit = o.Scale.Candidate(grid.Values, unit);
-                limits[unit] = Math.Max(limits.GetValueOrDefault(unit), limit);
+                if (o.Scale.Unified)
+                {
+                    double candidate = o.Scale.Candidate(grid.Values, unit);
+                    limits[unit] = Math.Max(limits.GetValueOrDefault(unit), candidate);
+                }
                 products.Add((name, title, parentGrid, unit, path));
                 if ((name != "hn" || heights[0] == 0) && cachedCells + grid.Values.LongLength <= cacheLimit)
                 {
@@ -202,15 +174,36 @@ public static class OasisMapJob
             foreach (var item in products.Where(p => p.Name != "hn"))
             {
                 token.ThrowIfCancellationRequested();
-                progress?.Report($"正在导出图件与 KMZ（{item.Title}）…");
+                progress?.Report($"正在导出图片 {o.Resolution.ImageMultiplier}×、KMZ {o.Resolution.KmzMultiplier}×（{item.Title}）…");
                 var grid = cachedGrids.Remove(item.Path, out var cached)
                     ? cached : OasisMapGrid.Read(item.Path + ".grd", item.Path + ".xyz", token);
                 var geometry = (grid.Width, grid.Height, grid.X, grid.Y, grid.Cell);
+                if (footprint == null) o.Resolution.ValidateRasterSize(grid);
                 footprint ??= geometry;
                 if (footprint != geometry) throw new InvalidDataException($"图幅与 dT 网格不一致：{item.Name}");
-                double limit = limits[item.Unit];
-                var legend = new OasisMapLegend(item.Name, item.Title, item.Unit, limit, o.Scale.Method(item.Unit),
-                    grid.Values.Count(float.IsFinite), grid.Values.Count(v => float.IsFinite(v) && Math.Abs((double)v) > limit));
+                double? limit = o.Scale.Unified ? limits[item.Unit] : null;
+                string? nativeImage = null;
+                OasisColourTransform transform;
+                if (native)
+                {
+                    nativeImage = DrawDefault(o.Executable, selected, Path.GetFileName(item.Path), grid.Width, o.Resolution, token);
+                    var valid = grid.Values.Where(float.IsFinite);
+                    (table, transform) = OasisColourTransform.FromNative(o.Executable, item.Path + ".map",
+                        work, valid.Min(), valid.Max(), table);
+                }
+                else
+                {
+                    var range = limit is double l ? new OasisColourRange(-l, l) : o.Scale.Custom!.Range(item.Unit);
+                    transform = OasisColourTransform.Managed(work, item.Path + ".zon", table!, range,
+                        o.Scale.Method(item.Unit), o.Scale.Unified ? null : o.Scale.Custom!.Gamma);
+                    // Keep an editable Oasis map for the optional scales too, using the exact saved zones.
+                    DrawWithTable(o.Executable, selected, Path.GetFileName(item.Path), grid.Width, token);
+                    transform = transform with { NativeMap = Path.GetRelativePath(work, item.Path + ".map") };
+                }
+                var legend = new OasisMapLegend(item.Name, item.Title, item.Unit, limit, transform.Method,
+                    grid.Values.Count(float.IsFinite), native ? 0 :
+                        grid.Values.Count(v => float.IsFinite(v) && (v < transform.Low || v > transform.High)))
+                    { Transform = transform, Palette = table!.Name, Extent = OasisPlotExtent.Read(grid, nativeImage) };
                 legends.Add(item.Name, legend);
                 OasisMapLegend[] comparison = [];
                 if (comparisonInputs.TryGetValue(item.Name, out var panelNames))
@@ -219,18 +212,73 @@ public static class OasisMapJob
                     comparisons.Add(item.Name[..^4] + "_comparison." + o.Format.ToLowerInvariant());
                 }
                 exportImage(new(o.Executable, selected, maps, item.Name, item.Unit, grid, survey.Meridian, o.Format, item.Title)
-                    { ColourLimit = limit, SourceGrid = Path.GetFileName(item.Path), Legend = legend, Comparison = comparison,
+                    { Resolution = o.Resolution, NativeImage = nativeImage, ColourLimit = limit, SourceGrid = Path.GetFileName(item.Path), Legend = legend, Comparison = comparison,
                       AreaTitle = string.IsNullOrWhiteSpace(o.AreaTitle) ? Path.GetFileName(csv) : o.AreaTitle.Trim(),
                       HanningPasses = o.HanningPasses }, token);
+                // Callers may request numeric grids only. Record only files that were actually produced.
+                void Record(string path)
+                {
+                    if (!File.Exists(path)) return;
+                    string relative = Path.GetRelativePath(work, path);
+                    artifacts[relative] = SourceHash(path, token);
+                    if (Path.GetDirectoryName(path) == maps && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using var file = File.OpenRead(path);
+                        Span<byte> header = stackalloc byte[24];
+                        file.ReadExactly(header);
+                        pngDimensions[relative] = new
+                        {
+                            width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]),
+                            height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..])
+                        };
+                    }
+                }
+                Record(item.Path + "_native.png");
+                if (native)
+                    foreach (int factor in o.Resolution.HighDefinition())
+                        Record(OasisDisplayResolution.NativePath(nativeImage!, factor));
+                string imageLayer = Path.Combine(selected, item.Name + "_display.png");
+                Record(imageLayer);
+                if (File.Exists(imageLayer))
+                    display[item.Name] = new
+                    {
+                        grid.Width, grid.Height, computationCellMetres = grid.Cell,
+                        image = o.Resolution.ImagePixels(grid), kmz = o.Resolution.KmzPixels(grid),
+                        imageLayer = Path.GetRelativePath(work, imageLayer),
+                        renderMethod = native ? "Oasis GRIDIMG / EXPMAP" : "Bilinear grid display with saved ZON",
+                        extent = legend.Extent
+                    };
+                Record(item.Path + ".map");
+                Record(Path.Combine(maps, item.Name + "." + o.Format.ToLowerInvariant()));
+                Record(Path.Combine(maps, item.Name + ".kmz"));
+                if (comparison.Length > 0) Record(Path.Combine(maps, comparisons[^1]));
+                if (SourceHash(item.Path + ".zon", token) != transform.ZoneSha256)
+                    throw new IOException("成图期间颜色变换文件发生变化。");
             }
             progress?.Report("正在核验源文件并保存成果…");
             if (SourceHash(csv, token) != inputHash) throw new IOException("运行期间源 CSV 发生变化。");
+            var version = FileVersionInfo.GetVersionInfo(o.Executable);
+            if (!o.Scale.Unified && SourceHash(table!.Source, token) != table.Sha256)
+                throw new IOException("运行期间色卡发生变化。");
+            var palette = new Dictionary<string, object>
+            {
+                ["mode"] = o.Scale.ModeName, ["name"] = table!.Name, ["source"] = table.Source,
+                ["sha256"] = table.Sha256, ["distribution"] = legends.Values.Select(l => l.Method).Distinct().ToArray()
+            };
+            if (o.Scale.Unified)
+            {
+                palette["version"] = OasisMapPalette.Version;
+                palette["center"] = 0;
+                palette["symmetricLimitsByUnit"] = limits;
+            }
             WriteJson(work, "result.json", new
             {
                 source = Path.GetFullPath(csv),
                 sha256 = inputHash,
                 options = o,
-                engineVersion = FileVersionInfo.GetVersionInfo(o.Executable).FileVersion,
+                engineVersion = version.FileVersion,
+                engineProductVersion = version.ProductVersion,
+                magOpsVersion = typeof(OasisMapJob).Assembly.GetName().Version?.ToString(),
                 inputStage = survey.IsLevelled ? "dT" : survey.RigaiDerivation is null ? "dTgz" : "rigai",
                 survey.SourceChannels,
                 survey.RigaiDerivation,
@@ -250,10 +298,14 @@ public static class OasisMapJob
                 survey.TotalField,
                 survey.MaxPositionErrorM,
                 cell,
+                blankingRadiusM = attempts[^1].BlankingRadiusM,
                 attempts,
-                palette = new { name = OasisMapPalette.Name, version = OasisMapPalette.Version, center = 0, symmetricLimitsByUnit = limits },
+                palette,
                 legends = legends.Values,
-                comparisons,
+                comparisons = comparisons.Where(f => File.Exists(Path.Combine(maps, f))),
+                display,
+                pngDimensions,
+                artifactSha256 = artifacts,
                 products = products.Select(p => new { name = p.Name, title = p.Title, parentGrid = p.ParentGrid,
                     unit = p.Unit, grid = Path.GetRelativePath(work, p.Path + ".grd") }),
                 status = "待复核"
@@ -356,21 +408,51 @@ public static class OasisMapJob
     private static void Template(string dir, string[] channels) => File.WriteAllLines(Path.Combine(dir, "survey.i0"),
         new[] { "[IMPORT XYZ]" }.Concat(channels.Select((c, i) => $"IMPORT {i + 1},NORMAL,{c},DOUBLE")), Encoding.ASCII);
 
+    private static string DrawDefault(string engine, string dir, string name, int width, OasisDisplayResolution resolution, CancellationToken token)
+    {
+        // GRIDIMG uses the active installation's colour table and zoning. Never set COLOR or ZONE here.
+        string script = Setting("GRIDIMG.NEW", "1") + Setting("GRIDIMG.IMAGE", name + ".grd")
+            + Setting("GRIDIMG.REG", "0") + "GX gridimg.gx\n";
+        return ExportMap(engine, dir, name, width, script, token, resolution);
+    }
+
     public static string DrawNative(OasisMapProduct product, IEnumerable<string> colourZones)
         => DrawNative(product, colourZones, CancellationToken.None);
 
     public static string DrawNative(OasisMapProduct product, IEnumerable<string> colourZones, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string name = product.SourceGrid, image = name + "_native.png";
-        File.WriteAllLines(Path.Combine(product.GridDirectory, name + ".zon"), colourZones, Encoding.ASCII);
-        string script = Setting("GRIDIMG1.NEW", "1") + Setting("GRIDIMG1.GRID", product.SourceGrid + ".grd")
-            + Setting("GRIDIMG1.COLOR", name + ".zon") + Setting("GRIDIMG1.REG", "0") + "GX gridimg1.gx\n"
-            + Setting("EXPMAP.MODE", "1") + Setting("EXPMAP.ALL", "1") + Setting("EXPMAP.FILE", image)
-            + Setting("EXPMAP.FORMAT", "PNG") + Setting("EXPMAP.SIZEX", F(Math.Max(32, product.Grid.Width)))
-            + Setting("EXPMAP.SIZEY", "0") + Setting("EXPMAP.BITS", "24") + "GX expmap.gx\n";
-        Execute(product.Engine, product.GridDirectory, name + "_paint", script, token, name + ".map", image, image + ".xml");
-        return Path.Combine(product.GridDirectory, image);
+        File.WriteAllLines(Path.Combine(product.GridDirectory, product.SourceGrid + ".zon"), colourZones, Encoding.ASCII);
+        return DrawWithTable(product.Engine, product.GridDirectory, product.SourceGrid, product.Grid.Width, token);
+    }
+
+    private static string DrawWithTable(string engine, string dir, string name, int width, CancellationToken token)
+    {
+        string script = Setting("GRIDIMG1.NEW", "1") + Setting("GRIDIMG1.GRID", name + ".grd")
+            + Setting("GRIDIMG1.COLOR", name + ".zon") + Setting("GRIDIMG1.REG", "0") + "GX gridimg1.gx\n";
+        return ExportMap(engine, dir, name, Math.Max(width, 32), script, token);
+    }
+
+    private static string ExportMap(string engine, string dir, string name, int width, string script,
+        CancellationToken token, OasisDisplayResolution? resolution = null)
+    {
+        string image = name + "_native.png";
+        var expected = new List<string> { name + ".map" };
+        void Export(string path, int pixels)
+        {
+            script += Setting("EXPMAP.MODE", "1") + Setting("EXPMAP.ALL", "1") + Setting("EXPMAP.FILE", path)
+                + Setting("EXPMAP.FORMAT", "PNG") + Setting("EXPMAP.SIZEX", F(pixels))
+                + Setting("EXPMAP.SIZEY", "0") + Setting("EXPMAP.BITS", "24") + "GX expmap.gx\n";
+            expected.Add(path);
+            expected.Add(path + ".xml");
+        }
+        // Keep the original reference extent and ITR. Only EXPMAP changes display density.
+        Export(image, width);
+        if (resolution != null)
+            foreach (int factor in resolution.HighDefinition())
+                Export(OasisDisplayResolution.NativePath(image, factor), checked(width * factor));
+        Execute(engine, dir, name + "_paint", script, token, expected.ToArray());
+        return Path.Combine(dir, image);
     }
 
     private static void Execute(string exe, string dir, string name, string script, CancellationToken token, params string[] expected)
@@ -406,5 +488,6 @@ public static class OasisMapJob
     }
 
     private static void WriteJson(string dir, string name, object value) => File.WriteAllText(Path.Combine(dir, name),
-        JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }));
+        JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All) }));
 }

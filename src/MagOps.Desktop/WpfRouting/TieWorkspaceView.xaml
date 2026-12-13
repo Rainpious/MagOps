@@ -59,6 +59,8 @@
           <DockPanel Margin="8,0">
             <Button DockPanel.Dock="Right" Content="图例" Style="{StaticResource TieQuiet}" Margin="0,1"
                     Padding="8,2" Click="LegendClick" x:Name="LegendButton"/>
+            <CheckBox x:Name="TerrainSwitch" Content="等高线" DockPanel.Dock="Right" Visibility="Collapsed"
+                      Margin="4,0,6,0" VerticalAlignment="Center" VerticalContentAlignment="Center"/>
             <TextBlock x:Name="SpatialLabel" DockPanel.Dock="Right" Style="{StaticResource TieSmall}" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" Margin="6,0"/>
             <TextBlock Text="航线地图" FontWeight="SemiBold" FontSize="{DynamicResource TieSectionSize}" VerticalAlignment="Center"/>

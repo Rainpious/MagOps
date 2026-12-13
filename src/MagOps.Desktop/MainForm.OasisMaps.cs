@@ -32,6 +32,8 @@ public sealed partial class MainForm
             NavigateFeature(FeatureIds.SegmentationProcessing), UiButtonRole.Subtle);
         nextStep.Visible = false;
         var resultStatus = UiComponents.HelpLabel("");
+        resultStatus.AccessibleName = "Oasis 成图结果摘要";
+        UiComponents.WrapDialogText(content, resultStatus);
         resultStatus.ForeColor = SystemInformation.HighContrast ? SystemColors.ControlText : UiTheme.Success;
         string mapsDirectory = "";
         var results = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Visible = false };
@@ -46,10 +48,14 @@ public sealed partial class MainForm
         void ShowMapsResult(string result, bool current)
         {
             mapsDirectory = Path.Combine(result, "maps");
-            results.Visible = Directory.Exists(mapsDirectory);
-            resultStatus.Text = !results.Visible ? "" : current
+            // The parent tab can still be hidden while restoring an earlier result.
+            bool available = Directory.Exists(mapsDirectory);
+            results.Visible = available;
+            resultStatus.Text = !available ? "" : current
                 ? "本次已保存 · 单图、KMZ 和合并图"
                 : $"当前工区已有图件 · {Directory.GetLastWriteTime(mapsDirectory):yyyy-MM-dd HH:mm}";
+            string summary = available ? OasisResultSummary.Read(result) : "";
+            if (summary.Length > 0) resultStatus.Text += Environment.NewLine + summary;
             _toolTip.SetToolTip(resultStatus, mapsDirectory);
         }
         var row = new TableLayoutPanel
@@ -251,7 +257,7 @@ public sealed partial class MainForm
             Text = "Oasis 航磁成图",
             StartPosition = FormStartPosition.CenterParent,
             AutoScaleMode = AutoScaleMode.Dpi,
-            Size = new Size(720, 520),
+            Size = new Size(760, 630),
             MinimumSize = new Size(510, 380),
             MaximizeBox = false,
             MinimizeBox = false
@@ -316,27 +322,78 @@ public sealed partial class MainForm
         string area = !_oasisInputIsManual && context.HasWorkarea
             ? Path.GetFileName(context.WorkareaRelativePath) : Path.GetFileNameWithoutExtension(inputPath);
         var title = Field("图件名称", area);
+        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+        mode.Items.AddRange(["Oasis 原生（默认）", "统一色标", "自定义色标"]);
+        mode.SelectedIndex = 0;
+        Row("成图模式", mode);
+        var hint = new Label { AutoSize = true };
+        Row("", hint);
+        int commonRow = layout.RowCount;
         var scale = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         scale.Items.AddRange(["自动", "全量程", "手动锁定"]);
         scale.SelectedIndex = 0;
-        Row("色标", scale);
-        var hint = new Label { AutoSize = true, Text = "磁场用全量程，一阶、二阶垂导用 P99" };
-        Row("", hint);
+        Row("统一范围", scale);
+        var commonFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) == commonRow).ToArray();
         int lockRow = layout.RowCount;
         var fieldLimit = Field("磁场上限（± nT）", "");
         var firstLimit = Field("一阶垂导上限（± nT/m）", "");
         var secondLimit = Field("二阶垂导上限（± nT/m²）", "");
         var lockFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= lockRow).ToArray();
+        int customRow = layout.RowCount;
+        var table = Field("Oasis 色卡（.tbl）", "");
+        var browse = UiComponents.Button("选择色卡…", (_, _) =>
+        {
+            using var file = new OpenFileDialog { Filter = "Oasis 色卡|*.tbl" };
+            if (File.Exists(executable.Text.Trim())) file.InitialDirectory = OasisColourTable.Folder(executable.Text.Trim());
+            if (file.ShowDialog(dialog) == DialogResult.OK) table.Text = file.FileName;
+        }, UiButtonRole.Subtle);
+        Row("", browse);
+        var fieldRange = Field("磁场下限、上限（nT）", "");
+        var firstRange = Field("一阶下限、上限（nT/m）", "");
+        var secondRange = Field("二阶下限、上限（nT/m²）", "");
+        foreach (var box in new[] { fieldRange, firstRange, secondRange }) box.PlaceholderText = "下限, 上限";
+        var gamma = Field("异常增强 γ（0.2–5）", "1");
+        var customFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= customRow).ToArray();
         void UpdateScale()
         {
-            foreach (var c in lockFields) c.Visible = scale.SelectedIndex == 2;
-            hint.Text = scale.SelectedIndex switch { 1 => "三组色标均按最大绝对值向上圆整",
-                2 => "各量纲使用填写值，多个高度共用范围", _ => "磁场用全量程，一阶、二阶垂导用 P99" };
+            foreach (var c in commonFields) c.Visible = mode.SelectedIndex == 1;
+            foreach (var c in lockFields) c.Visible = mode.SelectedIndex == 1 && scale.SelectedIndex == 2;
+            foreach (var c in customFields) c.Visible = mode.SelectedIndex == 2;
+            hint.Text = mode.SelectedIndex switch
+            {
+                0 => "使用当前 Oasis 默认色卡，每张图独立分级。",
+                2 => "输入下限和上限。γ 小于 1 增强弱异常，1 为线性。",
+                _ => scale.SelectedIndex switch { 1 => "按量纲共用最大绝对值，向上圆整。",
+                    2 => "跨日期、工区对比时，请填相同的上限。", _ => "磁场用全量程，一阶、二阶垂导用 P99。" }
+            };
         }
         UpdateScale();
+        mode.SelectedIndexChanged += (_, _) => UpdateScale();
         scale.SelectedIndexChanged += (_, _) => UpdateScale();
+        OasisCustomColours? custom = null;
+        OasisColourRange ParseRange(TextBox box)
+        {
+            string[] pair = box.Text.Split([',', '，', ' '], StringSplitOptions.RemoveEmptyEntries);
+            if (pair.Length != 2) throw new InvalidDataException("请按“下限, 上限”填写各量纲范围。");
+            return new(Number(pair[0]), Number(pair[1]));
+        }
         var format = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; format.Items.AddRange(["PNG", "JPG"]); format.SelectedIndex = 0;
-        Row("成果图片（同时保存 KMZ）", format);
+        Row("图片格式", format);
+        ComboBox Multiplier(string name, int value)
+        {
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 86, AccessibleName = name };
+            foreach (int n in OasisDisplayResolution.Choices) box.Items.Add($"{n}×");
+            box.SelectedItem = $"{value}×";
+            return box;
+        }
+        var defaults = new OasisDisplayResolution();
+        var pictureScale = Multiplier("图片显示倍率", defaults.ImageMultiplier);
+        var overlayScale = Multiplier("KMZ 显示倍率", defaults.KmzMultiplier);
+        var resolution = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
+        resolution.Controls.AddRange([new Label { Text = "图片", AutoSize = true, Anchor = AnchorStyles.Left },
+            pictureScale, new Label { Text = "KMZ", AutoSize = true, Anchor = AnchorStyles.Left }, overlayScale]);
+        Row("显示倍率", resolution);
+        Row("", new Label { AutoSize = true, Text = "图片含单图和合并图。显示倍率不改变计算格距。" });
         var advanced = new CheckBox { Text = "高级设置", AutoSize = true };
         Row("", advanced);
         void RefreshAdvanced()
@@ -366,7 +423,21 @@ public sealed partial class MainForm
                 threshold.Focus();
                 return;
             }
-            if (scale.SelectedIndex != 2) return;
+            if (mode.SelectedIndex == 2)
+            {
+                try
+                {
+                    custom = new(table.Text.Trim(), ParseRange(fieldRange), ParseRange(firstRange), ParseRange(secondRange), Number(gamma.Text));
+                    custom.Validate();
+                }
+                catch (Exception ex) when (ex is InvalidDataException or FormatException or OverflowException)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show(dialog, ex is InvalidDataException ? ex.Message : "请核对三个范围及 γ 的数值。", "自定义色标");
+                }
+                return;
+            }
+            if (mode.SelectedIndex != 1 || scale.SelectedIndex != 2) return;
             foreach (var box in new[] { fieldLimit, firstLimit, secondLimit })
             {
                 if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
@@ -386,8 +457,12 @@ public sealed partial class MainForm
             int.Parse(hanning.Text), Number(amplitude.Text))
         {
             AreaTitle = title.Text,
+            Resolution = new(OasisDisplayResolution.Choices[pictureScale.SelectedIndex],
+                OasisDisplayResolution.Choices[overlayScale.SelectedIndex]),
             ReductionInclinationThreshold = Number(threshold.Text),
-            Scale = scale.SelectedIndex == 2
+            Scale = mode.SelectedIndex == 0 ? new(OasisScaleMode.Native)
+                : mode.SelectedIndex == 2 ? new(OasisScaleMode.Custom) { Custom = custom }
+                : scale.SelectedIndex == 2
                 ? new(OasisScaleMode.Locked, Number(fieldLimit.Text), Number(firstLimit.Text), Number(secondLimit.Text))
                 : new(scale.SelectedIndex == 1 ? OasisScaleMode.Full : OasisScaleMode.Auto)
         };
@@ -401,11 +476,17 @@ public sealed partial class MainForm
 
     private string RegisterOasisMapResult(string result)
     {
-        var maps = Directory.GetFiles(Path.Combine(result, "maps")).Order().Append(Path.Combine(result, "result.json")).ToList();
+        var maps = Directory.GetFiles(Path.Combine(result, "maps")).Order()
+            .Concat(Directory.EnumerateFiles(result, "*.zon", SearchOption.AllDirectories))
+            .Append(Path.Combine(result, "result.json")).ToList();
         RegisterGeneratedBusinessFiles(maps, "oasis_magnetic_maps");
         using var report = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(result, "result.json")));
-        var limits = report.RootElement.GetProperty("palette").GetProperty("symmetricLimitsByUnit").EnumerateObject();
-        string summary = string.Join("    ", limits.Select(p => $"±{p.Value.GetDouble():G7} {p.Name}"));
+        var palette = report.RootElement.GetProperty("palette");
+        string summary = $"{palette.GetProperty("mode").GetString()} · {palette.GetProperty("name").GetString()}";
+        if (palette.TryGetProperty("symmetricLimitsByUnit", out var limits))
+            summary += "    " + string.Join("    ", limits.EnumerateObject().Select(p => $"±{p.Value.GetDouble():G7} {p.Name}"));
+        else
+            summary += " · " + string.Join("、", palette.GetProperty("distribution").EnumerateArray().Select(p => p.GetString()));
         SetStatus("成图完成    " + summary);
         return summary + Environment.NewLine + Path.Combine(result, "maps");
     }

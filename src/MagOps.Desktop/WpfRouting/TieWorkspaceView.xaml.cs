@@ -44,6 +44,15 @@ public partial class TieWorkspaceView : Wpf.UserControl
         this.frontend = frontend;
         InitializeComponent();
         ApplyDesktopTheme();
+        if (editor.ReadTerrain != null)
+        {
+            TerrainSwitch.Visibility = Visibility.Visible;
+            TerrainSwitch.Click += (_, _) =>
+            {
+                editor.TerrainToggle.Checked = TerrainSwitch.IsChecked == true;
+                TerrainSwitch.IsChecked = editor.TerrainToggle.Checked;
+            };
+        }
         BuildLegend();
         Loaded += AttachPresentation;
         Unloaded += DetachPresentation;
@@ -160,6 +169,7 @@ public partial class TieWorkspaceView : Wpf.UserControl
 
             state = next;
             RefreshFrontend();
+            TerrainSwitch.IsChecked = editor.TerrainToggle.Checked;
         }
         finally
         {
@@ -406,7 +416,9 @@ public partial class TieWorkspaceView : Wpf.UserControl
 
     private void BuildLegend()
     {
-        PreviewLegendPresentation.Fill(LegendItems, editor.WpfLegendLayers.Select(ink => PreviewMapFrame.MapLayer(ink)));
+        var items = editor.WpfLegendLayers.Select(ink => PreviewMapFrame.MapLayer(ink));
+        if (editor.TerrainLegend is { } legend) items = items.Prepend(legend);
+        PreviewLegendPresentation.Fill(LegendItems, items);
         AutomationProperties.SetName(LegendItems, "航线地图图例");
     }
 }

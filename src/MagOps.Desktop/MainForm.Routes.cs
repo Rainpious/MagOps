@@ -3808,6 +3808,14 @@ public sealed partial class MainForm
         _routeWorkspace.ShowExportReceipt(directory, fileCount, needsReview);
     }
 
+    private string DescribeRouteExportScope()
+    {
+        var partitions = _routePartitionContexts.Values.Where(context => context.Plan is not null).ToArray();
+        return partitions.Length > 0
+            ? $"整批输出 · {partitions.Length} 个已生成分区，共 {partitions.Sum(context => context.Plan!.Sorties.Count)} 个架次"
+            : "整批输出 · 生成航线后可核对架次数量";
+    }
+
     private void ExportRouteAllAndRegister()
     {
         if (_routePlan is null && _routePartitionContexts.Count > 0)

@@ -2,6 +2,7 @@ using static MagOps.Desktop.PreviewMapStyle;
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MagOps.Core.Coordinates;
+using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
 
@@ -59,10 +60,20 @@ internal sealed class CoordinatePreviewPanel : Panel
     private bool _connectPoints = true;
     private double _pixelsPerMetre;
     private PointF _gridOrigin;
+    private TerrainContours? _contours;
+    private Func<double, double, PointF>? _project;
+
+    internal void SetContours(TerrainContours? contours)
+    {
+        _contours = contours;
+        Invalidate();
+    }
 
     internal IEnumerable<PreviewLegendItem> Legend()
     {
         if (_points.Count == 0) yield break;
+        if (_contours is { } layer)
+            yield return CurrentStyle.Legend(layer.Interval);
         if (_connectPoints && _points.Count > 1)
             yield return PreviewMapFrame.MapLayer(_isRange && _points.Count >= 3 ? MapInk.Boundary : MapInk.Other,
                 _isRange && _points.Count >= 3 ? "工区边界" : "导入轨迹");
@@ -165,6 +176,8 @@ internal sealed class CoordinatePreviewPanel : Panel
             e.Graphics.FillPolygon(rangeBrush, screenPoints);
         }
         DrawGrid(e.Graphics, ClientRectangle, _pixelsPerMetre, unit, _gridOrigin);
+        if (_contours != null && _project != null)
+            CurrentStyle.Draw(e.Graphics, ClientSize, unit, _contours, _project, screenPoints, !_navigation.IsInteracting);
 
         using var routePen = MapPen(_isRange ? MapInk.Boundary : MapInk.Other, unit);
         if (_isRange && screenPoints.Length >= 3)
@@ -234,7 +247,7 @@ internal sealed class CoordinatePreviewPanel : Panel
         double spanX = Math.Max(maxX - minX, 1e-12);
         double spanY = Math.Max(maxY - minY, 1e-12);
 
-        double scale = Math.Min(
+        double scale = (_contours == null ? 1 : .86) * Math.Min(
             plot.Width / spanX,
             plot.Height / spanY);
 
@@ -251,18 +264,21 @@ internal sealed class CoordinatePreviewPanel : Panel
             (float)(originX - (minX % stepDegrees) * scale),
             (float)(originY + usedHeight + (minY % stepDegrees) * scale)));
 
-        var result = new PointF[_points.Count];
-        for (int i = 0; i < _points.Count; i++)
-        {
-            double px = originX + (xs[i] - minX) * scale;
-            double py = originY + usedHeight - (ys[i] - minY) * scale;
-            result[i] = _navigation.Apply(new PointF(
-                (float)px,
-                (float)py));
-        }
-
-        return result;
+        _project = (lon, lat) => _navigation.Apply(new PointF(
+            (float)(originX + (lon * lonScale - minX) * scale),
+            (float)(originY + usedHeight - (lat - minY) * scale)));
+        return _points.Select(p => _project(p.Longitude, p.Latitude)).ToArray();
     }
+
+    private ContourView _contourView = ContourView.Area;
+    internal void SetTerrainEmphasis(bool enabled)
+    {
+        _contourView = enabled ? ContourView.Terrain : ContourView.Area;
+        Invalidate();
+    }
+
+    private ContourStyle CurrentStyle => ContourStyle.For(_contourView,
+        Math.Min(ClientSize.Width, ClientSize.Height) * 96d / DeviceDpi, _navigation.Zoom);
 
 
     private void DrawExtentSummary(Graphics graphics, float unit)

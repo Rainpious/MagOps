@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
-using System.IO.Compression;
 using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
@@ -27,14 +26,27 @@ internal static class OasisMapSheets
     internal static void Single(OasisMapProduct product, OasisMapLegend legend, Bitmap raster)
     {
         bool wide = raster.Width >= raster.Height;
-        using var sheet = new Bitmap(wide ? 2480 : 1754, wide ? 1754 : 2480);
-        int w = sheet.Width, h = sheet.Height;
+        // Keep the original 1x page. At higher density reserve at least one page
+        // pixel per display pixel and draw the surrounding labels at print resolution.
+        float scale = product.Resolution.ImageMultiplier == 1 ? 1 :
+            Math.Max(MathF.Sqrt(product.Resolution.ImageMultiplier), Math.Max(raster.Width, raster.Height) / 2085f);
+        int w = wide ? 2480 : 1754, h = wide ? 1754 : 2480;
+        if (product.Resolution.ImageMultiplier > 1)
+        {
+            w = Math.Max(w, (int)Math.Ceiling(raster.Width / scale) + 395);
+            h = Math.Max(h, (int)Math.Ceiling(raster.Height / scale) + 805);
+        }
+        int width = (int)Math.Ceiling(w * scale), height = (int)Math.Ceiling(h * scale);
+        if ((long)width * height > int.MaxValue / 4)
+            throw new InvalidDataException($"图片含图框为 {width} × {height}，超出单幅位图容量，请降低图片显示倍率。");
+        using var sheet = new Bitmap(width, height);
         using var g = Graphics.FromImage(sheet);
         Setup(g);
+        g.ScaleTransform(scale, scale);
         Text(g, product.AreaTitle, 100, 65, 32, maxWidth: w - 200);
         Text(g, legend.Title, 100, 120, 57, true, maxWidth: w - 200);
         Text(g, $"格距 {product.Grid.Cell:G} m    ·    {legend.Caption}", 100, 220, 32);
-        Plot(g, product.Grid, raster, new RectangleF(210, 332, w - 395, h - 805), scaleBar: true);
+        Plot(g, product.Grid, legend.Extent!, raster, new RectangleF(210, 332, w - 395, h - 805), scaleBar: true);
         Bar(g, legend, new RectangleF(w * .22f, h - 305, w * .56f, 28), legend.Unit);
         Footer(g, product, 100, h - 100, 29);
         Save(sheet, product, legend.Name);
@@ -42,15 +54,19 @@ internal static class OasisMapSheets
 
     internal static void Compare(OasisMapProduct product)
     {
-        using var sheet = new Bitmap(2760, 1610);
+        var pixels = product.Resolution.ImagePixels(product.Grid);
+        float scale = pixels.Multiplier == 1 ? 1 : Math.Clamp(Math.Max(pixels.Width, pixels.Height) / 2085f, MathF.Sqrt(pixels.Multiplier), 4);
+        using var sheet = new Bitmap((int)Math.Ceiling(2760 * scale), (int)Math.Ceiling(1610 * scale));
         using var g = Graphics.FromImage(sheet);
         Setup(g);
+        g.ScaleTransform(scale, scale);
         var panels = product.Comparison;
         Text(g, product.AreaTitle + "  /  航磁异常处理对照", 135, 48, 58, true, maxWidth: 2480);
         Text(g, $"格距 {product.Grid.Cell:G} m    /    汉宁 {product.HanningPasses} 遍    /    {panels[2].Title}", 135, 145, 33);
         bool wide = product.Grid.Width >= product.Grid.Height;
         int cols = wide ? 2 : 4;
-        float cw = 2590f / cols, rh = wide ? 515 : 960;
+        bool independent = panels[0].Transform?.OasisZone != null;
+        float cw = 2590f / cols, rh = wide ? (independent ? 620 : 515) : (independent ? 1220 : 960);
         string[] titles = ["磁异常 dT", panels[1].Title, panels[2].Title, "一阶垂向导数"];
         for (int i = 0; i < panels.Length; i++)
         {
@@ -58,11 +74,16 @@ internal static class OasisMapSheets
             float x = 75 + i % cols * cw, y = 238 + i / cols * rh;
             Text(g, titles[i], x + 80, y, 38, true);
             Text(g, legend.Method == "全量程" ? "" : legend.Caption, x + 80, y + 59, 24);
-            using var raster = ReadOverlay(product, legend.Name);
-            Plot(g, product.Grid, raster, new RectangleF(x + 88, y + 112, cw - 145, rh - 185));
+            using var raster = new Bitmap(Path.Combine(product.GridDirectory, legend.Name + "_display.png"));
+            Plot(g, product.Grid, legend.Extent!, raster, new RectangleF(x + 88, y + 112, cw - 145, rh - (independent ? 292 : 185)));
+            if (independent)
+                Bar(g, legend, new RectangleF(x + 100, y + rh - 114, cw - 175, 20), legend.Unit);
         }
-        Bar(g, panels[0], new RectangleF(225, 1338, 1250, 29), $"磁异常（nT） · {panels[0].Method}");
-        Bar(g, panels[3], new RectangleF(1735, 1338, 805, 29), $"一阶垂导（nT/m） · {panels[3].Method}");
+        if (!independent)
+        {
+            Bar(g, panels[0], new RectangleF(225, 1338, 1250, 29), $"磁异常（nT） · {panels[0].Method}");
+            Bar(g, panels[3], new RectangleF(1735, 1338, 805, 29), $"一阶垂导（nT/m） · {panels[3].Method}");
+        }
         Footer(g, product, 135, 1514, 27);
         Save(sheet, product, product.Name[..^"_dz1".Length] + "_comparison");
     }
@@ -75,26 +96,6 @@ internal static class OasisMapSheets
         g.PixelOffsetMode = PixelOffsetMode.Half;
     }
 
-    private static Bitmap ReadOverlay(OasisMapProduct product, string name)
-    {
-        var bitmap = new Bitmap(product.Grid.Width, product.Grid.Height);
-        try
-        {
-            using var zip = ZipFile.OpenRead(Path.Combine(product.OutputDirectory, name + ".kmz"));
-            using var g = Graphics.FromImage(bitmap);
-            g.CompositingMode = CompositingMode.SourceCopy;
-            for (int row = 0; row < bitmap.Height; row += 256)
-                for (int col = 0; col < bitmap.Width; col += 256)
-                {
-                    using var stream = zip.GetEntry($"tiles/{row}_{col}.png")!.Open();
-                    using var tile = new Bitmap(stream);
-                    g.DrawImageUnscaled(tile, col, row);
-                }
-            return bitmap;
-        }
-        catch { bitmap.Dispose(); throw; }
-    }
-
     private static double NiceStep(double raw)
     {
         double unit = Math.Pow(10, Math.Floor(Math.Log10(raw)));
@@ -102,7 +103,7 @@ internal static class OasisMapSheets
         return unit * (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10);
     }
 
-    private static void Plot(Graphics g, OasisMapGrid grid, Bitmap raster, RectangleF box, bool scaleBar = false)
+    private static void Plot(Graphics g, OasisMapGrid grid, OasisPlotExtent extent, Bitmap raster, RectangleF box, bool scaleBar = false)
     {
         float scale = Math.Min(box.Width / raster.Width, box.Height / raster.Height);
         float w = raster.Width * scale, h = raster.Height * scale;
@@ -112,8 +113,8 @@ internal static class OasisMapSheets
         g.FillRectangle(missing, map);
         g.DrawImage(raster, map, new RectangleF(0, 0, raster.Width, raster.Height), GraphicsUnit.Pixel);
         g.DrawRectangle(pen, map.X, map.Y, w, h);
-        double left = grid.X - grid.Cell / 2 - Origin(grid.X), bottom = grid.Y - grid.Cell / 2 - Origin(grid.Y);
-        double widthM = grid.Width * grid.Cell, heightM = grid.Height * grid.Cell;
+        double left = extent.Left - Origin(grid.X), bottom = extent.Bottom - Origin(grid.Y);
+        double widthM = extent.Right - extent.Left, heightM = extent.Top - extent.Bottom;
         double sx = NiceStep(widthM / Math.Max(1, w / 140)), sy = NiceStep(heightM / Math.Max(1, h / 95));
         for (double t = Math.Ceiling(left / sx) * sx; t < left + widthM; t += sx)
         {
@@ -153,15 +154,23 @@ internal static class OasisMapSheets
 
     private static void Bar(Graphics g, OasisMapLegend legend, RectangleF rect, string label)
     {
-        for (int i = 0; i < 256; i++)
+        var transform = legend.Transform!;
+        int count = transform.Colours.Length;
+        for (int i = 0; i < count; i++)
         {
-            using var brush = new SolidBrush(OasisMapPalette.Colours[i]);
-            float start = (float)Math.Round(i * rect.Width / 256);
-            float end = (float)Math.Round((i + 1) * rect.Width / 256);
+            using var brush = new SolidBrush(ColorTranslator.FromHtml(transform.Colours[i]));
+            float start = MathF.Round(i * rect.Width / count);
+            float end = MathF.Round((i + 1) * rect.Width / count);
             g.FillRectangle(brush, rect.Left + start, rect.Top, end - start, rect.Height);
         }
-        for (int i = 0; i <= 4; i++)
-            Text(g, (legend.Limit * ((i - 2) / 2d)).ToString("G5"), rect.Left + rect.Width * i / 4, rect.Bottom + 5, 26, center: true);
+        int ticks = Math.Min(count, rect.Width < 620 ? 2 : 4);
+        for (int i = 0; i <= ticks; i++)
+        {
+            int edge = (int)Math.Round(i * (double)count / ticks);
+            double value = edge == 0 ? transform.Low : edge == count ? transform.High : transform.Breaks[edge-1];
+            if (legend.Limit is double limit) value = limit * (2d * i / ticks - 1);
+            Text(g, value.ToString("G5"), rect.Left + rect.Width * edge / count, rect.Bottom + 5, 26, center: true);
+        }
         Text(g, label, rect.Left + rect.Width / 2, rect.Bottom + 51, 30, center: true);
     }
 

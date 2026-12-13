@@ -45,6 +45,9 @@ internal static partial class Program
             ("Gauss-Kruger roundtrip", TestGaussKrugerRoundtrip),
             ("Coordinate axis semantics", TestCoordinateAxisOrder),
             ("Oasis automatic, full and locked map scales", TestOasisMapScales),
+            ("Oasis native ITR, palette identity and ZON", TestOasisNativeTransform),
+            ("Oasis independent display resolutions", TestOasisDisplayResolution),
+            ("Oasis line strip diagnostics and missing coverage protection", TestOasisCoverage),
             ("IGRF Oasis coefficient-file parse", TestIgrfOasisCoefficientFile),
             ("IGRF embedded baseline and reversible configuration update", TestIgrfConfigurationService),
             ("IGRF spherical-harmonic synthesis", TestIgrfSphericalHarmonicSynthesis),
@@ -117,6 +120,7 @@ internal static partial class Program
             ("Route v25 snake split", TestRouteV25Split),
             ("Route v25 KML/CSV export (KMZ frozen)", TestRouteV25Export),
             ("Pre-segmentation DEM height derivation, datum and delivery", TestDemHeightDerivation),
+            ("Workarea contours: linear crossings, saddle, gaps and cancellation", TestTerrainContours),
             ("Route demo-b path does not force central meridian", TestRouteV25CalibratedDemoArea),
             ("Route v25 BAT project JSON compatibility", TestRouteV25ProjectCompatibility),
             ("Overlong mother line execution segments stay protected", TestOverlongExecutionSegments),
@@ -476,6 +480,107 @@ internal static partial class Program
         Equal(precision.Northing, zonedSurvey.X, 1e-8);
         Equal(zonedEasting, zonedSurvey.Y, 1e-8);
     }
+
+    private static void TestOasisCoverage()
+    {
+        static OasisSurveyLine Track(string name, int x, params int[] rows) =>
+            new(name, "", "", rows.Select(y => new OasisMapPoint(x, y, 1)).ToList());
+        var input = new OasisSurveyInput([Track("L1", 0, 0, 10, 20, 30), Track("L2", 10, 0, 10, 20, 30),
+            Track("L3", 30, 0, 5, 25, 30)], true, 102, 30, 0, 42000, 0);
+        var grid = new OasisMapGrid(31, 31, 0, 0, 1, Enumerable.Repeat(1f, 31 * 31).ToArray());
+        var baseline = new List<OasisCoverageCheck>();
+        for (int row = 0; row < 31; row++)
+        {
+            grid.Values[row * 31 + 5] = float.NaN;
+            grid.Values[row * 31 + 20] = float.NaN;
+        }
+        grid.Values[15 * 31 + 30] = float.NaN;
+        var r = grid.InspectCoverage(input, 10, 0, 10, baseline, default, collect: true);
+        True(r.LongestGapM == 31 && r.CentralGapM == 31 && r.ComparedSections == 31
+            && r.LongestStrip is { LeftLine: "L1", RightLine: "L2", StartY: 0, EndY: 30 }
+            && r.FilledSample == null && r.ProtectedSamples > 1, "strip coordinates and missing centres");
+        for (int row = 0; row < 31; row++) grid.Values[row * 31 + 5] = 1;
+        r = grid.InspectCoverage(input, 10, 0, 10, baseline, default);
+        True(r.LongestGapM == 0 && r.FilledSample == null, "fill only supported strips");
+        grid.Values[15 * 31 + 30] = 1;
+        True(grid.InspectCoverage(input, 10, 0, 10, baseline, default).FilledSample is { X: 30, Y: 15 },
+            "reject interpolation at a broken track centre");
+        grid.Values[15 * 31 + 30] = float.NaN;
+        grid.Values[20] = 1;
+        True(grid.InspectCoverage(input, 10, 0, 10, baseline, default).FilledSample is { X: 20, Y: 0 },
+            "reject interpolation at a missing line");
+        for (int row = 0; row < 31; row++) grid.Values[row * 31 + 1] = float.NaN;
+        r = grid.InspectCoverage(input, 10, 0, 10, [], default);
+        True(r.CentralGapM == 0 && r.LongestGapM == 31, "edge void still fails but cannot widen radius");
+        Throws<InvalidDataException>(() => grid.InspectGaps(input, 10, 0, 40));
+        Throws<OperationCanceledException>(() => grid.InspectGaps(input, 10, 0, 10, new CancellationToken(true)));
+    }
+
+    private static void TestOasisDisplayResolution()
+    {
+        var grid = new OasisMapGrid(806, 573, 537588, 2084184, 6, []);
+        var resolution = new OasisMapOptions("omscore.exe", 100, 45, 5, 1, 30, 100, [20], "PNG").Resolution;
+        resolution.Validate();
+        var hd = new OasisDisplayPixels(8, 6448, 4584, .75);
+        True(resolution.ImagePixels(grid) == hd && resolution.KmzPixels(grid) == hd, "default 8x display layers");
+        True(resolution.HighDefinition().SequenceEqual([8]), "same density needs only one extra EXPMAP");
+        var largest = new OasisDisplayResolution(16, 16);
+        largest.Validate();
+        largest.ValidateRasterSize(grid);
+        var x16 = new OasisDisplayPixels(16, 12896, 9168, .375);
+        True(largest.ImagePixels(grid) == x16 && largest.KmzPixels(grid) == x16 &&
+            largest.HighDefinition().SequenceEqual([16]), "16x shares one EXPMAP and preserves nominal grid spacing");
+        foreach (var pair in new[] { new OasisDisplayResolution(16, 8), new OasisDisplayResolution(8, 16) })
+        {
+            pair.Validate();
+            True(pair.HighDefinition().SequenceEqual([8, 16]) &&
+                pair.ImagePixels(grid) == (pair.ImageMultiplier == 16 ? x16 : hd) &&
+                pair.KmzPixels(grid) == (pair.KmzMultiplier == 16 ? x16 : hd), "independent 8x/16x");
+        }
+        Throws<InvalidDataException>(() => new OasisDisplayResolution(32, 16).Validate());
+        Throws<InvalidDataException>(() => largest.ValidateRasterSize(grid with { Width = 2000, Height = 1500 }));
+        var mixed = resolution with { KmzMultiplier = 2 };
+        True(mixed.ImagePixels(grid) == hd && mixed.KmzPixels(grid) == new OasisDisplayPixels(2, 1612, 1146, 3),
+            "KMZ scale must not affect the image");
+        True((mixed with { ImageMultiplier = 1 }).KmzPixels(grid) == mixed.KmzPixels(grid) && grid.Cell == 6,
+            "image scale must not affect KMZ or grid spacing");
+        Throws<InvalidDataException>(() => new OasisDisplayResolution(0, 8).Validate());
+        Throws<InvalidDataException>(() => new OasisDisplayResolution(8, -1).Validate());
+        Throws<InvalidDataException>(() => resolution.ValidateRasterSize(grid with { Width = 4000, Height = 3000 }));
+    }
+
+    private static void TestOasisNativeTransform() => WithTempRoot(root =>
+    {
+        var engine = Path.Combine(root, "bin", "omscore.exe");
+        var options = new OasisMapOptions(engine, 100, 0, 5, 1, 30, 100, [20], "PNG");
+        True(options.Scale.Mode == OasisScaleMode.Native && !options.Scale.Unified, "Default must use GRIDIMG");
+        Throws<InvalidOperationException>(() => options.Scale.Candidate([1, 2], "nT"));
+        Directory.CreateDirectory(Path.Combine(root, "tbl"));
+        var path = Path.Combine(root, "tbl", "site.tbl");
+        File.WriteAllLines(path, ["{blk cyn mag yel}", "0 255 255 0", "0 0 255 255"]);
+        var map = Path.Combine(root, "grid.map");
+        using (var writer = new BinaryWriter(File.Create(map)))
+        {
+            writer.Write("ITR "u8);
+            writer.Write(2); writer.Write(3); writer.Write(2);
+            writer.Write(new byte[] { 255,255,0,1, 0,255,255,1 });
+            writer.Write(-9e31); writer.Write(-1.25); writer.Write(1e32);
+            writer.Write(3);
+        }
+        var (table, t) = OasisColourTransform.FromNative(engine, map, root, -12, 40);
+        True(table.Name == "site.tbl" && t.OasisZone == 3 && t.Breaks.SequenceEqual([-1.25])
+            && t.Colours.SequenceEqual(["#0000FF", "#FF0000"]) && t.Low == -12 && t.High == 40,
+            "Use the actual installation table and asymmetric ITR boundaries");
+        True(File.ReadAllLines(Path.Combine(root, t.ZoneFile))[1] == "-1.25 255 255 0", "ZON uses upper edges");
+        var custom = new OasisCustomColours(path, new(-10, 25), new(-.5, .7), new(-.1, .1), .6);
+        new OasisMapScale(OasisScaleMode.Custom) { Custom = custom }.Validate();
+        Throws<InvalidDataException>(() => (custom with { Gamma = 0 }).Validate());
+        Throws<InvalidDataException>(() => (custom with { First = new(2, 1) }).Validate());
+        File.WriteAllText(path, "{red green blue}\n0 0 0\n255 255 255");
+        Throws<InvalidDataException>(() => OasisColourTransform.FromNative(engine, map, root, -12, 40));
+        File.WriteAllBytes(map, "ITR "u8.ToArray());
+        Throws<InvalidDataException>(() => OasisColourTransform.FromNative(engine, map, root, -12, 40));
+    });
 
     private static void TestOasisMapScales()
     {
@@ -8061,6 +8166,34 @@ internal static partial class Program
         {
             try { Directory.Delete(root, true); } catch { }
         }
+    }
+
+    private static void TestTerrainContours()
+    {
+        var slope = TerrainContours.Trace(new double[,] { { -1.5, 1.5 }, { -1.5, 1.5 } }, 111, 47, .002, .001);
+        Equal(1, slope.Interval);
+        Equal(3, slope.Segments.Count);
+        foreach (var s in slope.Segments)
+        {
+            Equal(111 + (s.Level + 1.5) * .002 / 3, s.X1, 1e-9);
+            Equal(s.X1, s.X2, 1e-9);
+            Equal(47, s.Y1, 1e-9);
+            Equal(47.001, s.Y2, 1e-9);
+        }
+        var saddle = TerrainContours.Trace(new double[,] { { 1, -2 }, { -2, 1 } }, 0, 0, 1, 1);
+        var zero = saddle.Segments.Where(s => s.Level == 0).ToArray();
+        Equal(2, zero.Length);
+        True(zero.Any(s => s.Y1 == 0 && s.X2 == 0), "isolate the positive southwest corner");
+        var gap = TerrainContours.Trace(new double[,] { { 1, -2 }, { double.NaN, 1 } }, 0, 0, 1, 1);
+        Equal(1, gap.MissingSamples);
+        Equal(0, gap.Segments.Count);
+        Equal(0, TerrainContours.Trace(new double[,] { { 1, 1 }, { 1, 1 } }, 0, 0, 1, 1).Segments.Count);
+        try
+        {
+            TerrainContours.Trace(new double[2, 2], 0, 0, 1, 1, new CancellationToken(true));
+            throw new Exception("cancelled trace proceeded");
+        }
+        catch (OperationCanceledException) { }
     }
 
     private static void True(bool condition, string message)

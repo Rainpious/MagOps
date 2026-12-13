@@ -97,6 +97,16 @@ internal sealed class WorkspaceButtonAppearance
         using var line = new Pen(focus ? UiTheme.AccentHover : border, stroke);
         e.Graphics.FillPath(fill, outline);
         e.Graphics.DrawPath(line, outline);
+        if (focus && role == UiButtonRole.Primary && UiComponents.UsesContrastingFocus(button))
+        {
+            var inner = RectangleF.Inflate(bounds, -2 * unit, -2 * unit);
+            if (inner.Width > 0 && inner.Height > 0)
+            {
+                using var ring = UiGeometry.Outline(inner, UiTheme.ControlRadius * unit - inset - 2 * unit);
+                using var white = new Pen(Color.White, unit);
+                e.Graphics.DrawPath(white, ring);
+            }
+        }
         e.Graphics.Restore(state);
 
         var textBounds = new Rectangle(

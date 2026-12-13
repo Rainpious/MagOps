@@ -11,6 +11,8 @@ public static class OasisMapPalette
     public static Color Missing { get; }
     public static IReadOnlyList<Color> Colours { get; }
 
+    public static OasisColourTable Table { get; }
+
     static OasisMapPalette()
     {
         using var stream = typeof(OasisMapPalette).Assembly.GetManifestResourceStream(
@@ -36,6 +38,9 @@ public static class OasisMapPalette
             lut[i] = Color.FromArgb(Mix(a.R,b.R), Mix(a.G,b.G), Mix(a.B,b.B));
         }
         Colours = Array.AsReadOnly(lut);
+        stream.Position = 0;
+        Table = new(Name, "embedded:aeromagnetic-rdbu-v1.0.json",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)), lut.Select(c => c.ToArgb() & 0xffffff).ToArray());
     }
 
     private static Color Parse(JsonElement hex) => Color.FromArgb(unchecked((int)0xff000000) |

@@ -60,6 +60,7 @@ internal sealed class Aw3d30DownloadDialog : Form
             _onlyMissing.Visible = UsesJaxa;
             _description.Text = UsesJaxa ? Aw3d30DownloadService.Description + "\nhttps://earth.jaxa.jp/en/data/policy/"
                 : SourceName + " · 匿名下载 · DSM 地表高程 · WGS84 / EGM2008 · 米\n" + CopernicusDem.Catalog;
+            _description.Text += "\n开启自动下载后，导出工区范围 KML 时会先查本地库，再补齐缺失瓦片。";
             if (UsesJaxa && !_loadedAccount)
             {
                 try

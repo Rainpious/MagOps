@@ -23,7 +23,10 @@ public sealed partial class MainForm
         var frontend = context is not null && IsProjectInitialized() && CurrentWorkareaId.Length > 0
             ? MakeTieFrontendActions(editor, context) : null;
         if (!_routeWorkspace.ShowNativeTie(editor, frontend))
+        {
+            editor.ReadTerrain = ReadDesignContours;
             _routeWorkspace.ShowTieLineDesigner(editor);
+        }
         _dirtyStateCoordinator.NotifyChanged();
     }
 

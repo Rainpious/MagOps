@@ -1021,7 +1021,11 @@ internal static class GridHeaders
         grid.CellFormatting += LocalizeCell;
     }
 
-    internal static void UseFlushRightNumericHeaders(DataGridView grid) => grid.CellPainting += PaintNumericHeader;
+    internal static void UseFlushRightNumericHeaders(DataGridView grid)
+    {
+        grid.CellPainting -= PaintNumericHeader;
+        grid.CellPainting += PaintNumericHeader;
+    }
 
     // The native header reserves space at the trailing edge for sorting, even
     // without a glyph. Move the glyph to the leading edge so digits and labels align.
@@ -1035,6 +1039,7 @@ internal static class GridHeaders
         e.Paint(e.ClipBounds, e.PaintParts & ~DataGridViewPaintParts.ContentForeground);
         int inset = grid.LogicalToDeviceUnits(4);
         var bounds = Rectangle.Inflate(e.CellBounds, -inset, 0);
+        bounds.Width -= e.CellStyle.Padding.Right;
         var glyph = grid.Columns[e.ColumnIndex].HeaderCell.SortGlyphDirection;
         if (glyph != SortOrder.None)
         {

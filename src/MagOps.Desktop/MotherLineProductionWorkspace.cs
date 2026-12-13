@@ -55,11 +55,18 @@ internal sealed class MotherLineProductionWorkspace : UserControl
         foreach (var (name, text, width) in new[] { ("Line", "母线", 90), ("Order", "母线顺序", 85),
             ("Partition", "子区", 70), ("Direction", "方向处理", 110), ("Count", "点数", 70),
             ("Purpose", "用途", 90), ("Gap", "原LinePass", 80), ("Pass", "来源段 / Pass", 200) })
-            _runs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = name, HeaderText = text, Width = width });
+            _runs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = name, HeaderText = text,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = width,
+                MinimumWidth = TextRenderer.MeasureText(name switch
+                {
+                    "Purpose" => "质量重复线",
+                    "Direction" => "已整段反序",
+                    _ => text
+                }, UiTheme.BodyBoldFont).Width + LogicalToDeviceUnits(20) });
         _runs.AccessibleName = "母线候选子段与方向"; _detail.AccessibleName = "母线候选来源详情";
         root.Controls.Add(_runs, 0, 2); root.Controls.Add(new PreviewMapFrame("母线生产预览", _map), 0, 3); root.Controls.Add(_detail, 0, 4);
         Controls.Add(root);
-        _runs.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        _runs.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
         _runs.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
         _runs.SelectionChanged += (_, _) => SelectRun();
         _import.Click += async (_, _) =>

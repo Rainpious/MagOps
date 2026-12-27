@@ -1,12 +1,38 @@
-# MagOps
+# MagOps 航磁项目工作台
 
-面向磁测项目的 Windows 桌面工作台，将工区资料、坐标与空间处理、航线设计、外业记录和成果来源管理放在同一项目中。
+[![下载最新版 Windows x64](https://img.shields.io/badge/Windows_x64-下载最新版-087D72?style=for-the-badge&logo=github)](https://github.com/Rainpious/MagOps/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/Rainpious/MagOps?label=release)](https://github.com/Rainpious/MagOps/releases/latest)
+[![发布附件累计下载量](https://img.shields.io/github/downloads/Rainpious/MagOps/total?label=downloads)](https://github.com/Rainpious/MagOps/releases)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-40556A)](LICENSE)
 
-MagOps is a Windows desktop workspace for magnetic-survey project organization, spatial data, flight-route planning and traceable survey artifacts.
+**[直接下载 v1.0.3 · Windows x64 ZIP · 106 MB](https://github.com/Rainpious/MagOps/releases/download/v1.0.3/MagOps-v1.0.3-win-x64.zip)**　|　[最新版与更新说明](https://github.com/Rainpious/MagOps/releases/latest)　|　[快速上手](#快速上手)　|　[从源码构建](#从源码构建)
+
+MagOps 将航线设计、外业记录、磁测数据处理、质量验算、成图和报告编写放在同一个 Windows 桌面工作台中。每个项目可管理多个工区。
+
+MagOps is a Windows desktop app for aeromagnetic surveys, flight planning, magnetic data processing, quality control and mapping. [Download the latest Windows x64 release](https://github.com/Rainpious/MagOps/releases/latest), extract the ZIP and run `MagOps.exe`.
 
 ## 下载与运行
 
-从 [Releases](https://github.com/Rainpious/MagOps/releases) 下载 Windows x64 ZIP，完整解压后运行 `MagOps.exe`。发行包自带 .NET 运行时，无需单独安装；命令行工具位于 `cli/MagOps.Cli.exe`。当前版本为 1.0.3，仍在持续开发和实机验收。
+1. 打开[最新发布页](https://github.com/Rainpious/MagOps/releases/latest)，在 **Assets** 中下载文件名以 **`-win-x64.zip`** 结尾的程序包。需要校验文件时，可一并下载同页的 `SHA256SUMS.txt`。
+2. 右键点击 ZIP，选择 **全部解压**，解压到一个新文件夹。
+3. 打开解压后的文件夹，双击 **`MagOps.exe`**。程序包自带 .NET 运行时，无需安装 Python 或开发工具。
+
+**找不到 MagOps.exe？** 绿色 **Code → Download ZIP** 和 **Source code** 提供源码。请返回[发布页](https://github.com/Rainpious/MagOps/releases/latest)选择 Windows x64 程序包。
+
+## 快速上手
+
+首次使用时，点击顶部「项目与工区 → 新建项目…」，再从同一菜单新建工区。已有项目可直接点击「打开项目…」，然后在顶栏选择工区。初次试用建议使用项目副本。
+
+| 想做什么 | 在左侧选择 | 第一步 |
+| --- | --- | --- |
+| 规划航线 | 设计 → 坐标与空间 | 确认工区范围和投影，再进入「绘制航线」 |
+| 从外业记录开始 | 数据处理 → 分线与处理 | 核对数据来源、作业日期和航段 |
+| 已有分线 CSV | 成果 → [质量验算](#质量验算) | 选择要检查的指标，核对输入字段 |
+| 处理磁测数据 | 成果 → [数据处理与成图](#数据处理与成图) | 载入 CSV 或 CSV.GZ，核对磁场列和投影 |
+| 使用 Oasis 成图 | 成果 → [Oasis成图](#oasis-航磁成图) | 准备分线数据，确认已安装并授权所需 Oasis montaj 模块 |
+| 查阅 GSM-19T V7 外业指南 | 帮助 → 说明书 | 点击「打开互动指南」 |
+
+![MagOps v1.0.3 主界面，左侧为作业导航，顶部选择项目和工区，右侧显示 GSM-19T V7 说明书入口](docs/images/magops-desktop.png)
 
 ## 数据处理与成图
 

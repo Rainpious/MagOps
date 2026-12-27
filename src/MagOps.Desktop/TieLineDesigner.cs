@@ -147,7 +147,7 @@ internal sealed partial class TieLineDesigner : UserControl
             Changed = true; RefreshLists();
         });
         Act(advanced, "移除所选线组或单线", RemoveSelection);
-        exportFlight.AccessibleDescription = "每架次一个作业 KML，包含执行测段和线间连接。";
+        exportFlight.AccessibleDescription = "每架次一个大疆三维 KML，沿用工区地形和航线离地高度，包含执行测段和线间连接。";
         showFlightExport = () => ShowExport(exportKml(flights));
         saveDesign.Text = context.Mains.Length == 0 ? "保存工区草稿" : "确认到工程";
         Bind(actions, saveDesign, SaveChanges);
@@ -268,7 +268,7 @@ internal sealed partial class TieLineDesigner : UserControl
                 ? "下一步：居中布设或在地图上指定线位。"
                 : saved
                     ? (context.Mains.Length == 0 ? "工区草稿已保存。" : "切割线已应用到航线工程。")
-                      + (exportFlight.Enabled ? " 可按架次导出 KML。" : "")
+                      + (exportFlight.Enabled ? " 按架次导出大疆 KML，使用工区地形及航线离地高度。" : "")
                     : "已生成切割线。可按架次导出，每架次一个 KML。";
         NotifyPresentationChanged();
     }

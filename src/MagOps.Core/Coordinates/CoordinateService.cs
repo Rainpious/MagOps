@@ -396,7 +396,9 @@ public sealed class CoordinateService
             var projectedResults = pairs.Select(p => Convert(p.First, p.Second, mode, parameters, dmsSeparators, decimalPlaces)
                 with { PointId = p.PointId }).ToList();
             string message = parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya
-                ? CoordinateProjectionService.RsoWarning : "UTM采用整批固定带号及半球；经纬度为WGS84，不添加高斯百万位带号。";
+                ? CoordinateProjectionService.RsoWarning : parameters.Kind == CoordinateProjectionKind.Gdm2000Rso
+                    ? CoordinateProjectionService.GdmWarning : parameters.Kind == CoordinateProjectionKind.Wgs84PeninsulaRso
+                    ? CoordinateProjectionService.CustomRsoWarning : "UTM采用整批固定带号及半球；经纬度为WGS84，不添加高斯百万位带号。";
             if (parameters.Kind == CoordinateProjectionKind.Utm && projectedResults.Any(r => Math.Abs(r.Longitude - parameters.CentralMeridian!.Value) > 3))
                 message += " 存在正常六度带外的点；仅在明确采用扩展带时使用，请核对。";
             return new(projectedResults, parameters.CentralMeridian!.Value, [parameters.CentralMeridian.Value], message);

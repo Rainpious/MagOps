@@ -55,7 +55,17 @@ public sealed record MagneticPreLevelProcessingSummary(
     bool ProjectionCentralMeridianConsistent,
     string ProjectionDatum,
     double ProjectionFalseEastingM,
-    double ProjectionFalseNorthingM);
+    double ProjectionFalseNorthingM)
+{
+    public IReadOnlyList<HeightExcursion> HeightExcursions { get; init; } = [];
+    public double? ConstantLaserValue { get; init; }
+    public IReadOnlyList<PositionReview> PositionReviews { get; init; } = [];
+    public string PositionNotice => PositionReviews.Count == 0 ? "" :
+        $"处理表卫星数不足 4 的有 {PositionReviews.Where(x=>x.Reason==PositionReview.LowSatellites).Sum(x=>x.LastRecord-x.FirstRecord+1)} 点，经纬度连续相同超过 5 秒的有 {PositionReviews.Count(x=>x.Reason==PositionReview.SameLocation)} 段。";
+    public string HeightNotice => (HeightExcursions.Count == 0 ? "" :
+        $"IGRF 输入高度短时突变 {HeightExcursions.Count} 处，共 {HeightExcursions.Sum(x => x.LastRecord-x.FirstRecord+1)} 点。") +
+        (ConstantLaserValue is null ? "" : "激光测高通道全表恒定，请核实设备。");
+}
 
 public static class MagneticPreLevelProcessingService
 {
@@ -161,9 +171,13 @@ public static class MagneticPreLevelProcessingService
         int igrfSkippedRecords = 0;
         double rawDtSum = 0d;
         var firstPassDays = new Dictionary<DateOnly, FirstPassDayStats>();
-        var nextOutputPass = (segmentation?.Assignments ?? []).Where(a => a.LinePass.HasValue)
+        bool hasIntervals = false;
+        var nextInterval = (segmentation?.Assignments ?? []).Where(a => a.LinePass.HasValue)
             .GroupBy(a => a.LineTaskId).ToDictionary(g => g.Key, g => g.Max(a => a.LinePass!.Value));
-        var lastOutput = new Dictionary<(string Task, int Pass), (UavMagCanonicalSample Sample, int OutputPass)>();
+        var quarantine = FieldIntervalCoverage.Quarantined(allRover);
+        var mapPasses = new OasisPassPlan();
+        var heights = new IgrfHeightReview();
+        var lastOutput = new Dictionary<(string Task, int Pass), (UavMagCanonicalSample Sample, int Interval, double? Along)>();
 
         try
         {
@@ -180,7 +194,8 @@ public static class MagneticPreLevelProcessingService
                                  StringComparer.OrdinalIgnoreCase)
                              .ThenBy(x => x.SourceRecord))
                 {
-                    if (!row.Longitude.HasValue ||
+                    if (quarantine.Contains((row.SourceFile,row.SourceRecord)) ||
+                        !row.Longitude.HasValue ||
                         !row.Latitude.HasValue ||
                         !correction.TryGetValue(
                             SampleKey(row.SourceFile, row.SourceRecord),
@@ -214,16 +229,28 @@ public static class MagneticPreLevelProcessingService
                     if (segment is { LinePass: { } originalPass } current)
                     {
                         var key = (current.LineTaskId, originalPass);
-                        int outputPass = originalPass;
+                        int interval = originalPass;
                         if (lastOutput.TryGetValue(key, out var last))
                         {
-                            bool continuous = last.Sample.SourceFile.Equals(row.SourceFile, StringComparison.OrdinalIgnoreCase) &&
-                                row.SourceRecord == last.Sample.SourceRecord + 1 &&
-                                (row.TimestampUtc - last.Sample.TimestampUtc).TotalSeconds <= 8;
-                            outputPass = continuous ? last.OutputPass : ++nextOutputPass[current.LineTaskId];
+                            var prior = last.Sample;
+                            double dt = (row.TimestampUtc - prior.TimestampUtc).TotalSeconds;
+                            string reason = !prior.SourceFile.Equals(row.SourceFile, StringComparison.OrdinalIgnoreCase)
+                                ? "SOURCE_CHANGE" : row.SourceRecord <= prior.SourceRecord ? "RECORD_ORDER"
+                                : row.SourceRecord != prior.SourceRecord + 1
+                                    ? prior.NextIsExactRepeat && row.SourceRecord == prior.SourceRecord + 2
+                                        ? "EXACT_REPEAT" : "RECORD_GAP"
+                                    : dt is < 0 or > 8 ? "TIME_GAP" : "";
+                            interval = last.Interval;
+                            if (reason.Length != 0)
+                            {
+                                hasIntervals = true;
+                                interval = ++nextInterval[current.LineTaskId];
+                                current = current with { GapEvent = reason, GapSeconds = dt,
+                                    PreviousSourceRecord = prior.SourceRecord, GapAlongM = current.AlongM - last.Along };
+                            }
                         }
-                        segment = current with { LinePass = outputPass };
-                        lastOutput[key] = (row, outputPass);
+                        segment = current with { ValidInterval = interval };
+                        lastOutput[key] = (row, interval, current.AlongM);
                     }
                     processingRecords++;
                     recordExported?.Invoke(row, segment);
@@ -262,6 +289,7 @@ public static class MagneticPreLevelProcessingService
                         igrfSkippedRecords++;
                     }
 
+                    heights.Observe(row, segment, processingRecords + 1, field is not null);
                     string rawDtText = "";
                     if (field is not null)
                     {
@@ -285,6 +313,9 @@ public static class MagneticPreLevelProcessingService
                         options.ProjectionFalseEastingM,
                         options.ProjectionFalseNorthingM);
 
+                    // Spatial bridging can relax a verified exact repeat, never a numerical interval.
+                    mapPasses.Add(row, segment is { ValidInterval: int strict } s ? s with { LinePass = strict } : segment,
+                        projected.Easting, projected.Northing);
                     // Internal TSV is intentionally numeric/text-safe and is deleted
                     // immediately after the final CSV is written. It prevents a second
                     // full spherical-harmonic pass when T0 is auto-estimated.
@@ -311,7 +342,8 @@ public static class MagneticPreLevelProcessingService
                         field is null ? "" : Number(field.TotalNt, "0.###"),
                         field is null ? "" : Number(field.InclinationDeg, "0.######"),
                         field is null ? "" : Number(field.DeclinationDeg, "0.######"),
-                        rawDtText));
+                        rawDtText,
+                        segment?.ValidInterval?.ToString(CultureInfo.InvariantCulture) ?? ""));
                 }
             }
 
@@ -370,14 +402,15 @@ public static class MagneticPreLevelProcessingService
                        tempPath,
                        new UTF8Encoding(false)))
             {
-                writer.WriteLine(string.Join(",", ProcessingColumns));
+                bool mapOverride = mapPasses.Resolve() || hasIntervals;
+                writer.WriteLine(string.Join(",", ProcessingColumns) + (mapOverride ? ",MagOpsSegment," + OasisPassPlan.Column : ""));
 
                 string? line;
                 int outputRowIndex = 0;
                 while ((line = reader.ReadLine()) is not null)
                 {
                     string[] parts = line.Split('\t');
-                    if (parts.Length != 19)
+                    if (parts.Length != 20)
                         throw new InvalidDataException("Internal pre-levelling row shape is invalid.");
 
                     if (!DateOnly.TryParseExact(
@@ -429,9 +462,11 @@ public static class MagneticPreLevelProcessingService
                     outputColumns.Add(
                         hasT0 ? Number(rowT0Nt, "0.###") : "");
                     outputColumns.Add(dtgzText);
-                    writer.WriteLine(
-                        string.Join(",", outputColumns.Select(Csv)));
-                    recordProcessingRow?.Invoke(outputRowIndex++, outputColumns.AsReadOnly());
+                    // Keep the canonical 20-column payload for the mother-line snapshot.
+                    string suffix = mapOverride ? "," + parts[19] + "," + mapPasses.PassAt(outputRowIndex, parts[19]) : "";
+                    writer.WriteLine(string.Join(",", outputColumns.Select(Csv)) + suffix);
+                    recordProcessingRow?.Invoke(outputRowIndex, outputColumns.AsReadOnly());
+                    outputRowIndex++;
                 }
             }
 
@@ -480,7 +515,11 @@ public static class MagneticPreLevelProcessingService
                 projectionCentralMeridianConsistent,
                 options.ProjectionDatum,
                 options.ProjectionFalseEastingM,
-                options.ProjectionFalseNorthingM);
+                options.ProjectionFalseNorthingM)
+            {
+                HeightExcursions = heights.Events.ToArray(),
+                ConstantLaserValue = heights.ConstantLaser
+            };
             // A failed calculation leaves the last complete CSV untouched.
             File.Move(stagedCsv, fullPath, true);
             return summary;

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MagOps.Core.Analysis;
+using MagOps.Infrastructure.Services;
 
 namespace MagOps.Reporting;
 
@@ -64,6 +65,8 @@ public sealed record ReportQualityReference(string ResultPath, string ResultSha2
 public sealed record QualityCheckResult(QualityCheckRequest Request, DateTimeOffset CreatedUtc,
     ReportSource[] Sources, QualityMetricResult[] Metrics, QualityDetail[] Details, string[] Warnings)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LineBatchId { get; init; }
     public string SchemaVersion { get; init; } = "magops-quality-check-1";
     public QualityGroupResult[] Groups { get; init; } = [];
     public string TimeEvidence { get; init; } = "";
@@ -90,6 +93,8 @@ public sealed partial class QualityCheckService
         var table = new TextTableAnalysisService().Read(path);
         if (Hash(path) != hash) throw new IOException("读取过程中来源变化。");
         var columns = request.Columns;
+        var exchange = new ExchangeContinuity(table.Headers);
+        int intervalColumn = Array.FindIndex(table.Headers, h => h.Trim().Equals("MagOpsSegment", StringComparison.OrdinalIgnoreCase));
         if (request.FirstRecord < 1 || request.LastRecord is { } last && last < request.FirstRecord || request.FirstRecord > table.Rows.Count)
             throw new InvalidDataException("数据记录范围无效（不含表头，从1开始）。");
         if (request.Metrics.Length == 0 || request.Metrics.Any(m => !SupportedMetrics.Contains(m)))
@@ -114,8 +119,8 @@ public sealed partial class QualityCheckService
                 : "静态噪声没有可用时间证据；暂不计算。");
         if (hasDynamic)
             warnings.Add(hasTime
-                ? "动态噪声按原记录序列计算参考值；时间仅作断口/采样证据，不要求全局稳定节拍。时间精度不足或无法解析的相邻记录仍按原行序保留，不能据此声称采样率或持续时间。"
-                : "动态噪声按原记录序列计算参考值；未提供可用时间，不报告采样率或持续时间，也不能发现时间字段之外的漏采。");
+                ? "动态噪声按原记录序列计算参考值。时间仅作断口和采样证据，不要求全局稳定节拍。同秒时刻按行序保留，不能据此声称采样率或持续时间。已映射的时间无效或冲突时请先核对。"
+                : "动态噪声按原记录序列计算参考值。未映射时间列（含手动清除映射），不报告采样率或持续时间，无法据此识别时间断口或漏采。");
         if (request.Metrics.Contains("DYNAMIC") && !request.FilterGradient)
             warnings.Add("动态噪声未做水平梯度筛选，与正式报告默认筛选口径不同。");
 
@@ -150,7 +155,7 @@ public sealed partial class QualityCheckService
                 else if (b < a) reversePairs++;
                 else if (timeEvidence.Cadence.IntervalSeconds is { } step && b - a > step * 1.1 + 1e-8) cadenceGaps++;
             }
-            warnings.Add($"动态时间证据：连续身份相邻对中，无法解析{unknownPairs}对、时间相同{repeatedPairs}对、时间倒退{reversePairs}对、按已观测主节拍推断的大间隔{cadenceGaps}对；仅倒退与有主节拍支持的大间隔断开窗口，同秒/未知时间不单独断开。");
+            warnings.Add($"动态时间证据：连续身份相邻对中，无法解析{unknownPairs}对、时间相同{repeatedPairs}对、时间倒退{reversePairs}对、按已观测主节拍推断的大间隔{cadenceGaps}对；仅倒退与有主节拍支持的大间隔断开窗口，同秒不单独断开，已选时间列须有效。");
         }
 
         foreach (string metric in request.Metrics.Distinct())
@@ -200,6 +205,9 @@ public sealed partial class QualityCheckService
         string Segment(Row row) => QualityTimeReader.SegmentKey(row.Cells, table.Headers.Length, columns);
         bool SameIdentity(Row a, Row b)
         {
+            if (!exchange.Adjacent(a.Cells,b.Cells)) return false;
+            if (intervalColumn >= 0 && (!Shaped(a) || !Shaped(b) || string.IsNullOrWhiteSpace(a.Cells[intervalColumn]) ||
+                a.Cells[intervalColumn].Trim() != b.Cells[intervalColumn].Trim())) return false;
             foreach (var col in new[] { columns.Task, columns.Source, columns.Segment, columns.Mother })
                 if (col is { } i && (i < 0 || i >= a.Cells.Length || a.Cells[i].Trim().Length == 0 || a.Cells[i].Trim() != b.Cells[i].Trim())) return false;
             return true;
@@ -239,6 +247,11 @@ public sealed partial class QualityCheckService
         {
             ValidateColumns(columns.Magnetic, columns.Segment, columns.RelativeSeconds, columns.Timestamp, columns.Date, columns.Mother, columns.Task, columns.Source, columns.SourceRecord);
             Need(columns.Magnetic is not null && request.MagneticUnitNtConfirmed, "请选择磁值列并确认单位为nT。");
+            if (metric == "DYNAMIC")
+            {
+                QualityDynamicInput.CheckMagnetic(table, request);
+                QualityTimeReader.CheckDynamic(table, request, timeEvidence);
+            }
             if (metric == "STATIC")
             {
                 Need(!string.IsNullOrWhiteSpace(request.MagneticChannelRole), "静态噪声须填写通道角色/处理阶段。");
@@ -532,6 +545,9 @@ public sealed partial class QualityCheckService
             if (Hash(source.Path) != source.Sha256) throw new IOException("验算后来源已变化，请重新计算后导出。");
         string directory = Path.Combine(Path.GetFullPath(parentDirectory), "质量验算_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(directory);
+        result = QualityLineTrace.ForExport(result);
+        using (var stream = new FileStream(Path.Combine(directory, QualityLineTrace.ResultName), FileMode.CreateNew))
+            JsonSerializer.Serialize(stream, result, new JsonSerializerOptions { WriteIndented = true });
         void NewFile(string name, string contents)
         { using var stream = new FileStream(Path.Combine(directory, name), FileMode.CreateNew); using var writer = new StreamWriter(stream, new UTF8Encoding(true)); writer.Write(contents); }
         string Csv(object? value) => "\"" + (value is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : value?.ToString() ?? "").Replace("\"", "\"\"") + "\"";
@@ -560,11 +576,24 @@ public sealed partial class QualityCheckService
                 ? "动态噪声直方图.png" : figure.Key.Contains("实测拟合偏离", StringComparison.Ordinal) ? "实测拟合偏离分布图.png" : figure.Key.Contains("偏航距", StringComparison.Ordinal) ? "偏航距分布图.png" : $"质量图件_{++imageIndex:00}.png";
             File.WriteAllBytes(Path.Combine(directory, name), figure.Value);
         }
-        using (var stream = new FileStream(Path.Combine(directory, "质量验算结果.json"), FileMode.CreateNew))
-            JsonSerializer.Serialize(stream, result, new JsonSerializerOptions { WriteIndented = true });
         // Completion marker is written last; absence means interrupted export.
-        NewFile("完成标记.txt", "COMPLETE\n" + string.Join("\n", result.Metrics.Select(m => m.Metric + ": " + m.Status)) + "\n" + string.Join("\n", result.Warnings));
+        string completion = "COMPLETE\n" + string.Join("\n", result.Metrics.Select(m => m.Metric + ": " + m.Status)) + "\n" + string.Join("\n", result.Warnings);
+        NewFile(QualityLineTrace.CompletionName, QualityLineTrace.Seal(directory, result, completion));
         return directory;
+    }
+
+    internal static IEnumerable<string> DynamicTableRows(QualityCheckResult result)
+    {
+        string Cell(object? value) => "\"" + (Convert.ToString(value, CultureInfo.InvariantCulture) ?? "").Replace("\"", "\"\"") + "\"";
+        yield return "线序,母测线号,动态噪声Sv_nT,有效窗口数,剔除窗口数,原始点数,连续片段数,首条记录,计算状态,算法版本,计算公式,是否启用梯度筛选,梯度限值_nT每千米,时间证据,来源文件,来源SHA256,计算说明";
+        foreach (var l in result.DynamicLines)
+        {
+            object?[] fields = [l.LineOrder, l.MotherId, l.SvNt, l.ValidWindows, l.RejectedWindows,
+                l.SourceRows, l.RunCount, l.FirstRecord, l.Status, result.DynamicAlgorithmVersion, result.Metrics.FirstOrDefault(m => m.Metric == "DYNAMIC")?.Formula,
+                result.Request.FilterGradient, result.Request.FilterGradient ? result.Request.GradientLimitNtKm : null,
+                result.TimeEvidence, result.Request.SourcePath, result.Request.SourceSha256, l.Method];
+            yield return string.Join(",", fields.Select(Cell));
+        }
     }
 
     public static void WriteDynamicLines(string directory, QualityCheckResult result)
@@ -572,12 +601,7 @@ public sealed partial class QualityCheckService
         if (!result.Request.Metrics.Contains("DYNAMIC")) return;
         string Cell(object? value) => "\"" + (Convert.ToString(value, CultureInfo.InvariantCulture) ?? "").Replace("\"", "\"\"") + "\"";
         string Row(params object?[] cells) => string.Join(",", cells.Select(Cell));
-        File.WriteAllLines(Path.Combine(directory, "动态噪声逐线统计.csv"),
-            new[] { "线序,母测线号,动态噪声Sv_nT,有效窗口数,剔除窗口数,原始点数,连续片段数,首条记录,计算状态,算法版本,计算公式,是否启用梯度筛选,梯度限值_nT每千米,时间证据,来源文件,来源SHA256,计算说明" }
-                .Concat(result.DynamicLines.Select(l => Row(l.LineOrder, l.MotherId, l.SvNt, l.ValidWindows, l.RejectedWindows,
-                    l.SourceRows, l.RunCount, l.FirstRecord, l.Status, result.DynamicAlgorithmVersion, result.Metrics.FirstOrDefault(m => m.Metric == "DYNAMIC")?.Formula,
-                    result.Request.FilterGradient, result.Request.FilterGradient ? result.Request.GradientLimitNtKm : null,
-                    result.TimeEvidence, result.Request.SourcePath, result.Request.SourceSha256, l.Method))), new UTF8Encoding(true));
+        QualityLineTrace.WriteTable(directory, result, "DYNAMIC");
         var metric = result.Metrics.FirstOrDefault(m => m.Metric == "DYNAMIC");
         var usable = result.DynamicLines.Where(l => l.SvNt is not null).ToArray();
         var bins = HistogramBins(result.DynamicLines);
@@ -616,12 +640,26 @@ public sealed partial class QualityCheckService
 
     public static ReportQualityReference AddReportReference(string path, List<ReportSource> sources, List<ReportFact> facts, List<string> warnings)
     {
+        var batch = QualityLineTrace.OpenResult(path);
+        var extra = batch?.SnapshotSources();
+        var reference = AddReportReference(path, sources, facts, warnings, out _);
+        if (batch != null && batch.ResultHash != reference.ResultSha256)
+            throw new IOException("引用过程中质量验算批次发生变化。");
+        if (extra != null) sources.AddRange(extra);
+        return reference;
+    }
+
+    // Basic reports can adopt the per-line offset series without loading per-point details.
+    // Keep the existing public summary result unchanged.
+    internal static ReportQualityReference AddReportReference(string path, List<ReportSource> sources, List<ReportFact> facts,
+        List<string> warnings, out QualityOffsetLine[] offsets)
+    {
         string full = Path.GetFullPath(path), hash = Hash(full);
         ReferencePayload payload;
         using (var stream = File.OpenRead(full)) payload = JsonSerializer.Deserialize<ReferencePayload>(stream)
             ?? throw new InvalidDataException("质量验算结果为空。");
         var result = new QualityCheckResult(payload.Request, payload.CreatedUtc, payload.Sources, payload.Metrics, [], payload.Warnings ?? [])
-        { SchemaVersion = payload.SchemaVersion, Groups = payload.Groups ?? [], DesignCatalogFingerprint = payload.DesignCatalogFingerprint ?? "",
+        { SchemaVersion = payload.SchemaVersion, LineBatchId = payload.LineBatchId, Groups = payload.Groups ?? [], DesignCatalogFingerprint = payload.DesignCatalogFingerprint ?? "",
             OffsetReferenceGeometries = payload.OffsetReferenceGeometries ?? [], DynamicLines = payload.DynamicLines ?? [], TimeEvidence = payload.TimeEvidence ?? "", DynamicAlgorithmVersion = payload.DynamicAlgorithmVersion ?? "" };
         if (result.SchemaVersion != "magops-quality-check-1" || result.Sources is null || result.Metrics is null || result.Request is null || result.Sources.Length == 0)
             throw new InvalidDataException("质量验算结果结构不完整。");
@@ -633,6 +671,9 @@ public sealed partial class QualityCheckService
             if (Hash(source.Path) != source.Sha256) throw new IOException("引用的质量验算来源已变化，请重新验算。");
             sources.Add(source with { Role = "quality-reference-source:" + source.Role });
         }
+        QualityDynamicInput.CheckReportChannel(result);
+        if (result.Request.Columns?.Magnetic == null && result.Metrics.Any(m => m.Metric == "DYNAMIC" && m.Value.HasValue))
+            warnings.Add("旧动态噪声结果没有磁场列号，须人工核对原始通道。");
         if (Hash(full) != hash) throw new IOException("读取时验算结果变化。");
         sources.Add(new("quality-reference", full, hash));
         foreach (var metric in ReportParameters(result).Where(m => m.Value is { } value && double.IsFinite(value) && m.Status == "REFERENCE_ONLY"))
@@ -643,16 +684,19 @@ public sealed partial class QualityCheckService
         warnings.Add("已人工选用独立质量验算结果作为参考附表；未自动替换正式测线统计或作合格判定。");
         if (result.DynamicLines.Length == 0 && result.Groups.Any(g => g.Metric == "DYNAMIC" && g.GroupKind == "MOTHER"))
             warnings.Add("旧验算结果缺少逐母线顺序及点数证据；请重新验算后生成逐线柱状图。");
+        offsets = payload.OffsetLines ?? [];
         return new(full, hash, result);
     }
     private sealed record Row(int Record, string[] Cells);
     // The report reference does not need potentially millions of per-window detail records.
     private sealed record ReferencePayload(QualityCheckRequest Request, ReportSource[] Sources, QualityMetricResult[] Metrics, string SchemaVersion)
     {
+        public string? LineBatchId { get; init; }
         public QualityGroupResult[]? Groups { get; init; }
         public string? DesignCatalogFingerprint { get; init; }
         public QualityOffsetReference[]? OffsetReferenceGeometries { get; init; }
         public QualityDynamicLine[]? DynamicLines { get; init; }
+        public QualityOffsetLine[]? OffsetLines { get; init; }
         public string? TimeEvidence { get; init; }
         public string? DynamicAlgorithmVersion { get; init; }
         public DateTimeOffset CreatedUtc { get; init; }

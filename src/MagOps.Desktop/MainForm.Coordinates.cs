@@ -272,7 +272,7 @@ public sealed partial class MainForm
         bool south = snapshot.Parameters.TryGetValue("UTM半球", out var hemisphere) && hemisphere == "S";
         if (kind == CoordinateProjectionKind.Utm && (zoneText is null || !int.TryParse(zoneText, out _) || zone is < 1 or > 60 || hemisphere is not ("N" or "S")))
             throw new InvalidDataException("UTM坐标CSV必须保存有效带号及N/S半球。");
-        if (snapshot.Parameters.TryGetValue("坐标基准", out var savedDatum) && savedDatum is not ("CGCS2000" or "WGS84" or "Kertau (RSO)"))
+        if (snapshot.Parameters.TryGetValue("坐标基准", out var savedDatum) && savedDatum is not ("CGCS2000" or "WGS84" or "Kertau (RSO)" or "GDM2000"))
             throw new InvalidDataException("坐标CSV含未知基准，不能静默改用默认基准。");
         foreach (string parameter in new[] { "中央经线", "假东", "假北" })
             if (snapshot.Parameters.TryGetValue(parameter, out var value) &&
@@ -668,7 +668,9 @@ public sealed partial class MainForm
             $"投影：{CoordinateProjectionService.Label(_lastCoordinateProjection)} ｜ 基准：{parameters.Datum} ｜ " +
             $"中央子午线：{_lastCoordinateBatch.CentralMeridian:0.########}°" + Environment.NewLine +
             $"轴序：{_coordinateWorkspace.GetAxisText()}；假东/北：{parameters.FalseEasting:g} / {parameters.FalseNorthing:g} m；小数位：{decimalPlaces}" + Environment.NewLine +
-            (parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning + Environment.NewLine : "") +
+            (parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning + Environment.NewLine :
+             parameters.Kind == CoordinateProjectionKind.Gdm2000Rso ? CoordinateProjectionService.GdmWarning + Environment.NewLine :
+             parameters.Kind == CoordinateProjectionKind.Wgs84PeninsulaRso ? CoordinateProjectionService.CustomRsoWarning + Environment.NewLine : "") +
             string.Join(Environment.NewLine, CoordinateProjectionService.DefinitionParameters(parameters).Select(p => p.Name + "：" + p.Value)) + Environment.NewLine +
             string.Join(Environment.NewLine, measurementRows.Select(p => p.Name + "：" + p.Value)) +
             (isRange ? Environment.NewLine + "按输入点序计算，未验证完整工区边界；凹面或多区域的重心可能在边界外。" : ""), compact);

@@ -53,9 +53,9 @@ public static class ArtifactDependencies
     public static ArtifactDependency File(string root, string path, string? expectedHash = null) =>
         new("file", Relative(root, path), expectedHash ?? GeneratedArtifactIdentity.Hash(path));
 
-    public static ArtifactDependency SourceSet(string root, string directory, string date = "")
+    public static ArtifactDependency SourceSet(string root, string directory, string date = "",bool includeUtcTables=false)
     {
-        var d = new ArtifactDependency(date.Length == 0 ? "field_files" : "daily_files",
+        var d = new ArtifactDependency(date.Length == 0 ? "field_files" : includeUtcTables ? "daily_utc_files" : "daily_files",
             Relative(root, directory), "", CutoffDate: date);
         return d with { Sha256 = SourceSetHash(root, d) };
     }
@@ -63,7 +63,8 @@ public static class ArtifactDependencies
     {
         string directory = Resolve(root, d.Path);
         var paths = d.Kind == "field_files" ? FieldMagDataService.SourcePaths(directory) :
-            FieldOperationsAnalysisService.DailySourcePaths(directory, DateTime.ParseExact(d.CutoffDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            FieldOperationsAnalysisService.DailySourcePaths(directory, DateTime.ParseExact(d.CutoffDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                includeUtcTables:d.Kind=="daily_utc_files");
         return Digest(paths.Select(x => Relative(root, x)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
@@ -144,8 +145,9 @@ public static class ArtifactDependencies
         if (d.TimestampDateField.Length == 0) return true;
         return row.TryGetProperty(d.TimestampDateField, out var field) &&
             DateTimeOffset.TryParse(field.GetString(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.RoundtripKind, out var stamp) &&
-            TimeZoneInfo.ConvertTime(stamp, TimeZoneInfo.FindSystemTimeZoneById(d.TimeZoneId)).ToString("yyyy-MM-dd") == d.DateEquals;
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var stamp) &&
+            TimeZoneInfo.ConvertTime(stamp, TimeZoneInfo.FindSystemTimeZoneById(d.TimeZoneId))
+                .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) == d.DateEquals;
     }
 
     private static string HashRows(JsonElement rows, ArtifactDependency d)
@@ -185,7 +187,7 @@ public static class ArtifactDependencies
                         if (fileCache is not null) fileCache[path] = actual;
                     }
                 }
-                else if (d.Kind is "field_files" or "daily_files") actual = SourceSetHash(root, d);
+                else if (d.Kind is "field_files" or "daily_files" or "daily_utc_files") actual = SourceSetHash(root, d);
                 else if (d.Kind == "exists") actual = Digest(System.IO.File.Exists(path));
                 else if (d.Kind == "artifact_reference") actual = Digest(ReferenceExists(root, d.Path));
                 else if (d.Kind == "records") actual = RecordsHash(root, d);

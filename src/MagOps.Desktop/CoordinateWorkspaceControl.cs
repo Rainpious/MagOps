@@ -326,7 +326,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
 
         _coordProjection.AccessibleName = "投影方式";
         _coordProjection.DropDownStyle = ComboBoxStyle.DropDownList;
-        _coordProjection.Items.AddRange(["高斯-克吕格三度带", "WGS84 / UTM", "Kertau (RSO) / RSO Malaya (m)"]);
+        _coordProjection.DropDownWidth = 430;
+        _coordProjection.Items.AddRange(["高斯-克吕格三度带", "WGS84 / UTM", "3168 · Kertau RSO", "3375 · GDM2000 RSO", "自定义 RSO · WGS84"]);
         _coordProjection.SelectedIndex = 0;
         AddCoordinateWorkbenchField(left, row++, "投影方式", _coordProjection);
         var utmOptions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
@@ -571,8 +572,18 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         parameterBox.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _coordParameterSummary.Text = "等待坐标输入。";
         _coordParameterSummary.Dock = DockStyle.Fill;
-        _coordParameterSummary.AutoSize = false;
-        _coordParameterSummary.MaximumSize = new Size(760, 0);
+        // A fixed-size label docked inside an AutoSize row can collapse to 0 px.
+        // Wrap the centroid at the actual column width and leave space for the grid.
+        _coordParameterSummary.AutoSize = true;
+        void SizeSummary()
+        {
+            int width = Math.Max(120, resultLayout.ClientSize.Width - _coordParameterSummary.Margin.Horizontal);
+            var limit = new Size(width, _coordParameterSummary.Font.Height * 6 + 8);
+            if (_coordParameterSummary.MaximumSize != limit) _coordParameterSummary.MaximumSize = limit;
+        }
+        resultLayout.ClientSizeChanged += (_, _) => SizeSummary();
+        _coordParameterSummary.FontChanged += (_, _) => SizeSummary();
+        SizeSummary();
         _coordParameterSummary.TextAlign = ContentAlignment.MiddleLeft;
         _coordParameterSummary.AutoEllipsis = true;
         parameterBox.Controls.Add(_coordParameterSummary, 0, 0);
@@ -933,6 +944,7 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         if (!gk)
         {
             if (!_coordDatum.Items.Contains("Kertau (RSO)")) _coordDatum.Items.Add("Kertau (RSO)");
+            if (!_coordDatum.Items.Contains("GDM2000")) _coordDatum.Items.Add("GDM2000");
             var p = CoordinateProjectionService.Normalize(new ProjectionParameters(Kind: GetProjectionKind(), UtmZone: (int)_coordUtmZone.Value, SouthernHemisphere: _coordHemisphere.SelectedIndex == 1));
             SelectDatum(p.Datum);
             _coordCentralMeridian.Text = p.CentralMeridian!.Value.ToString("0.########", CultureInfo.InvariantCulture);
@@ -942,7 +954,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         }
         else
         {
-            if (GetDatumText() == "Kertau (RSO)") SelectDatum("CGCS2000");
+            if (GetDatumText() is "Kertau (RSO)" or "GDM2000") SelectDatum("CGCS2000");
+            _coordDatum.Items.Remove("GDM2000");
             _coordDatum.Items.Remove("Kertau (RSO)");
             _coordFalseEasting.Text = "500000"; _coordFalseNorthing.Text = "0";
             _coordCentralMeridian.Clear();
@@ -950,6 +963,8 @@ internal sealed class CoordinateWorkspaceControl : UserControl
         }
         _coordProjectionNotice.Text = gk ? "沿用原高斯三度带及工区中央经线。" : utm
             ? "经纬度输入/输出为WGS84；带号1～60须明确选择，不自动跨带。"
+            : GetProjectionKind() == CoordinateProjectionKind.Gdm2000Rso ? CoordinateProjectionService.GdmWarning
+            : GetProjectionKind() == CoordinateProjectionKind.Wgs84PeninsulaRso ? CoordinateProjectionService.CustomRsoWarning
             : CoordinateProjectionService.RsoWarning + " 经纬度输入/输出为WGS84。";
         UpdateCoordinateModeUi();
     }

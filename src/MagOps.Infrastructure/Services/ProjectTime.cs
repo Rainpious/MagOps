@@ -5,6 +5,18 @@ public static class ProjectTime
     public static TimeZoneInfo FromBasis(string? basis) => string.IsNullOrWhiteSpace(basis) ||
         basis == FieldMagDataService.BeijingProgressTimeZone ? Beijing : TimeZoneInfo.FindSystemTimeZoneById(basis);
     public static string ShortLabel(string? basis) => FromBasis(basis).Id is "Asia/Shanghai" or "China Standard Time" ? "北京时间" : Label(FromBasis(basis));
+    // A prepared slice groups observations in its own project timezone. If a project
+    // changes timezone, the slice must be rebuilt before saving progress.
+    internal static TimeZoneInfo ForAnalysis(FieldMagFolderAnalysis? prepared, TimeZoneInfo? projectTimeZone)
+    {
+        if (prepared is null) return projectTimeZone ?? Beijing;
+        var observed = TimeZoneInfo.FindSystemTimeZoneById(prepared.ProjectTimeZoneId);
+        if (projectTimeZone != null && !string.Equals(Basis(observed), Basis(projectTimeZone), StringComparison.OrdinalIgnoreCase)
+            && !observed.HasSameRules(projectTimeZone))
+            throw new InvalidOperationException("磁测数据的作业日时区与当前项目不一致，请按项目时区重新扫描后计算。");
+        return projectTimeZone ?? observed;
+    }
+
     public static TimeZoneInfo Beijing => TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai");
     public static DateTimeOffset Display(DateTimeOffset utc, TimeZoneInfo zone) => TimeZoneInfo.ConvertTime(utc, zone);
     public static DateTime Date(DateTimeOffset utc, TimeZoneInfo zone) => Display(utc, zone).Date;

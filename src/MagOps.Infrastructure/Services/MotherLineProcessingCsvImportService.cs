@@ -45,7 +45,9 @@ public static class MotherLineProcessingCsvImportService
         {
             var header = parser.ReadFields() ?? throw new InvalidDataException("处理CSV为空。");
             var columns = MagneticPreLevelProcessingService.ProcessingColumns;
-            Require(header.Length == columns.Count && header.Select(h => h.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == columns.Count,
+            bool mapExtra = header.Length == columns.Count + 1 &&
+                header.Any(h => h.Trim().Equals(OasisPassPlan.Column, StringComparison.OrdinalIgnoreCase));
+            Require((header.Length == columns.Count || mapExtra) && header.Select(h => h.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == header.Length,
                 "需要完整且无重复的MagOps处理CSV列；不将其他阶段文件自动解释为已改正成果");
             var mapping = columns.Select(c => Array.FindIndex(header, h => h.Trim().Equals(c, StringComparison.OrdinalIgnoreCase))).ToArray();
             Require(mapping.All(i => i >= 0), "CSV缺少处理列；需要LineName至dTgz的完整20列");

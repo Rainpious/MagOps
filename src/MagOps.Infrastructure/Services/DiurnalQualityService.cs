@@ -67,6 +67,7 @@ public static class DiurnalQualityService
         "DUPLICATE_BASE_TIME"=>"Base 时间键重复，未猜测插值（DUPLICATE_BASE_TIME）",
         "BASE_GAP_TOO_LARGE"=>"Base 间隔超过当前插值上限（BASE_GAP_TOO_LARGE）",
         "BASE_GAP_LARGE"=>"Base 插值间隔较大（BASE_GAP_LARGE）",
+        "BASE_SESSION_BOUNDARY"=>"两条基站记录分属不同会话，不跨断点插值（BASE_SESSION_BOUNDARY）",
         _=>flag
     }));
 }

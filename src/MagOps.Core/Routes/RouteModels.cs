@@ -177,6 +177,10 @@ public sealed class RoutePlanOptions
     public double KmzSpeedMps { get; set; } = 12.0;
 }
 
+// Snapshot attached to generated endpoints, independent of subsequent UI edits.
+public sealed record RouteMargins(double BufferM, double ExtensionM,
+    SurveyBoundaryPoint[] Original, SurveyBoundaryPoint[] Design, SurveyLineSegment[] Tails);
+
 public sealed class RoutePlanResult
 {
     public string AlgorithmVersion { get; init; } = RoutePlanner.AlgorithmVersion;
@@ -198,6 +202,7 @@ public sealed class RoutePlanResult
     public AccessPlanningData? AccessPlanning { get; set; }
     public List<RouteCheckLine> CheckLines { get; set; } = [];
     public RouteDesignBasis? DesignBasis { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RouteMargins? Margins { get; set; }
 
     /// <summary>Optional concise partition identity such as P01.</summary>
     public string PartitionCode { get; set; } = "";
@@ -216,6 +221,7 @@ public sealed class RouteProjectFile
     public AccessPlanningData? AccessPlanning { get; set; }
     public List<RouteCheckLine> CheckLines { get; set; } = [];
     public RouteDesignBasis? DesignBasis { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RouteMargins? Margins { get; set; }
     [JsonPropertyName("subdivision_workspace")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RouteSubdivisionWorkspace? SubdivisionWorkspace { get; set; }

@@ -365,6 +365,19 @@ internal sealed class FieldOperationsPreviewPanel : Panel
             }
         }
 
+        foreach(var line in analysis.IntervalLines)
+        {
+            var a=Screen(line.Task.Start);
+            var b=Screen(line.Task.End);
+            PointF At(double t)=>new((float)(a.X+(b.X-a.X)*t),(float)(a.Y+(b.Y-a.Y)*t));
+            using var prior=new Pen(UiTheme.Success,2*ui);
+            using var current=new Pen(UiTheme.Accent,2.3f*ui);
+            using var missing=new Pen(Color.DarkOrange,3*ui);
+            foreach(var part in line.Previous)e.Graphics.DrawLine(prior,At(part.Start),At(part.End));
+            foreach(var part in line.Today)e.Graphics.DrawLine(current,At(part.Start),At(part.End));
+            foreach(var gap in line.Gaps)e.Graphics.DrawLine(missing,At(gap.Start/line.Length),At(gap.End/line.Length));
+        }
+
         Dictionary<string, PlannedFieldSortie> byName =
             analysis.Route.Sorties.ToDictionary(
                 x => x.Name,
@@ -814,10 +827,12 @@ internal sealed class FieldOperationsPreviewPanel : Panel
             maxX,
             rowHeight,
             ui,
-            "所选日完成",
+            "所选日覆盖",
             UiTheme.Accent,
             dashed: false,
             lineWidth: 2.3f);
+        if(Analysis?.IntervalLines.Count>0)
+            x=DrawLineLegendItem(graphics,x,y,maxX,rowHeight,ui,"缺口",Color.DarkOrange,dashed:false,lineWidth:3f);
         x = DrawLineLegendItem(
             graphics,
             x,

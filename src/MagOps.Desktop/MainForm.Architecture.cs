@@ -144,8 +144,16 @@ public sealed partial class MainForm
     private string CurrentWorkareaId =>
         _projectWorkareaContext.Current.WorkareaId;
 
-    private bool ConfirmContextSwitch(string targetDescription)
+    // Only leaving this workarea destroys the embedded processing session. Ordinary page
+    // navigation and in-place checks must not ask users to discard their processing plans.
+    private bool ConfirmContextSwitch(string targetDescription, bool leavingWorkarea = false, bool closing = false)
     {
+        if ((leavingWorkarea || closing) && _processingWorkspace is { IsDisposed: false } workspace &&
+            !workspace.CanLeaveWorkarea(targetDescription, closing))
+        {
+            SetStatus($"已取消{targetDescription}。请返回「数据处理与成图」检查运行状态或保存方案。");
+            return false;
+        }
         if (!ResolveSiteDraft(targetDescription)) return false;
         IReadOnlyList<DirtyFeatureSnapshot> dirtyStates =
             _dirtyStateCoordinator.GetDirtyStates();

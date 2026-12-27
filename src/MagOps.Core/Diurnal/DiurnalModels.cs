@@ -17,7 +17,15 @@ public sealed record DiurnalBaseSample(
     DateTimeOffset TimestampUtc,
     double BaseMagNt,
     string SourceFile,
-    int SourceRow);
+    int SourceRow)
+{
+    public string SessionStableId { get; init; } = "";
+
+    // Legacy callers provide no identities at either endpoint. A known boundary must never be bridged.
+    public static bool CanInterpolate(string? first, string? second) =>
+        (string.IsNullOrEmpty(first) && string.IsNullOrEmpty(second)) ||
+        string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// DatumNt remains available for GEMLink/reference-total compatibility, but the

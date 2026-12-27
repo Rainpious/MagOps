@@ -81,12 +81,14 @@ public static class OasisMapImage
     private static void WriteOverlay(OasisMapProduct product, OasisMapLegend legend, Bitmap raster, CancellationToken token)
     {
         var (_, _, folder, name, unit, _, cm, _, title) = product;
+        var projection = product.ProjectionCheck?.Parameters ?? new ProjectionParameters(CentralMeridian: cm);
+        string crs = product.ProjectionCheck?.Label ?? $"高斯-克吕格 {cm:G}°";
         var transform = legend.Transform!;
         XNamespace k = "http://www.opengis.net/kml/2.2", gx = "http://www.google.com/kml/ext/2.2";
         string label = transform.OasisZone != null ? legend.Caption : $"{legend.Palette} · {legend.Caption}";
         string zoneName = Path.GetFileName(transform.ZoneFile);
         var document = new XElement(k + "Document", new XElement(k + "name", title + " (" + unit + ")"),
-            new XElement(k + "description", FormattableString.Invariant($"{product.AreaTitle} · {label} · {transform.Low:G7} 至 {transform.High:G7} {unit} · {zoneName} · SHA256 {transform.ZoneSha256}")));
+            new XElement(k + "description", FormattableString.Invariant($"{product.AreaTitle} · {crs} · {label} · {transform.Low:G7} 至 {transform.High:G7} {unit} · {zoneName} · SHA256 {transform.ZoneSha256}")));
         using var zip = ZipFile.Open(Path.Combine(folder, name + ".kmz"), ZipArchiveMode.Create);
         zip.CreateEntryFromFile(Path.Combine(product.GridDirectory, zoneName), zoneName);
         int tileSize = Math.Min(1024, 256 * product.Resolution.KmzMultiplier);
@@ -106,8 +108,8 @@ public static class OasisMapImage
                 }
                 string Corner(int col, int row)
                 {
-                    var ll = CoordinateService.GaussKrugerInverse(legend.Extent!.X(col / (double)raster.Width),
-                        legend.Extent.Y(1 - row / (double)raster.Height), cm);
+                    var ll = CoordinateProjectionService.Inverse(legend.Extent!.X(col / (double)raster.Width),
+                        legend.Extent.Y(1 - row / (double)raster.Height), projection);
                     return string.Create(CultureInfo.InvariantCulture, $"{ll.Longitude:F9},{ll.Latitude:F9}");
                 }
                 document.Add(new XElement(k + "GroundOverlay", new XElement(k + "name", name),

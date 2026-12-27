@@ -300,7 +300,7 @@ internal sealed partial class AutomaticSegmentationReviewDialog
                     value.Leg.RouteRole == "CONNECTOR" ? "连接段·需复核" : value.Leg.TransitEvidence.Count > 0 ? "疑似往返·需复核" : value.Pass is not null
                     ? value.Pass.MatchMethod == "ACTUAL_TRACK" ? value.Leg.ReviewReason.Contains("REVIEW") ? "实测段·需复核" :
                       value.AxisOnlyDirection ? "实测作业候选" : value.Pass.ExecutionDirection == "REVERSE" ? "反向实测候选" : "实测作业候选" :
-                      value.Pass.ExecutionDirection == "REVERSE" ? ReverseNeedsReview(value) ? "反向段·默认不纳入" : "反向参考线命中" : "正向命中"
+                      value.Pass.ExecutionDirection == "REVERSE" ? ReverseNeedsReview(value) ? accepted ? "反向命中" : "反向段·待核对" : "反向参考线命中" : "正向命中"
                     : value.Leg.LocalHitCandidates.Count > 0 ? "未命中·局部命中候选" : Convert.ToString(master.Cells[0].Value);
                 row.Cells["Category"].ToolTipText = Convert.ToString(row.Cells["Category"].Value);
                 row.Cells["Line"].Value = value.Pass is null ? value.Leg.FlightLegId : master.Cells[1].Value;

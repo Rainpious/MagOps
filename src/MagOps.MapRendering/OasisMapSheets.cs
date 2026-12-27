@@ -45,10 +45,11 @@ internal static class OasisMapSheets
         g.ScaleTransform(scale, scale);
         Text(g, product.AreaTitle, 100, 65, 32, maxWidth: w - 200);
         Text(g, legend.Title, 100, 120, 57, true, maxWidth: w - 200);
-        Text(g, $"格距 {product.Grid.Cell:G} m    ·    {legend.Caption}", 100, 220, 32);
+        Text(g, $"格距 {product.Grid.Cell:G} m    ·    {legend.Caption}", 100, 220, 32,
+            maxWidth: legend.ContourInterval.HasValue ? w - 200 : 0);
         Plot(g, product.Grid, legend.Extent!, raster, new RectangleF(210, 332, w - 395, h - 805), scaleBar: true);
         Bar(g, legend, new RectangleF(w * .22f, h - 305, w * .56f, 28), legend.Unit);
-        Footer(g, product, 100, h - 100, 29);
+        Footer(g, product, 100, h - 100, 29, w - 200);
         Save(sheet, product, legend.Name);
     }
 
@@ -73,7 +74,9 @@ internal static class OasisMapSheets
             var legend = panels[i];
             float x = 75 + i % cols * cw, y = 238 + i / cols * rh;
             Text(g, titles[i], x + 80, y, 38, true);
-            Text(g, legend.Method == "全量程" ? "" : legend.Caption, x + 80, y + 59, 24);
+            if (legend.ContourInterval is double step)
+                Text(g, $"等值距 {step:G6} {legend.Unit} · {legend.Method}", x + 80, y + 59, 24, maxWidth: cw - 100);
+            else Text(g, legend.Method == "全量程" ? "" : legend.Caption, x + 80, y + 59, 24);
             using var raster = new Bitmap(Path.Combine(product.GridDirectory, legend.Name + "_display.png"));
             Plot(g, product.Grid, legend.Extent!, raster, new RectangleF(x + 88, y + 112, cw - 145, rh - (independent ? 292 : 185)));
             if (independent)
@@ -84,7 +87,7 @@ internal static class OasisMapSheets
             Bar(g, panels[0], new RectangleF(225, 1338, 1250, 29), $"磁异常（nT） · {panels[0].Method}");
             Bar(g, panels[3], new RectangleF(1735, 1338, 805, 29), $"一阶垂导（nT/m） · {panels[3].Method}");
         }
-        Footer(g, product, 135, 1514, 27);
+        Footer(g, product, 135, 1514, 27, 2480);
         Save(sheet, product, product.Name[..^"_dz1".Length] + "_comparison");
     }
 
@@ -147,9 +150,13 @@ internal static class OasisMapSheets
 
     private static double Origin(double v) => Math.Floor(v / 1000) * 1000;
 
-    private static void Footer(Graphics g, OasisMapProduct p, float x, float y, float size)
+    private static void Footer(Graphics g, OasisMapProduct p, float x, float y, float size, float width)
     {
-        Text(g, $"格网北向上    ·    横轴东、纵轴北（m）    ·    原点 E {Origin(p.Grid.X):0}，N {Origin(p.Grid.Y):0} m    ·    中央子午线 {p.Meridian:G}°    ·    灰色为无数据", x, y, size);
+        string crs = p.ProjectionCheck is { RequiresConfirmation: true } projection ? projection.ShortLabel : $"中央子午线 {p.Meridian:G}°";
+        string note = $"格网北向上  ·  横轴东、纵轴北（m）  ·  原点 E {Origin(p.Grid.X):0}，N {Origin(p.Grid.Y):0} m  ·  {crs}  ·  灰色为无数据";
+        using var font = new Font("Microsoft YaHei UI", size, GraphicsUnit.Pixel);
+        float fit = Math.Min(1, width / g.MeasureString(note, font).Width);
+        Text(g, note, x, y, size * fit);
     }
 
     private static void Bar(Graphics g, OasisMapLegend legend, RectangleF rect, string label)

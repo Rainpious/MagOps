@@ -20,4 +20,7 @@
     <ProjectReference Include="..\MagOps.Application\MagOps.Application.csproj" />
     <ProjectReference Include="..\MagOps.Reporting\MagOps.Reporting.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Manuals/GSM-19T-V7.html" LogicalName="MagOps.Manuals.GSM-19T-V7.html" />
+  </ItemGroup>
 </Project>

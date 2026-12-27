@@ -134,7 +134,7 @@ public static class MotherLineProductionAssemblyService
                 int order = 0;
                 var runs = group.GroupBy(p => (p.Provenance[0].SnapshotId, p.Row.RecognizedPassId,
                         p.Row.Assignment.PartitionCode, p.Row.Assignment.SurveyTaskStableId,
-                        p.Row.Assignment.SessionIndex, p.Row.Assignment.LinePass))
+                        p.Row.Assignment.SessionIndex, p.Row.Assignment.LinePass, p.Row.Assignment.ValidInterval))
                     .Select(g =>
                     {
                         var points = g.OrderBy(p => p.Row.Sample.TimestampUtc)

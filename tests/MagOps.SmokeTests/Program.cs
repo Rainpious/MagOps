@@ -1,4 +1,4 @@
-using MagOps.Application;
+﻿using MagOps.Application;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
@@ -35,6 +35,7 @@ internal static partial class Program
             Path.Combine(Path.GetTempPath(), "magops-smoke-embedded-layout-" + Guid.NewGuid().ToString("N") + ".json"));
         var tests = new (string Name, Action Test)[]
         {
+            ("Oasis spatial passes preserve strict and masked boundaries", TestSpatialPass),
             ("Track-only segmentation, reference classification and production replay", TestTrackOnlySegmentation),
             ("Copernicus default, grid ownership and compressed terrain sampling", TestCopernicusDem),
             ("DMS hyphen format", TestDmsHyphen),
@@ -46,6 +47,7 @@ internal static partial class Program
             ("Coordinate axis semantics", TestCoordinateAxisOrder),
             ("Oasis automatic, full and locked map scales", TestOasisMapScales),
             ("Oasis native ITR, palette identity and ZON", TestOasisNativeTransform),
+            ("Oasis inclusive reduction threshold", TestOasisReductionThreshold),
             ("Oasis independent display resolutions", TestOasisDisplayResolution),
             ("Oasis line strip diagnostics and missing coverage protection", TestOasisCoverage),
             ("IGRF Oasis coefficient-file parse", TestIgrfOasisCoefficientFile),
@@ -516,6 +518,20 @@ internal static partial class Program
         Throws<OperationCanceledException>(() => grid.InspectGaps(input, 10, 0, 10, new CancellationToken(true)));
     }
 
+    private static void TestOasisReductionThreshold()
+    {
+        var options = new OasisMapOptions("omscore.exe", 100, 45, 2, 1, 50, 100, [20], "PNG");
+        double threshold = options.ReductionInclinationThreshold;
+        True(threshold == 30, "default reduction threshold");
+        foreach (double sign in new[] { -1d, 1d })
+        {
+            True(OasisMapOptions.UsesEquatorReduction(sign * 27.542119, threshold), "luo uses REDE");
+            True(OasisMapOptions.UsesEquatorReduction(sign * 30, threshold), "include 30 degrees");
+            True(!OasisMapOptions.UsesEquatorReduction(sign * 30.001, threshold), "use REDP beyond 30 degrees");
+            True(!OasisMapOptions.UsesEquatorReduction(sign * 27.542119, 20), "respect manual threshold");
+        }
+    }
+
     private static void TestOasisDisplayResolution()
     {
         var grid = new OasisMapGrid(806, 573, 537588, 2084184, 6, []);
@@ -548,6 +564,25 @@ internal static partial class Program
         Throws<InvalidDataException>(() => new OasisDisplayResolution(8, -1).Validate());
         Throws<InvalidDataException>(() => resolution.ValidateRasterSize(grid with { Width = 4000, Height = 3000 }));
     }
+
+    private static void TestSpatialPass() => WithTempRoot(root =>
+    {
+        string path = Path.Combine(root, "passes.csv");
+        int Count(bool spatial, bool masked = false, string task = "T")
+        {
+            string header = "LineName,LinePass,LineTaskId,Longitude,Latitude,X,Y,Tof,Inc,Dec,dTgz";
+            string Row(string name, int pass, string id, int segment) =>
+                $"{name},{pass},{id},89.788681,47.2405396,484000.199,5234010.226,59043.824,68.46548,2.382029,1" +
+                (spatial ? $",1,{segment}" : "");
+            File.WriteAllLines(path, [header + (spatial ? ",MagOpsOasisPass,MagOpsSurveySegment" : ""),
+                Row("L1",1,"T",1), Row("L1",2,task,masked ? 2 : 1), Row("L2",3,"S",3)]);
+            return OasisSurveyInput.Read(path).Lines.Count;
+        }
+        Equal(3, Count(false));
+        Equal(2, Count(true));
+        Equal(3, Count(true, masked: true));
+        Equal(3, Count(true, task: "Other"));
+    });
 
     private static void TestOasisNativeTransform() => WithTempRoot(root =>
     {
@@ -755,8 +790,14 @@ internal static partial class Program
             WorkareaRecord registered = ws.RegisterWorkarea(root, "B区");
             Equal("10_工区/B区", registered.Path);
             True(Directory.Exists(Path.Combine(root, "10_工区", "B区")), "RegisterWorkarea must create the base workarea directory");
+            ws.SaveOasisProjection(root, areas[0].Path, OasisProjectionMode.Wgs84PeninsulaRso);
             var syncedAreas = ws.SyncWorkareas(root);
             True(syncedAreas.Any(x => x.DisplayName == "B区"), "registered lazy workarea lost during sync");
+            Equal(OasisProjectionMode.Wgs84PeninsulaRso, ws.ReadOasisProjection(root, areas[0].Path));
+            Equal(OasisProjectionMode.Auto, ws.ReadOasisProjection(root, registered.Path));
+            ws.SaveOasisProjection(root, areas[0].Path, OasisProjectionMode.Auto);
+            ws.SyncWorkareas(root);
+            Equal(OasisProjectionMode.Auto, ws.ReadOasisProjection(root, areas[0].Path));
 
             var task = ws.AddTask(root, "检查控制点", "A区", "Tester", "2026-09-05", "P0", "golden");
             True(task.TaskId.StartsWith("TASK-"), "task id");
@@ -3812,7 +3853,7 @@ internal static partial class Program
             string dailyPreview =
                 FieldworkDocumentExportService.BuildDailyProgressPreview(day2);
             True(dailyPreview.Contains("当天简报"), "daily report preview mode missing");
-            True(dailyPreview.Contains("项目总完成率 50%"), "daily preview total percentage missing");
+            True(dailyPreview.Contains("项目总完成率 50.00%"), "daily preview total percentage missing");
 
             string projectPreview =
                 FieldworkDocumentExportService.BuildProjectProgressPreview([day1, day2]);
@@ -3830,7 +3871,7 @@ internal static partial class Program
             string kmPreview =
                 FieldworkDocumentExportService.BuildDailyProgressPreview(day2);
             True(
-                kmPreview.Contains("当日完成测线 8.50 km"),
+                kmPreview.Contains("当日新增覆盖 8.50 km"),
                 "leadership preview should report completed survey-line kilometers");
             True(
                 kmPreview.Contains("累计完成 50.00 km / 100.00 km"),
@@ -3855,7 +3896,7 @@ internal static partial class Program
                 changedTargetPreview.Contains("2026-09-09  当日 3 架次；当天工作百分比 50%"),
                 "changed daily target did not refresh first historical work percentage");
             True(
-                changedTargetPreview.Contains("2026-09-10  当日 2 架次；当日完成测线 8.50 km；当天工作百分比 14.2%"),
+                changedTargetPreview.Contains("2026-09-10  当日 2 架次；当日新增覆盖 8.50 km；当天工作百分比 14.2%"),
                 "changed daily target did not refresh second historical work percentage");
             True(
                 !changedTargetPreview.Contains("计划完成率"),
@@ -3870,10 +3911,10 @@ internal static partial class Program
             string changedTargetText =
                 File.ReadAllText(changedTargetPath);
             True(
-                changedTargetText.Contains("| 2026-09-09 | 0.00 km | 50% | 0.00 km | 30% | 3 | 3 |"),
+                changedTargetText.Contains("| 2026-09-09 | 0.00 km | 50% | 0.00 km | 30.00% | 3 | 3 |"),
                 "exported project report did not refresh first historical work percentage");
             True(
-                changedTargetText.Contains("| 2026-09-10 | 8.50 km | 14.2% | 50.00 km | 50% | 2 | 5 |"),
+                changedTargetText.Contains("| 2026-09-10 | 8.50 km | 14.2% | 50.00 km | 50.00% | 2 | 5 |"),
                 "exported project report did not refresh second historical work percentage");
             True(
                 !changedTargetText.Contains("当日计划完成率"),

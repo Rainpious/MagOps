@@ -4,7 +4,7 @@ namespace MagOps.Infrastructure.Services;
 
 public static partial class OasisMapJob
 {
-    private sealed record GridTrial(int cellM, double? RequestedRadiusM, double? BlankingRadiusM,
+    internal sealed record GridTrial(int cellM, double? RequestedRadiusM, double? BlankingRadiusM,
         string Directory, double StripLimitM, double LongestGapM, int ComparedSections,
         OasisGapLocation? LongestStrip, double CentralGapM, int ProtectedSamples,
         OasisCoverageCheck? FilledSample, bool Accepted);
@@ -23,12 +23,32 @@ public static partial class OasisMapJob
         return null;
     }
 
+    private static string RangeGridScript(string open,int cell,double? radius) =>
+        open + Setting("RANGRID.CHAN", "dT") + Setting("RANGRID.GRID", "dt.grd")
+        + Setting("RANGRID.CS", F(cell))
+        + (radius.HasValue ? Setting("RANGRID.BKD", F(radius.Value)) : "")
+        + "GX rangrid.gx\n" + ExportGrid("dt");
+
+    internal static OasisMapGrid HoldoutGrid(string dir,OasisSurveyInput training,OasisMapOptions o,GridTrial selected,CancellationToken token)
+    {
+        Directory.CreateDirectory(dir);
+        Prepare(dir,training with { IsLevelled = true },o,token);
+        Template(dir, ["X", "Y", "dT"]);
+        double? radius = selected.BlankingRadiusM ?? selected.RequestedRadiusM;
+        Execute(o.Executable,dir,"holdout",RangeGridScript(OpenSurvey,selected.cellM,radius),token,
+            "survey.gdb","dt.grd","dt.xyz");
+        if (radius.HasValue && ReadRadius(dir) is { } actual && Math.Abs(actual-radius.Value) > 1e-5)
+            throw new InvalidDataException("留出核验网格的实际空白半径发生变化。");
+        return OasisGridValues.Read(Path.Combine(dir,"dt.grd"),token);
+    }
+
     private static (string Directory, OasisMapGrid Grid, int Cell) SelectGrid(string work, string fieldFile,
         OasisSurveyInput survey, OasisMapOptions o, List<GridTrial> attempts, IProgress<string>? progress, CancellationToken token)
     {
         double xmin = survey.Lines.Min(l => l.Points.Min(p => p.X)), xmax = survey.Lines.Max(l => l.Points.Max(p => p.X));
         double ymin = survey.Lines.Min(l => l.Points.Min(p => p.Y)), ymax = survey.Lines.Max(l => l.Points.Max(p => p.Y));
         var protectedPoints = new List<OasisCoverageCheck>();
+        var evidence = new GridTrialEvidence();
         foreach (int cell in Enumerable.Range(0, (o.LastCell - o.FirstCell) / o.CellStep + 1).Select(i => o.FirstCell + i * o.CellStep))
         {
             if ((Math.Ceiling((xmax - xmin) / cell) + 3) * (Math.Ceiling((ymax - ymin) / cell) + 3) > 12000000)
@@ -54,10 +74,7 @@ public static partial class OasisMapJob
                     Template(dir, ["X", "Y", "dT"]);
                 }
                 string open = first ? OpenSurvey : $"CURRENT Database,\"..\\cell_{o.FirstCell}\\survey.gdb\"\n";
-                string script = open + Setting("RANGRID.CHAN", "dT") + Setting("RANGRID.GRID", "dt.grd")
-                    + Setting("RANGRID.CS", F(cell))
-                    + (radius.HasValue ? Setting("RANGRID.BKD", F(radius.Value)) : "")
-                    + "GX rangrid.gx\n" + ExportGrid("dt");
+                string script = RangeGridScript(open,cell,radius);
                 string[] expected = first ? ["survey.gdb", "dt.grd", "dt.xyz"] : ["dt.grd", "dt.xyz"];
                 Execute(o.Executable, dir, "grid", script, token, expected);
                 actual = ReadRadius(dir);
@@ -68,6 +85,7 @@ public static partial class OasisMapJob
                 attempts.Add(new(cell, radius, actual, folder, o.StripLength, r.LongestGapM, r.ComparedSections,
                     r.LongestStrip, r.CentralGapM, r.ProtectedSamples, r.FilledSample, accepted));
                 WriteJson(work, "grid-trials.json", attempts);
+                evidence.Save(work,dir,grid,attempts[^1],protectedPoints,token);
                 if (accepted) return (dir, grid, cell);
 
                 // Keep the original GDB, per-trial settings and log for reproduction.

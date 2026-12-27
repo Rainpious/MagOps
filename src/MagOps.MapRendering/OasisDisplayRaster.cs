@@ -27,6 +27,8 @@ internal static class OasisDisplayRaster
                     PaintGrid(product.Grid, size, target, transform, colours, token);
             }
             finally { output.UnlockBits(target); }
+            if (legend.ContourInterval is double interval)
+                OasisContours.Draw(output, product.Grid, legend.Extent!, interval, token);
             return output;
         }
         catch { output.Dispose(); throw; }

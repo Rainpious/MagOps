@@ -137,7 +137,7 @@ public static class FieldworkDocumentExportService
             row.PlannedSurveyLineKm > 0d)
         {
             sb.AppendLine(
-                $"当日完成测线 {Km(row.TodayCompletedSurveyLineKm)}｜" +
+                $"当日新增覆盖 {Km(row.TodayCompletedSurveyLineKm)}｜" +
                 $"当天工作百分比 {WorkPercent(dayWorkPercent)}｜" +
                 $"累计完成 {Km(row.CompletedSurveyLineKm)} / {Km(row.PlannedSurveyLineKm)}｜" +
                 $"测线里程完成率 {Percent(row.TotalCompletionPercent)}");
@@ -171,7 +171,7 @@ public static class FieldworkDocumentExportService
     {
         List<FieldDailyProgressRecord> rows = ProjectProgressRows(sourceRows, timeZoneBasis);
         if (rows.Count == 0)
-            throw new InvalidOperationException("没有可用于项目总进度简报的北京时间进度记录。");
+            throw new InvalidOperationException($"没有可用于项目总进度简报的{ProjectTime.ShortLabel(timeZoneBasis)}进度记录。");
 
         FieldDailyProgressRecord latest = rows[^1];
         var sb = new StringBuilder();
@@ -180,7 +180,7 @@ public static class FieldworkDocumentExportService
             latest.PlannedSurveyLineKm > 0d)
         {
             sb.AppendLine(
-                $"累计完成测线 {Km(latest.CompletedSurveyLineKm)} / {Km(latest.PlannedSurveyLineKm)}｜" +
+                $"累计覆盖 {Km(latest.CompletedSurveyLineKm)} / {Km(latest.PlannedSurveyLineKm)}｜" +
                 $"测线里程完成率 {Percent(latest.TotalCompletionPercent)}｜剩余 {Km(latest.RemainingSurveyLineKm)}");
             sb.AppendLine(
                 $"累计完成架次 {latest.CompletedSorties.Count}/{latest.PlannedSortieCount}｜剩余架次 {latest.RemainingSorties.Count}");
@@ -206,7 +206,7 @@ public static class FieldworkDocumentExportService
             {
                 sb.AppendLine(
                     $"{row.Date}  当日 {row.TodayCompletedSorties.Count} 架次；" +
-                    $"当日完成测线 {Km(row.TodayCompletedSurveyLineKm)}；" +
+                    $"当日新增覆盖 {Km(row.TodayCompletedSurveyLineKm)}；" +
                     $"当天工作百分比 {WorkPercent(DayWorkPercent(row, expectedDailySorties))}；" +
                     $"累计 {Km(row.CompletedSurveyLineKm)} / {Km(row.PlannedSurveyLineKm)}；" +
                     $"里程完成率 {Percent(row.TotalCompletionPercent)}" +
@@ -241,8 +241,8 @@ public static class FieldworkDocumentExportService
             row.PlannedSurveyLineKm > 0d)
         {
             sb.AppendLine($"- **计划测线里程**：{Km(row.PlannedSurveyLineKm)}");
-            sb.AppendLine($"- **当日完成测线**：{Km(row.TodayCompletedSurveyLineKm)}");
-            sb.AppendLine($"- **累计完成测线**：{Km(row.CompletedSurveyLineKm)}");
+            sb.AppendLine($"- **当日新增覆盖**：{Km(row.TodayCompletedSurveyLineKm)}");
+            sb.AppendLine($"- **累计覆盖**：{Km(row.CompletedSurveyLineKm)}");
             sb.AppendLine($"- **剩余测线里程**：{Km(row.RemainingSurveyLineKm)}");
             sb.AppendLine($"- **测线里程完成率**：{Percent(row.TotalCompletionPercent)}");
             sb.AppendLine($"- **当日完成架次**：{row.TodayCompletedSorties.Count}");
@@ -282,7 +282,7 @@ public static class FieldworkDocumentExportService
         List<FieldDailyProgressRecord> rows =
             ProjectProgressRows(sourceRows, timeZoneBasis);
         if (rows.Count == 0)
-            throw new InvalidOperationException("没有可用于项目总进度简报的北京时间进度记录。");
+            throw new InvalidOperationException($"没有可用于项目总进度简报的{ProjectTime.ShortLabel(timeZoneBasis)}进度记录。");
 
         FieldDailyProgressRecord latest = rows[^1];
         var sb = ProjectProgressHeader(
@@ -294,7 +294,7 @@ public static class FieldworkDocumentExportService
             latest.PlannedSurveyLineKm > 0d)
         {
             sb.AppendLine($"- **计划测线里程**：{Km(latest.PlannedSurveyLineKm)}");
-            sb.AppendLine($"- **累计完成测线**：{Km(latest.CompletedSurveyLineKm)}");
+            sb.AppendLine($"- **累计覆盖**：{Km(latest.CompletedSurveyLineKm)}");
             sb.AppendLine($"- **剩余测线里程**：{Km(latest.RemainingSurveyLineKm)}");
             sb.AppendLine($"- **测线里程完成率**：{Percent(latest.TotalCompletionPercent)}");
             sb.AppendLine($"- **累计完成架次**：{latest.CompletedSorties.Count}");
@@ -316,7 +316,7 @@ public static class FieldworkDocumentExportService
         if (latest.SurveyLineMatchingAvailable &&
             latest.PlannedSurveyLineKm > 0d)
         {
-            sb.AppendLine($"| {ProjectTime.ShortLabel(latest.ProgressTimeZone)}日期 | 当日完成测线 | 当天工作百分比 | 累计完成测线 | 测线里程完成率 | 当日完成架次 | 累计完成架次 | 进度概述 |");
+            sb.AppendLine($"| {ProjectTime.ShortLabel(latest.ProgressTimeZone)}日期 | 当日新增覆盖 | 当天工作百分比 | 累计覆盖 | 测线里程完成率 | 当日完成架次 | 累计完成架次 | 进度概述 |");
             sb.AppendLine("|---|---:|---:|---:|---:|---:|---:|---|");
             foreach (FieldDailyProgressRecord row in rows)
             {
@@ -423,7 +423,7 @@ public static class FieldworkDocumentExportService
         return sb;
     }
 
-    private static double DayWorkPercent(
+    internal static double DayWorkPercent(
         FieldDailyProgressRecord row,
         int? expectedDailySorties)
     {
@@ -471,7 +471,7 @@ public static class FieldworkDocumentExportService
             : $"；DJI {row.DjiFlightCount} 次 / {Km(row.DjiFlightDistanceKm)} / 磁测对应 {row.DjiMagMatchedFlightCount}";
 
     private static string Percent(double value) =>
-        $"{Math.Clamp(value, 0d, 100d):0.#}%";
+        $"{Math.Clamp(value, 0d, 100d):0.00}%";
 
     private static string WorkPercent(double value) =>
         $"{Math.Max(0d, value):0.#}%";

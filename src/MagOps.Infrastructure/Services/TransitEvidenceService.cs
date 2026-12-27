@@ -5,7 +5,7 @@ namespace MagOps.Infrastructure.Services;
 /// <summary>Review hints only: no point deletion, reassignment or boundary changes.</summary>
 public static class TransitEvidenceService
 {
-    public const string Version = "stationary-vertical-ground-context-4-motion-purpose-separation";
+    public const string Version = "stationary-vertical-ground-context-5-design-pair";
     public static object RuleSnapshot => new { Version,
         StationarySeconds = "TerminalStationarySeconds (default 5)", StationaryRadiusM = "TerminalStationaryRadiusM (default 2)",
         StationaryDefinition = "all raw points within a fixed radius; same source; adjacent elapsed time 0..1s",
@@ -15,7 +15,7 @@ public static class TransitEvidenceService
         Authority = "motion/context/hints only; no sample removal or automatic inclusion" };
     private sealed record Episode(string Source, DateTimeOffset Start, DateTimeOffset End, GeoCoordinate Position, double Height, double Radius);
     public static SurveyExecutionResult Annotate(SurveyExecutionResult execution, IReadOnlyList<UavMagCanonicalSample> samples,
-        TrackSegmentationInput? input, WorkareaSpatialRange? range)
+        TrackSegmentationInput? input, WorkareaSpatialRange? range, IReadOnlySet<string>? designIds=null)
     {
         var observations = TrackMotionService.Measure(samples.Where(p => p.Longitude.HasValue && p.Latitude.HasValue)
             .Select(p => new SurveyTrackPoint(p.TimestampUtc, new(p.Longitude!.Value, p.Latitude!.Value), p.SourceFile, p.SourceRecord) { AltitudeM = p.AltitudeM }));
@@ -138,6 +138,18 @@ public static class TransitEvidenceService
                     if (input?.Enabled == true) context.Add(text + "；范围来源待核实，不作为往返身份依据");
                     else evidence.Add(text);
                 }
+            }
+            // A local climb next to an endpoint does not make a complete, independently
+            // planned traverse a transit leg. Keep user, area and takeoff evidence intact.
+            if (passByLeg.TryGetValue(leg.FlightLegId,out var planned) &&
+                designIds?.Contains(planned.SurveyTaskStableId)==true &&
+                planned.MatchMethod=="ENDPOINT_PAIR" && planned.PlannedCoverage>=.95 &&
+                planned.AlongTrackMonotonicity>=.95 && planned.P95CrossTrackM<=5 &&
+                planned.HeadingErrorDeg<=5 && !stationary)
+            {
+                var near=evidence.Where(e=>e.StartsWith("端点附近水平移动",StringComparison.Ordinal)).ToArray();
+                context.AddRange(near.Select(e=>e+"；设计线两端及主体完整命中，保留升降提示"));
+                evidence.RemoveAll(e=>near.Contains(e));
             }
             // Independent whole-line evidence outranks takeoff proximity.
             // An ACTUAL_TRACK self-fit 100% is deliberately insufficient.

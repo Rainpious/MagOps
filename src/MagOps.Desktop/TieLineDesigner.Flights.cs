@@ -1,4 +1,5 @@
 using MagOps.Core.Routes;
+using MagOps.Infrastructure.Services;
 
 namespace MagOps.Desktop;
 
@@ -82,26 +83,45 @@ internal sealed partial class TieLineDesigner
         var pair = list.SelectedIndex >= 0 ? context.PairMembers(lines, lines[list.SelectedIndex]) : [];
         var lead = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
         var direction = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+        var order = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, AccessibleName = "本组执行顺序" };
+        direction.AccessibleName = "开口方向";
         bool pairingEdited = false;
+        string?[] orderKeys = [null, "east", "west", "custom"];
+        string[]? custom = null;
+        HashSet<string> flips = [];
         if (pair.Length == 2)
         {
             var stored = pair[0].Design!.Layout!;
             foreach (var l in pair) lead.Items.Add(l.Name);
             lead.SelectedIndex = stored.FirstMotherId == pair[1].Id ? 1 : 0;
+            var axis = pair[0].Design!;
+            bool ns = Math.Abs(axis.Departure.End.Y - axis.Approach.Start.Y) >= Math.Abs(axis.Departure.End.X - axis.Approach.Start.X);
+            if (ns) orderKeys = [null, "north", "south", "custom"];
+            order.Items.AddRange(["原分段顺序", ns ? "由北向南" : "由东向西", ns ? "由南向北" : "由西向东", "自定义"]);
+            order.SelectedIndex = Math.Max(0, Array.IndexOf(orderKeys, stored.ExecutionOrder));
+            custom = stored.CustomOrder;
+            flips = new(stored.FlippedTasks ?? []);
             void SetDirections()
             {
-                var line = pair[lead.SelectedIndex];
-                var a = line.Design!.Approach.Start; var b = line.Design.Departure.End;
-                bool ns = Math.Abs(b.Y-a.Y) >= Math.Abs(b.X-a.X);
+                var line = pair[lead.SelectedIndex].Design!;
+                var a = line.Approach.Start; var b = line.Departure.End;
                 bool increasing = ns ? b.Y >= a.Y : b.X >= a.X;
-                string forward = ns ? (increasing ? "北" : "南") : (increasing ? "东" : "西");
-                string reverse = ns ? (increasing ? "南" : "北") : (increasing ? "西" : "东");
-                direction.Items.Clear(); direction.Items.AddRange(["自动", forward + "端直连", reverse + "端直连"]);
+                string end = ns ? (increasing ? "北" : "南") : (increasing ? "东" : "西");
+                string start = ns ? (increasing ? "南" : "北") : (increasing ? "西" : "东");
+                direction.Items.Clear();
+                direction.Items.AddRange(["自动（各段同向）", start + "侧起降", end + "侧起降", "切点优先（旧）"]);
             }
             SetDirections();
-            direction.SelectedIndex = stored.FirstLegReverse switch { true => 2, false => 1, null => 0 };
-            Input("本组先飞", lead); Input("连接端", direction);
-            lead.SelectedIndexChanged += (_, _) => { SetDirections(); direction.SelectedIndex = 0; };
+            direction.SelectedIndex = stored.FirstLegReverse switch { true => 2, false => 1, null => stored.KeepDirection ? 0 : 3 };
+            Input("本组先飞", lead); Input("开口方向", direction); Input("执行顺序", order);
+            lead.SelectedIndexChanged += (_, _) =>
+            {
+                var choice = direction.Text;
+                SetDirections();
+                direction.SelectedIndex = Math.Max(0, direction.Items.IndexOf(choice));
+                order.SelectedIndex = 0;
+                custom = null;
+            };
         }
         var speed = Number(.01m, 1000, (decimal)budget.SpeedMps);
         var minutes = Number(0, 10000, (decimal)budget.AvailableMinutes);
@@ -118,6 +138,9 @@ internal sealed partial class TieLineDesigner
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells
         };
         foreach (string col in new[] { "架次", "母线 / 执行段", "飞行方向", "含预留航程 m", "上限 m", "估算 min", "配对状态", "建议起降点", "接入 m", "线间连接 m", "直返回程 m" }) table.Columns.Add(col, col);
+        table.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        table.MultiSelect = false;
+        foreach (DataGridViewColumn col in table.Columns) col.SortMode = DataGridViewColumnSortMode.NotSortable;
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var calculate = new Button { Text = "计算预览", AutoSize = true };
         var accept = new Button { Text = "应用编排", AutoSize = true };
@@ -149,20 +172,32 @@ internal sealed partial class TieLineDesigner
                         int ix = next.FindIndex(item => item.Id == l.Id);
                         var old = next[ix]; var design = old.Design!;
                         next[ix] = old with { Design = design with { Layout = design.Layout! with
-                        { FirstMotherId = pair[lead.SelectedIndex].Id, FirstLegReverse = direction.SelectedIndex switch { 1 => false, 2 => true, _ => null } } } };
+                        {
+                            FirstMotherId = pair[lead.SelectedIndex].Id,
+                            FirstLegReverse = direction.SelectedIndex switch { 1 => false, 2 => true, _ => null },
+                            KeepDirection = direction.SelectedIndex != 3,
+                            ExecutionOrder = orderKeys[order.SelectedIndex],
+                            CustomOrder = order.SelectedIndex == 3 ? custom : null,
+                            FlippedTasks = flips.Count == 0 ? null : flips.ToArray()
+                        } } };
                     }
                 }
                 var flights = TieFlightPlanner.Build(next, context.Version, context.MaxSortieM, context.Bearing);
                 var coverage = TieLineDesign.Coverage(context.Mains, next, context.Version);
                 foreach (var flight in flights)
                 {
-                    table.Rows.Add(flight.Name, string.Join("、", flight.Legs.Select(l => l.Pieces == 1 ? l.MotherName : $"{l.MotherName}.S{l.Sequence}/{l.Pieces}")),
-                        string.Join(" / ", flight.Legs.Select(l => l.FromFraction < l.ToFraction ? "正向" : "反向")),
+                    int row = table.Rows.Add(flight.Name, string.Join("、", flight.Legs.Select(l => l.Pieces == 1 ? l.MotherName : $"{l.MotherName}.S{l.Sequence}/{l.Pieces}")),
+                        string.Join(" / ", flight.Legs.Select(l => "向" + TieLineWorkspace.FlightDirection(l.Start, l.End))),
                         flight.TotalM.ToString("F1"), flight.LimitM.ToString("F1"), flight.Minutes.ToString("F1"),
-                        flight.Pairing, flight.LaunchBasis, flight.OutboundM.ToString("F1"), flight.ConnectionM.ToString("F1"), flight.ReturnM.ToString("F1"));
+                        flight.Pairing, TieLineWorkspace.FlightDirection(flight.Legs[0].End, flight.Legs[0].Start) + "侧 · " + flight.LaunchBasis,
+                        flight.OutboundM.ToString("F1"), flight.ConnectionM.ToString("F1"), flight.ReturnM.ToString("F1"));
+                    if (pair.Any(m => m.Id == flight.Legs[0].MotherId)) table.Rows[row].Tag = flight.Legs[0].SegmentId;
                 }
                 summary.Text = $"工程上限 {context.MaxSortieM / 1000:0.###} km · {flights.Count} 架次 · 主测线交会不足 {coverage.Values.Count(v => v < 2)}/{coverage.Count} 条" +
-                    " · 含起降接入和返航";
+                    " · 含起降接入和返航" + (pair.Length != 2 ? " · 先选中一组成对切割线可调整开口与顺序" :
+                    flips.Count > 0 ? " · 已单独反转部分架次，请核对拼接方向" : " · 选中本组行可调整顺序或单独反转开口");
+                var firstRow = table.Rows.Cast<DataGridViewRow>().FirstOrDefault(row => row.Tag != null);
+                if (firstRow != null) table.CurrentCell = firstRow.Cells[0];
                 candidate = next; accept.Enabled = budgetEdited || pairingEdited;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException)
@@ -177,12 +212,60 @@ internal sealed partial class TieLineDesigner
                 InvalidateResult();
             };
         }
-        direction.SelectedIndexChanged += (_, _) =>
+        void PreviewPair()
         {
             pairingEdited = true;
             SetDetailsChanged(true);
-            InvalidateResult();
+            Calculate();
+        }
+        direction.SelectedIndexChanged += (_, _) =>
+        {
+            if (direction.SelectedIndex < 0) return;
+            flips.Clear();
+            PreviewPair();
         };
+        order.SelectedIndexChanged += (_, _) =>
+        {
+            if (order.SelectedIndex == 3 && custom == null && table.Rows.Count > 0)
+                custom = table.Rows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<string>().ToArray();
+            PreviewPair();
+        };
+        if (pair.Length == 2)
+        {
+            void ChangeTask(int delta)
+            {
+                if (table.CurrentRow?.Tag is not string key)
+                {
+                    summary.Text = "请先计算预览并选中本组架次。";
+                    return;
+                }
+                var keys = table.Rows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<string>().ToArray();
+                int i = Array.IndexOf(keys, key);
+                if (delta == 0)
+                {
+                    if (direction.SelectedIndex == 3) { summary.Text = "请先选择同向或指定起降侧。"; return; }
+                    if (!flips.Add(key)) flips.Remove(key);
+                }
+                else
+                {
+                    int j = i + delta;
+                    if (j < 0 || j >= keys.Length) return;
+                    (keys[i], keys[j]) = (keys[j], keys[i]);
+                    custom = keys;
+                    if (order.SelectedIndex != 3) order.SelectedIndex = 3;
+                    else PreviewPair();
+                }
+                if (delta == 0) PreviewPair();
+                foreach (DataGridViewRow row in table.Rows)
+                    if (Equals(row.Tag, key)) table.CurrentCell = row.Cells[0];
+            }
+            foreach (var (caption, delta) in new[] { ("上移", -1), ("下移", 1), ("反转选中开口", 0) })
+            {
+                var button = new Button { Text = caption, AutoSize = true };
+                button.Click += (_, _) => ChangeTask(delta);
+                actions.Controls.Add(button);
+            }
+        }
         calculate.Click += (_, _) => Calculate();
         accept.Click += (_, _) =>
         {

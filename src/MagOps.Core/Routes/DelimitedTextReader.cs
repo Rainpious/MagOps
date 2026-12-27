@@ -92,7 +92,12 @@ public static class DelimitedTextReader
         return points;
     }
 
-    public static (List<string[]> Rows, Encoding Encoding, char Delimiter) ReadRows(string path)
+    public static string[] ReadHeader(string path) => ReadRows(path, true).Rows[0];
+
+    public static (List<string[]> Rows, Encoding Encoding, char Delimiter) ReadRows(string path) =>
+        ReadRows(path, false);
+
+    private static (List<string[]> Rows, Encoding Encoding, char Delimiter) ReadRows(string path, bool headerOnly)
     {
         byte[] bytes = File.ReadAllBytes(path);
         Encoding encoding = DetectEncoding(bytes);
@@ -114,6 +119,7 @@ public static class DelimitedTextReader
         List<string[]> rows = ParseDelimited(text, delimiter)
             .Select(row => row.Select(v => v.Trim()).ToArray())
             .Where(row => row.Any(v => v.Length > 0))
+            .Take(headerOnly ? 1 : int.MaxValue)
             .ToList();
 
         if (rows.Count == 0)

@@ -48,8 +48,18 @@ internal sealed partial class RoutePreviewPanel : Panel
         Invalidate();
     }
 
+    private (double X, double Y)[] _expandedOutline = [];
+
     private void UpdatePhysicalBoundary()
     {
+        _expandedOutline = [];
+        if (Plan?.Margins is { } margins)
+        {
+            _physicalBoundary = [[margins.Original.Select(p => (p.X, p.Y)).ToArray()]];
+            if (margins.BufferM > 0)
+                _expandedOutline = margins.Design.Select(p => (p.X, p.Y)).ToArray();
+            return;
+        }
         _physicalBoundary = Plan is null ? [] : _boundary.Select(polygon =>
             (IReadOnlyList<IReadOnlyList<(double, double)>>)polygon.Select(ring =>
                 (IReadOnlyList<(double, double)>)ring.Select(AccessPhysical).ToArray()).ToArray()).ToArray();
@@ -194,6 +204,12 @@ internal sealed partial class RoutePreviewPanel : Panel
         if (SelectedSortieIndex >= 0 && SelectedSortieIndex < Plan.Sorties.Count)
             DrawSortie(e.Graphics, screen, SelectedSortieIndex, accessRows);
 
+        if (_expandedOutline.Length >= 3)
+        {
+            using var expanded = MapPen(MapInk.ExpandedBoundary, UiScale);
+            e.Graphics.DrawPolygon(expanded, _expandedOutline.Select(screen).ToArray());
+            _usedLayers.Add(MapInk.ExpandedBoundary);
+        }
         if ((SiteDraft ?? Plan.AccessPlanning) is { } access)
         {
             using var roadPen = new Pen(Color.FromArgb(140, Color.SlateGray), 1.5f);
@@ -493,6 +509,7 @@ internal sealed partial class RoutePreviewPanel : Panel
     private List<(double X, double Y)> AllPhysicalPoints()
     {
         var all = Plan!.Inference.Endpoints.Select(ToPhysical).ToList();
+        all.AddRange(_expandedOutline);
         all.AddRange(_physicalBoundary.SelectMany(polygon => polygon).SelectMany(ring => ring));
         if (LaunchSitePlanning.Enabled && Plan.Options.TakeoffX.HasValue && Plan.Options.TakeoffY.HasValue) all.Add(ToPhysical(Plan.Options.TakeoffX.Value, Plan.Options.TakeoffY.Value, null));
         if (Plan.AccessPlanning is { } a)

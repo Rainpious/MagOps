@@ -240,7 +240,9 @@ public sealed class TieLineWorkspace
                 var layout = new TieLayout(pairId, k + 1, 2, interval)
                 {
                     CenteredBatchId = centeredBatch, LateralShiftM = shift,
-                    FirstMotherId = old?.Layout?.FirstMotherId, FirstLegReverse = old?.Layout?.FirstLegReverse
+                    FirstMotherId = old?.Layout?.FirstMotherId, FirstLegReverse = old?.Layout?.FirstLegReverse,
+                    KeepDirection = old?.Layout?.KeepDirection ?? true,
+                    ExecutionOrder = old?.Layout?.ExecutionOrder == "custom" ? null : old?.Layout?.ExecutionOrder
                 };
                 added[n + k] = line with { Design = line.Design! with
                 {

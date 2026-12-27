@@ -155,27 +155,29 @@ public sealed partial class MainForm
     private string ExportTieFlightKml(TieLineWorkspace context, IReadOnlyList<TieSortie> flights)
     {
         var plan = context.CreateWorkPlan(flights);
-        bool elevated = _routeWorkspace.GetUseTerrain();
-        double height = elevated ? ParseRouteNumber(_routeWorkspace.GetAglText(), "目标 AGL") : 0;
-        string? terrain = elevated ? RequireTerrainForPlans([plan]) : null;
+        // A flight KML is always the elevated DJI template, even when 2D main-line exports are selected.
+        double height = ParseRoutePositive(_routeWorkspace.GetAglText(), "切割线目标离地高度 AGL");
+        if (!double.IsFinite(height)) throw new InvalidOperationException("切割线目标离地高度必须是有限正数。");
+        string terrain = RequireTerrainForPlans([plan], tieFlight: true);
+        plan.Options.KmzAglM = height;
         string folder = Path.Combine(RequireRouteOutput(), $"切割线作业航线_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}");
         RouteExportBundle bundle;
         if (IsProjectInitialized())
         {
             var result = ExportRouteWithCustomDestination(plan, new RouteExportRequest(Root, folder,
                 CurrentRouteWorkareaName(), true, false, new GeneratedArtifactContext(_workspace.GetWorkspace(Root).ProjectId,
-                    CurrentWorkareaId), terrain, height, elevated));
+                    CurrentWorkareaId), terrain, height, KmlIncludeElevation: true));
             if (result.RegisteredArtifacts.Count > 0 && _artifactWorkspace.HasGridColumns())
                 ApplyArtifactChanges(result.RegisteredArtifacts);
             bundle = result.Bundle;
         }
         else
             bundle = _routeExporter.ExportAllSeparated(plan, folder, "", exportKml: true, exportCsv: false,
-                exportKmz: false, kmlTerrainGeoTiffPath: terrain, kmlAglM: height, kmlIncludeElevation: elevated);
+                exportKmz: false, kmlTerrainGeoTiffPath: terrain, kmlAglM: height, kmlIncludeElevation: true);
 
         string directory = Path.GetDirectoryName(bundle.OutputPaths[0])!;
         FileInteractions.For(this, "check-flight-kml", "output").OutputSucceeded(directory, directory: true);
-        SetStatus($"已导出 {bundle.OutputPaths.Count} 个切割线架次 KML：{directory}");
+        SetStatus($"已导出 {bundle.OutputPaths.Count} 个大疆切割线 KML（地形 + {height:0.###} m，绝对高程）：{directory}");
         return directory;
     }
 

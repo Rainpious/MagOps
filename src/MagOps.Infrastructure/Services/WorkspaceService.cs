@@ -219,6 +219,7 @@ public sealed partial class WorkspaceService
                 row.Notes = old.Notes;
                 row.UpdatedAt = old.UpdatedAt;
                 row.Extra = old.Extra;
+                row.OasisProjection = old.OasisProjection;
                 row.Meridian = old.Meridian;
                 row.Boundary = old.Boundary;
             }

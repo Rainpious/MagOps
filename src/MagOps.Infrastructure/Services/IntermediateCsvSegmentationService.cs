@@ -235,8 +235,8 @@ public static class IntermediateCsvSegmentationService
 
     public static DateTimeOffset ParseSourceTime(string date, string time)
     {
-        if (!DateTime.TryParseExact(date.Trim(), ["yyyyMMdd", "yyyy-MM-dd", "yyyy/MM/dd"], Invariant,
-                DateTimeStyles.None, out var day)) throw new FormatException("日期格式应为 yyyyMMdd 或 yyyy-MM-dd");
+        if (!DateTime.TryParseExact(date.Trim(), ["yyyyMMdd", "yyyy-MM-dd", "yyyy/MM/dd", "yyyy/M/d"], Invariant,
+                DateTimeStyles.None, out var day)) throw new FormatException("日期格式应为 yyyyMMdd、yyyy-MM-dd 或 yyyy/M/d");
         string clock = time.Trim();
         if (!clock.Contains(':'))
         {

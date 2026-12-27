@@ -36,9 +36,10 @@ internal sealed class ReportSharedSourcesDialog : Form
         {
             _previous.TryGetValue(item.Key, out var old);
             bool missing = !keys.Contains(item.Key);
-            bool changed = old != null && ((old.ReviewedValue ?? old.Value) != item.Value || old.Label != item.Label || old.RetainedAfterLoss != missing);
+            bool changed = old != null && ReportSharedSources.NeedsReview(old, missing ? null : item);
             string state = missing ? "来源失效，可确认保留原值" :
-                _ambiguous.Contains(item.Key) ? "记录身份重复，需核对台账" : changed ? "来源已更新" : item.Conflict;
+                _ambiguous.Contains(item.Key) ? "记录身份重复，需核对台账" : changed
+                    ? "来源已更新" + (item.Conflict.Length == 0 ? "" : " · " + item.Conflict) : item.Conflict;
             string decision = changed ? "请选择" : old?.ReviewedValue != null || old?.RetainedAfterLoss == true ? "保留原值" : "采用来源";
             int ix = _table.Rows.Add(old != null, item.Label, state, old?.Value ?? "", missing ? "" : item.Value, decision, item.Source);
             _table.Rows[ix].Tag = item;

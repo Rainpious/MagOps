@@ -57,8 +57,8 @@ public sealed partial class MainForm : Form
     // It is intentionally not placed on-screen: users switch projects through
     // the compact selector below, so long paths can no longer drive toolbar width.
     private readonly TextBox _rootBox = new();
-    private readonly ComboBox _projectSelector = new();
-    private readonly ComboBox _headerWorkareaSelector = new();
+    private readonly ComboBox _projectSelector = new() { FlatStyle = FlatStyle.System };
+    private readonly ComboBox _headerWorkareaSelector = new() { FlatStyle = FlatStyle.System };
     private readonly Label _statusLabel = new();
     private readonly WorkflowPageTabs _mainTabs = new();
     private readonly ToolTip _toolTip = new();
@@ -637,6 +637,7 @@ public sealed partial class MainForm : Form
             BuildQualityCheckTab();
             BuildOasisMapTab();
             BuildReportTab();
+            BuildManualsTab();
             BuildSoftwareInformationTab();
             // Keep these entry points suspended while the tools are reviewed.
             // BuildExcelTab();
@@ -671,7 +672,7 @@ public sealed partial class MainForm : Form
         FormClosing += (_, e) =>
         {
             if (e.CloseReason is CloseReason.UserClosing or CloseReason.MdiFormClosing &&
-                !ConfirmContextSwitch("关闭 MagOps"))
+                !ConfirmContextSwitch("关闭 MagOps", closing: true))
             {
                 e.Cancel = true;
             }

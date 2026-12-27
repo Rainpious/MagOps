@@ -48,6 +48,13 @@ public readonly record struct MagneticSegmentAssignment(
     double? MatchToleranceM,
     double? HeadingDifferenceDeg)
 {
+    // LinePass stays tied to the recognized traversal. Final intervals depend on actual exported points.
+    public int? ValidInterval { get; init; }
+    public string GapEvent { get; init; } = "";
+    public int? PreviousSourceRecord { get; init; }
+    public double? GapSeconds { get; init; }
+    public double? GapAlongM { get; init; }
+    internal int RecognizedOrdinal { get; init; }
     // Trace the design relationship without replacing the recognized child task.
     // MotherLineTaskId is a legacy name key and is not a cross-project merge key.
     public string PartitionCode { get; init; } = "";
@@ -184,6 +191,7 @@ public static class MagneticSurveyLineSegmentationService
                 task is null ? manualUnassigned ? exportLeg.Pass : null : match.Ordinal, task is null ? null : match.Sample.AlongFraction * task.LengthM,
                 match.Pass?.MedianCrossTrackM, null, match.Pass?.HeadingErrorDeg)
             {
+                RecognizedOrdinal = task != null && match.Pass != null ? match.Ordinal : 0,
                 PartitionCode = task?.PartitionCode ?? "",
                 MotherLineTaskId = task?.MotherLineTaskId ?? "",
                 MotherLineStableId = task?.MotherLineStableId ?? "",
@@ -195,7 +203,7 @@ public static class MagneticSurveyLineSegmentationService
                     manualUnassigned && actualRepeats.Contains(exportLeg.LegId)
             });
         }
-        rows = SplitProductionGaps(rows);
+
         var lines = rows.Where(r => r.LineOrder.HasValue).GroupBy(r => r.LineTaskId).Select(g =>
             new MagneticLineSegmentationLineSummary(g.First().LineOrder!.Value, g.Key,
                 g.First().SurveyTaskStableId, g.First().LineName,
@@ -206,42 +214,6 @@ public static class MagneticSurveyLineSegmentationService
             rows.Count(r => r.SegmentClass == MagneticSegmentClass.UnmatchedNoSurveyLine),
             lines.Count(l => !string.IsNullOrWhiteSpace(l.SurveyTaskStableId)), lines),
             new MagneticSurveyLineSegmentationOptions(Enabled: true));
-    }
-
-    /// <summary>Give each retained continuous run its own LinePass so Oasis cannot
-    /// connect points on opposite sides of a confirmed production gap.</summary>
-    private static List<MagneticSegmentAssignment> SplitProductionGaps(List<MagneticSegmentAssignment> rows)
-    {
-        var replacements = new Dictionary<(string Source, int Record), int>();
-        foreach (var taskGroup in rows.Where(r => r.IncludeInProcessing && r.LinePass.HasValue)
-                     .GroupBy(r => r.LineTaskId, StringComparer.OrdinalIgnoreCase))
-        {
-            int nextPass = taskGroup.Max(r => r.LinePass!.Value) + 1;
-            foreach (var passGroup in taskGroup.GroupBy(r => r.LinePass!.Value).OrderBy(g => g.Key))
-            {
-                var run = new List<MagneticSegmentAssignment>();
-                int runPass = passGroup.Key;
-                void Commit()
-                {
-                    if (run.Count == 0) return;
-                    foreach (var item in run) replacements[(item.SourceFile, item.SourceRecord)] = runPass;
-                    run.Clear();
-                }
-                MagneticSegmentAssignment? previous = null;
-                foreach (var row in passGroup.OrderBy(r => r.TimestampUtc).ThenBy(r => r.SourceFile).ThenBy(r => r.SourceRecord))
-                {
-                    bool continuous = previous is { } p &&
-                        p.SourceFile.Equals(row.SourceFile, StringComparison.OrdinalIgnoreCase) &&
-                        row.SourceRecord == p.SourceRecord + 1 &&
-                        (row.TimestampUtc - p.TimestampUtc).TotalSeconds <= 8;
-                    if (previous is not null && !continuous) { Commit(); runPass = nextPass++; }
-                    run.Add(row); previous = row;
-                }
-                Commit();
-            }
-        }
-        return rows.Select(row => replacements.TryGetValue((row.SourceFile, row.SourceRecord), out int pass)
-            ? row with { LinePass = pass } : row).ToList();
     }
 
     internal static void WriteAuditGzip(

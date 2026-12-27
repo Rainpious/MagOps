@@ -24,7 +24,8 @@ internal static class UiLayout
 
     private static void NormalizeRecursive(Control parent, TabControl? workspaceTabs)
     {
-        if (parent.Controls.Count == 0)
+        // The processing page sizes its own pixel-aligned buttons and scrollable viewport.
+        if (parent.Controls.Count == 0 || parent is ProcessingWorkspace)
             return;
 
         parent.SuspendLayout();
@@ -287,7 +288,8 @@ internal static class UiLayout
     public static void ApplyFillWeights(
         DataGridView grid,
         IReadOnlyDictionary<string, float> weights,
-        int minimumWidth = 70)
+        int minimumWidth = 70,
+        int headerPadding = 0)
     {
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         foreach (DataGridViewColumn column in grid.Columns)
@@ -295,7 +297,15 @@ internal static class UiLayout
             if (!column.Visible)
                 continue;
 
-            column.MinimumWidth = minimumWidth;
+            if (headerPadding > 0)
+            {
+                // A hidden tab can still be uninitialised. Resizing an active Fill column
+                // while its grid has no handle can fail inside DataGridViewBand.
+                column.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                int measured = TextRenderer.MeasureText(column.HeaderText,UiTheme.BodyBoldFont).Width;
+                column.MinimumWidth = Math.Max(minimumWidth,measured + headerPadding);
+            }
+            else column.MinimumWidth = minimumWidth;
             column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             column.FillWeight = weights.TryGetValue(column.DataPropertyName, out float weight)
                 ? Math.Max(10, weight)

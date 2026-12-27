@@ -42,7 +42,9 @@ internal sealed class TrackMapGeometrySnapshot
     internal static TrackMapGeometrySnapshot Build(FieldMagFolderAnalysis analysis,
         IReadOnlyList<PlannedSurveyLineTask> tasks, TrackMapGeometrySnapshot? reusableSources = null)
     {
+        var rejected = reusableSources is null ? FieldIntervalCoverage.Quarantined(analysis.UavSamples) : null;
         var sources = reusableSources?._sources ?? analysis.UavSamples
+            .Where(p => !rejected!.Contains((p.SourceFile,p.SourceRecord)))
             .Where(p => p.Longitude.HasValue && p.Latitude.HasValue &&
                 WorkareaSpatialService.ValidCoordinate(p.Longitude.Value, p.Latitude.Value))
             .GroupBy(p => p.SourceFile, StringComparer.OrdinalIgnoreCase)

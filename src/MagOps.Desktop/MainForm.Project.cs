@@ -361,6 +361,8 @@ public sealed partial class MainForm
         managementMenu.Items.Add(new ToolStripSeparator());
         managementMenu.Items.Add("数据校验", null, (_, _) =>
             RunUi("管理数据校验", ValidateManagementData));
+        managementMenu.Items.Add("检查目录引用…", null, (_, _) =>
+            RunUi("检查目录引用", CheckProjectReferences));
         managementMenu.Items.Add("创建快照", null, (_, _) =>
             RunUi("创建管理快照", CreateManagementSnapshot));
         var configurationMenu = new ToolStripMenuItem("程序配置");

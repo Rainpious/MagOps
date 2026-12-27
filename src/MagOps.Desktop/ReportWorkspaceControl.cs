@@ -25,7 +25,7 @@ internal sealed class ReportWorkspaceControl : UserControl, IReportWorkspaceStat
     public bool HasChanges { get; private set; }
     public event EventHandler? Changed;
 
-    public ReportWorkspaceControl(Action save, Action check, Action generate, Action exportTemplate, Action openOutput, Action rediscover, Action importDesign, Action? qualityCheck = null, Action? shared = null, Action? delivery = null, Action<string>? workingReport = null, Action? editProjectProfile = null)
+    public ReportWorkspaceControl(Action save, Action check, Action generate, Action exportTemplate, Action openOutput, Action rediscover, Action importDesign, Action? qualityCheck = null, Action? shared = null, Action? delivery = null, Action<string>? workingReport = null, Action? editProjectProfile = null, Action? basicReport = null)
     {
         Dock = DockStyle.Fill;
         _checks.AccessibleName = "报告检查结果与统计";
@@ -68,7 +68,7 @@ internal sealed class ReportWorkspaceControl : UserControl, IReportWorkspaceStat
             format.SelectedIndex = 0;
             workfileActions.Controls.Add(new Label
             {
-                Text = "工作稿模板", Font = UiTheme.CaptionFont, AutoSize = true, Margin = new Padding(4, 11, 2, 0)
+                Text = "专项模板", Font = UiTheme.CaptionFont, AutoSize = true, Margin = new Padding(4, 11, 2, 0)
             });
             format.Margin = new Padding(4, 7, 8, 2);
             workfileActions.Controls.Add(format);
@@ -82,11 +82,8 @@ internal sealed class ReportWorkspaceControl : UserControl, IReportWorkspaceStat
                 SetLabel();
                 format.SelectedIndexChanged += (_, _) => SetLabel();
                 if (verb == "导出")
-                {
-                    _statusTips.SetToolTip(button, "先在 Word 保存并关闭工作稿。");
-                    actions.Controls.Add(button);
-                }
-                else workfileActions.Controls.Add(button);
+                    _statusTips.SetToolTip(button, "仅导出所选专项模板的工作稿。五章报告请在“基础成果报告”中检查与装配。");
+                workfileActions.Controls.Add(button);
             }
             workfileActions.Controls.Add(UiComponents.Button("选择工作稿…", (_, _) =>
                 workingReport("选择" + format.SelectedItem + "工作稿"), UiButtonRole.Subtle));
@@ -113,11 +110,15 @@ internal sealed class ReportWorkspaceControl : UserControl, IReportWorkspaceStat
         tools.Items.Add(new ToolStripSeparator());
         AddTool("字段字典", () => { using var dialog = new ReportFieldDictionaryDialog(); dialog.ShowDialog(this); });
         AddTool("另存内置模板", exportTemplate);
+        if (basicReport != null)
+        {
+            var basic = UiComponents.Button("基础成果报告…", (_, _) => basicReport(), UiButtonRole.Primary);
+            _statusTips.SetToolTip(basic, "五章成果报告，可在缺少处理 CSV 时建稿。");
+            actions.Controls.Add(basic);
+        }
         actions.Controls.Add(UiComponents.Button("保存报告资料", (_, _) => save()));
         actions.Controls.Add(UiComponents.Button("检查与统计", (_, _) => check()));
         AddTool("打开报告目录", openOutput);
-        var deliveryAction = actions.Controls.OfType<Button>().FirstOrDefault(b => b.Text == "导出交付稿");
-        if (deliveryAction is not null) actions.Controls.SetChildIndex(deliveryAction, actions.Controls.Count - 1);
         var more = UiComponents.Button("报告工具 ▾", (_, _) => { }, UiButtonRole.Subtle);
         more.Click += (_, _) => tools.Show(more, new Point(0, more.Height));
         more.ContextMenuStrip = tools;

@@ -2,13 +2,13 @@ using System.Drawing.Drawing2D;
 
 namespace MagOps.Desktop;
 
-internal enum MapInk { Boundary, Zero, One, Covered, FocusMain, Group, Other, RouteContext, Extension, Connector, Access, Home, Handle, Cut, Preview, Warning, Direction, Start, Point, SelectedPoint, Measurement, Centroid }
+internal enum MapInk { Boundary, Zero, One, Covered, FocusMain, Group, Other, RouteContext, Extension, Connector, Access, Home, Handle, Cut, Preview, Warning, Direction, Start, Point, SelectedPoint, Measurement, Centroid, ExpandedBoundary }
 
 internal static class PreviewMapStyle
 {
     internal static readonly MapInk[] LegendOrder =
     [
-        MapInk.Boundary, MapInk.Group, MapInk.Warning, MapInk.Other, MapInk.RouteContext, MapInk.Extension, MapInk.Connector, MapInk.Access,
+        MapInk.Boundary, MapInk.ExpandedBoundary, MapInk.Group, MapInk.Warning, MapInk.Other, MapInk.RouteContext, MapInk.Extension, MapInk.Connector, MapInk.Access,
         MapInk.Zero, MapInk.One, MapInk.Covered, MapInk.FocusMain, MapInk.Home,
         MapInk.Start, MapInk.Handle, MapInk.Cut, MapInk.Direction, MapInk.Preview
     ];
@@ -21,6 +21,7 @@ internal static class PreviewMapStyle
 
     internal static (string Label, Color Color, float Width, DashStyle Dash) Style(MapInk key) => key switch
     {
+        MapInk.ExpandedBoundary => ("外扩设计边界", Color.FromArgb(180,75,12), 2f, DashStyle.Dash),
         MapInk.Boundary => ("工区边界", Color.FromArgb(73,89,103), 1.4f, DashStyle.Solid),
         MapInk.Zero => ("零交会", Color.FromArgb(109,75,158), 1.45f, DashStyle.DashDot),
         MapInk.One => ("一次交会", Color.FromArgb(64,116,148), 1.4f, DashStyle.Dash),

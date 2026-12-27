@@ -74,7 +74,7 @@ internal static partial class Program
         }, blockers);
     }
 
-    private static ApplicationResult<object?> PreflightOasis(string? input, CancellationToken token)
+    private static ApplicationResult<object?> PreflightOasis(string? input, string? requested, CancellationToken token)
     {
         string path = string.IsNullOrWhiteSpace(input) ? "" : Path.GetFullPath(input);
         var blockers = new List<ApplicationError>();
@@ -83,6 +83,8 @@ internal static partial class Program
         string? fieldChannel = null;
         IReadOnlyDictionary<string, string> sourceChannels = new Dictionary<string, string>();
         OasisRigaiDerivation? rigaiDerivation = null;
+        OasisProjectionCheck? projection = null;
+        double? gridDeclination = null;
         string nextAction = "选择已分线的处理用 CSV";
         if (!File.Exists(path) || !OasisSurveyInput.IsSurveyFile(path))
             blockers.Add(new("OASIS_INPUT_MISSING", "请选择可读取的处理用 CSV 或 CSV.GZ。"));
@@ -101,7 +103,18 @@ internal static partial class Program
                 }
                 else
                 {
-                    var survey = OasisSurveyInput.Read(path, token);
+                    var mode = requested?.Trim().ToUpperInvariant() switch
+                    {
+                        null or "AUTO" => OasisProjectionMode.Auto,
+                        "GK" => OasisProjectionMode.GaussKruger,
+                        "3375" or "EPSG:3375" => OasisProjectionMode.Gdm2000Rso,
+                        "3168" or "EPSG:3168" => OasisProjectionMode.KertauRsoMalaya,
+                        "RSO-WGS84" => OasisProjectionMode.Wgs84PeninsulaRso,
+                        _ => throw new InvalidDataException("成图投影可选 auto、gk、3375、3168 或 rso-wgs84。")
+                    };
+                    var survey = OasisSurveyInput.Read(path, mode, token);
+                    projection = survey.ProjectionCheck;
+                    gridDeclination = survey.GridDeclination;
                     OasisPreparation.Inspect(survey, token);
                     lineCount = survey.Lines.Select(line => line.Name).Distinct().Count();
                     pointCount = survey.Lines.Sum(line => line.Points.Count);
@@ -120,7 +133,7 @@ internal static partial class Program
         return PreflightResult(null, new
         {
             inputPath = path, readyForMapping = blockers.Count == 0, missingColumns, lineCount, pointCount, fieldChannel,
-            sourceChannels, rigaiDerivation, nextAction
+            sourceChannels, rigaiDerivation, projection, gridDeclination, nextAction
         }, blockers);
     }
 

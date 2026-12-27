@@ -29,6 +29,9 @@ public sealed partial class MainForm
             ?? WorkareaSpatialService.FromTasks(CurrentWorkareaRelativePath, route?.SurveyLines ?? []);
         var input = (_fieldSpatialScreening ?? new(range, new())) with { Range = range, RouteFingerprint = route?.Fingerprint ?? "" };
         string context = WorkareaSpatialService.ContextFingerprint(input);
+        if (_fieldClock is { } state && raw.Fingerprint == state.Original.Fingerprint &&
+            input.SourceFingerprint == state.Effective.Analysis.Fingerprint)
+            input = input with { SourceFingerprint = raw.Fingerprint };
         if (input.SourceFingerprint != raw.Fingerprint || input.ContextFingerprint != context)
             input = input with { Decisions = [], ExcludedSamples = [] };
         return input with { SourceFingerprint = raw.Fingerprint, ContextFingerprint = context };

@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using MagOps.Core;
@@ -81,30 +81,11 @@ public sealed class ArtifactService
         List<ArtifactRecord> rows = List(root);
         var changed = new List<ArtifactRecord>();
         var sourceHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var externalCache = new Dictionary<string, ExternalPackageInspection>(StringComparer.OrdinalIgnoreCase);
+        ExternalPackageService.ApplyInspection(root, rows, changed);
         foreach (ArtifactRecord row in rows)
         {
+            if (row.SourceKind == "external_package") continue;
             string path = Path.GetFullPath(Path.Combine(root, row.Path.Replace('/', Path.DirectorySeparatorChar)));
-            if (row.SourceKind == "external_package")
-            {
-                if (!externalCache.TryGetValue(row.SourceRef, out var inspection))
-                {
-                    try { inspection = ExternalPackageService.Inspect(root, ProjectChangePreview.Within(root, row.SourceRef)); }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
-                    { inspection = new(row.VersionFamily, "STALE", ["外部包清单无法验证：" + ex.Message]); }
-                    externalCache[row.SourceRef] = inspection;
-                }
-                string status = inspection.Status == "REVIEW_REQUIRED" ? "UNVERIFIED" : "STALE";
-                string quality = status == "STALE" ? "STALE" : "REVIEW_REQUIRED";
-                string externalReason = string.Join("；", inspection.Issues);
-                string changeStatus = File.Exists(path) ? "UNCHANGED" : "MISSING";
-                if (row.SourceFreshnessStatus != status || row.QualityStatus != quality || row.FreshnessReason != externalReason || row.ChangeStatus != changeStatus)
-                {
-                    row.SourceFreshnessStatus = status; row.QualityStatus = quality; row.FreshnessReason = externalReason;
-                    row.ChangeStatus = changeStatus; changed.Add(row);
-                }
-                continue;
-            }
             if (!File.Exists(path))
             {
                 const string missingReason = "成果文件缺失。";
@@ -250,6 +231,9 @@ public sealed class ArtifactService
         var records = new List<ArtifactRecord>();
         var sourceHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool truncated = false;
+        var packageFolders = oldRows.Where(r => r.SourceKind == "external_package" && r.ArtifactId == r.VersionFamily)
+            .Select(r => Path.Combine(Path.GetDirectoryName(r.Path)!, "files").Replace('\\', '/') + "/")
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                      .OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
@@ -258,6 +242,18 @@ public sealed class ArtifactService
             string[] parts = rel.Split('/');
             if (parts.Any(p => p == ".magops" || AppConstants.ExcludedDirectories.Contains(p)) || rel == "project.json") continue;
             if (parts.Length >= 2 && parts[0] == "00_项目管理" && parts[1] == "magops") continue;
+            old.TryGetValue(rel, out ArtifactRecord? previous);
+            if (previous?.SourceKind == "external_package")
+            {
+                // A scan describes the current files. It must never replace a package's registered digests.
+                if (maxFiles.HasValue && records.Count >= maxFiles.Value) { truncated = true; break; }
+                previous.ScanStatus = "SCANNED";
+                previous.LastScannedAt = WorkspaceService.Now();
+                records.Add(previous);
+                continue;
+            }
+            // Unexpected companions are reported by package inspection, not adopted as new source artifacts.
+            if (previous is null && packageFolders.Any(folder => rel.StartsWith(folder, StringComparison.OrdinalIgnoreCase))) continue;
             string identityTarget = file.EndsWith(GeneratedArtifactIdentity.Suffix, StringComparison.OrdinalIgnoreCase)
                 ? file[..^GeneratedArtifactIdentity.Suffix.Length] : file;
             if (GeneratedArtifactIdentity.IsHistoricalBundlePath(file)) continue;
@@ -270,7 +266,6 @@ public sealed class ArtifactService
                 break;
             }
 
-            old.TryGetValue(rel, out ArtifactRecord? previous);
             records.Add(BuildRecord(root, file, rel, previous, withHash, workareas, sourceHashCache,
                 identityTarget == file ? identity : GeneratedArtifactIdentity.Inspect(file)));
         }
@@ -286,7 +281,7 @@ public sealed class ArtifactService
         {
             var oldMissingByHash = oldRows
                 .Where(x =>
-                    !seen.Contains(x.Path) &&
+                    x.SourceKind != "external_package" && !seen.Contains(x.Path) &&
                     !string.IsNullOrWhiteSpace(x.Sha256))
                 .GroupBy(x => x.Sha256!, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Count() == 1)
@@ -334,6 +329,7 @@ public sealed class ArtifactService
         if (records.Where(x => x.ChangeStatus != "MISSING").GroupBy(x => x.ArtifactId, StringComparer.OrdinalIgnoreCase)
             .Any(g => !string.IsNullOrWhiteSpace(g.Key) && g.Count() > 1))
             throw new InvalidOperationException("多个现存文件携带同一 Artifact ID，需要确认副本/快照关系后再登记；原登记未改写。");
+        ExternalPackageService.ApplyInspection(root, records, []);
         _store.Write(ProjectPaths.Json(root, "artifacts.json"), records);
         _store.AppendJsonLine(ProjectPaths.DataDirectory(root), "artifacts_scanned",
             new
@@ -373,6 +369,9 @@ public sealed class ArtifactService
                 x.Path.Equals(normalized, StringComparison.OrdinalIgnoreCase))
             ?? throw new KeyNotFoundException($"未找到资料: {relativePath}");
 
+        if (row.SourceKind == "external_package" && (role is not null || selected == true || qualityStatus is not null ||
+            processingStage is not null || derivedFrom is not null || workareaRef is not null || workareaAssignmentStatus is not null))
+            throw new InvalidOperationException("外部包按完整文件族管理。请在“外部成果登记 → 复核与汇总”处理，不能单独改动成员归属、来源、质量或选用状态。");
         if (role is not null) row.Role = role;
         if (selected.HasValue) row.Selected = selected;
         if (qualityStatus is not null) row.QualityStatus = qualityStatus;
@@ -383,7 +382,7 @@ public sealed class ArtifactService
         if (workareaRef is not null) row.WorkareaRef = workareaRef;
         if (workareaAssignmentStatus is not null)
             row.WorkareaAssignmentStatus = workareaAssignmentStatus;
-        row.MetadataOrigin = "manual";
+        if (row.SourceKind != "external_package") row.MetadataOrigin = "manual";
 
         _store.Write(ProjectPaths.Json(root, "artifacts.json"), rows);
         _store.AppendJsonLine(ProjectPaths.DataDirectory(root), "artifact_updated",
@@ -530,6 +529,8 @@ public sealed class ArtifactService
         List<ArtifactRecord> rows = List(root);
         ArtifactRecord? previous = rows.FirstOrDefault(x =>
             x.Path.Equals(relative, StringComparison.OrdinalIgnoreCase));
+        if (previous?.SourceKind == "external_package")
+            throw new InvalidOperationException("已登记的外部包成员不能作为新成果的输出路径。");
         if (previous is not null && !string.IsNullOrWhiteSpace(previous.ArtifactId))
         {
             if (rows.Any(x =>
@@ -713,6 +714,8 @@ public sealed class ArtifactService
         IDictionary<string, string>? sourceHashCache = null,
         ArtifactIdentityInspection? scannedIdentity = null)
     {
+        if (previous?.SourceKind == "external_package")
+            throw new InvalidOperationException("已登记的外部包成员不能改作其他资料，请另选路径。");
         var info = new FileInfo(fullPath);
         string modified = info.LastWriteTimeUtc.ToString("O");
         var (role, stage) = SuggestRole(relativePath);

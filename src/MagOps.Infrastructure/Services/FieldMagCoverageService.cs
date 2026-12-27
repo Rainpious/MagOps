@@ -46,7 +46,7 @@ public sealed record FieldMagDailyCoverageSummary(
 /// contract: same UTC date, GEMLink 0.1-second key, no duplicate Base key,
 /// and no interpolation across gaps greater than 999 seconds.
 /// </summary>
-public static class FieldMagCoverageService
+public static partial class FieldMagCoverageService
 {
     public const double MaxInterpolationGapSeconds = 999d;
     private const double UavContinuityGapSeconds = 5d;
@@ -187,7 +187,7 @@ public static class FieldMagCoverageService
                 FieldMagDataService.BeijingUtcOffset)
             .ToUniversalTime();
 
-    private static bool IsEligibleRover(UavMagCanonicalSample row) =>
+    public static bool IsEligibleRover(UavMagCanonicalSample row) =>
         row.MagneticFieldNt.HasValue &&
         !row.SensorStatus.Equals("F", StringComparison.OrdinalIgnoreCase);
 
@@ -210,7 +210,7 @@ public static class FieldMagCoverageService
         }
 
         List<BasePoint> points = groups
-            .Select(group => new BasePoint(group.Key, group.Single().TimestampUtc))
+            .Select(group => new BasePoint(group.Key, group.Single().TimestampUtc, group.Single().SessionStableId))
             .ToList();
         if (points.Count == 0)
             return new BaseDayCoverage(utcDate, false, [], []);
@@ -226,7 +226,8 @@ public static class FieldMagCoverageService
             BasePoint point = points[i];
             BasePoint previous = points[i - 1];
             double gapSeconds = (point.Key - previous.Key) / 10d;
-            if (gapSeconds <= MaxInterpolationGapSeconds)
+            if (gapSeconds <= MaxInterpolationGapSeconds &&
+                DiurnalBaseSample.CanInterpolate(previous.SessionStableId, point.SessionStableId))
             {
                 endKey = point.Key;
                 endUtc = point.TimestampUtc;
@@ -249,14 +250,14 @@ public static class FieldMagCoverageService
         IReadOnlyDictionary<DateTime, BaseDayCoverage> baseDays)
     {
         DateTime utcDate = timestampUtc.UtcDateTime.Date;
-        if (!baseDays.TryGetValue(utcDate, out BaseDayCoverage? day) ||
-            day.Points.Count == 0)
-        {
+        if (!baseDays.TryGetValue(utcDate, out BaseDayCoverage? day))
             return "NO_VALID_BASE_FOR_UTC_DATE";
-        }
 
+        // Duplicate-key days deliberately expose no interpolation points.
         if (day.HasDuplicateKey)
             return "DUPLICATE_BASE_TIME";
+        if (day.Points.Count == 0)
+            return "NO_VALID_BASE_FOR_UTC_DATE";
 
         int key = GemLinkTimeCompatibility
             .ToTenthsOfSecondSinceUtcMidnight(timestampUtc);
@@ -271,9 +272,9 @@ public static class FieldMagCoverageService
         BasePoint previous = day.Points[index - 1];
         BasePoint next = day.Points[index];
         double gapSeconds = (next.Key - previous.Key) / 10d;
-        return gapSeconds <= MaxInterpolationGapSeconds
-            ? "COVERED"
-            : "BASE_GAP_TOO_LARGE";
+        if (gapSeconds > MaxInterpolationGapSeconds) return "BASE_GAP_TOO_LARGE";
+        return DiurnalBaseSample.CanInterpolate(previous.SessionStableId, next.SessionStableId)
+            ? "COVERED" : "BASE_SESSION_BOUNDARY";
     }
 
     private static int LowerBound(
@@ -461,7 +462,7 @@ public static class FieldMagCoverageService
         bool Covered,
         string Reason);
 
-    private sealed record BasePoint(int Key, DateTimeOffset TimestampUtc);
+    private sealed record BasePoint(int Key, DateTimeOffset TimestampUtc, string SessionStableId);
 
     private sealed record BaseKeyInterval(
         int StartKey,

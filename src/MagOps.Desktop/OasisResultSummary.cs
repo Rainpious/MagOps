@@ -30,6 +30,8 @@ internal static class OasisResultSummary
             if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double m) && double.IsFinite(m))
                 parts.Add(title + " " + m.ToString("G10", CultureInfo.InvariantCulture) + " m");
         }
+        var projection = Field(root, "projection");
+        if (Field(projection, "Label") is { ValueKind: JsonValueKind.String } label) parts.Add(label.GetString()!);
         Metres("cell", "计算格距");
         Metres("blankingRadiusM", "空白半径");
         var palette = Field(root, "palette");
@@ -51,6 +53,9 @@ internal static class OasisResultSummary
                 if (scales.Count > 0) parts.Add(title + " " + string.Join("、", scales.Select(n => $"{n}×")));
             }
         }
+        if (Field(root, "gridInput").ToString() == "miclev") parts.Add("微调平输出 miclev → dT");
+        else if (Field(root, "inputStage").ToString() is "rigai" or "dTgz")
+            parts.Add("旧批次未标明微调平输出，请核对脚本或重新成图");
         return string.Join("  ·  ", parts);
     }
 }

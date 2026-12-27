@@ -1,3 +1,4 @@
+using System.Globalization;
 using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
 using MagOps.Infrastructure.Storage;
@@ -14,41 +15,75 @@ public sealed record ReportSharedItem(string Key, string Category, string Label,
 
 public static class ReportSharedSources
 {
+    // FieldworkService records registration time in UTC. A legacy day or wall time
+    // does not carry an offset and must not pass through the computer's time zone.
+    private static readonly string[] LocalFormats =
+        ["yyyy-M-d", "yyyy/M/d", "yyyyMMdd", "yyyy-M-d H:mm", "yyyy-M-d H:mm:ss.FFFFFFF",
+         "yyyy/M/d H:mm", "yyyy/M/d H:mm:ss.FFFFFFF", "yyyy-M-d'T'H:mm", "yyyy-M-d'T'H:mm:ss.FFFFFFF"];
+    private static readonly string[] OffsetFormats = LocalFormats.Skip(3)
+        .SelectMany(f => new[]{f + "zzz", f + " zzz", f + "'Z'"}).ToArray();
+    private static DateTime? ProjectDay(string text, TimeZoneInfo zone)
+    {
+        if (DateTimeOffset.TryParseExact(text.Trim(), OffsetFormats, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var instant)) return ProjectTime.Date(instant, zone);
+        return DateTime.TryParseExact(text.Trim(), LocalFormats, CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var local) ? local.Date : null;
+    }
+
     public static List<ReportSharedItem> Read(string root, string area, string areaId, string? reportDate = null)
     {
         _ = ReportInputStore.DirectoryFor(root, area);
         var store = new JsonStore();
         List<T> Rows<T>(string file) => store.Read(ProjectPaths.Json(root, file), new List<T>());
-        var areas = new WorkspaceService(store).GetWorkareas(root);
+        var workspace = new WorkspaceService(store);
+        var areas = workspace.GetWorkareas(root);
+        var zone = WorkspaceService.ResolveProjectTimeZone(workspace.GetWorkspaceReadOnly(root));
+        bool SamePath(WorkareaRecord a) => !string.IsNullOrWhiteSpace(a.Path) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a.Path, Path.GetFullPath(root))),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, area))), StringComparison.OrdinalIgnoreCase);
+        if (areas.Count > 0 && (string.IsNullOrWhiteSpace(areaId) || areas.Count(SamePath) != 1 ||
+            areas.Count(a => a.WorkareaId == areaId) != 1 || !areas.Any(a => a.WorkareaId == areaId && SamePath(a))))
+            throw new InvalidDataException("报告工区目录与台账标识无法唯一对应，请重新选择工区。");
         static string Norm(string value) => value.Trim().Replace('\\', '/').TrimEnd('/');
         bool Matches(WorkareaRecord a, string value) => value.Length > 0 &&
             new[] { a.WorkareaId, a.SubareaId, a.Path, a.DisplayName }.Concat(a.PreviousDisplayNames)
                 .Any(s => string.Equals(Norm(s), Norm(value), StringComparison.OrdinalIgnoreCase));
+        bool InScope(string? reference) => string.IsNullOrWhiteSpace(reference) ||
+            string.Equals(reference.Trim(), areaId, StringComparison.OrdinalIgnoreCase);
         bool Here(string value) => areas.Any(a => a.WorkareaId == areaId && Matches(a, value));
         bool Ambiguous(string value) => areas.Count(a => Matches(a, value)) > 1;
         static string Join(params string[] fields) => string.Join("，", fields.Where(s => !string.IsNullOrWhiteSpace(s)));
         static string Field(string name, string value) => string.IsNullOrWhiteSpace(value) ? "" : name + " " + value;
         var items = new List<ReportSharedItem>();
-        var devices = Rows<EquipmentRecord>("equipment.json");
-        var tests = Rows<EquipmentTestRecord>("equipment_tests.json");
-        var stations = Rows<BaseStationLogRecord>("base_station_logs.json");
+        var register = Rows<EquipmentRecord>("equipment.json");
+        var devices = register.Where(d => InScope(d.WorkareaRef)).ToList();
+        var tests = Rows<EquipmentTestRecord>("equipment_tests.json")
+            .Select(t => (Test:t, Day:ProjectDay(t.TestedAt, zone))).ToList();
+        var stations = Rows<BaseStationLogRecord>("base_station_logs.json").Where(s => InScope(s.WorkareaRef)).ToList();
         var selectedDays = new HashSet<string>();
-        foreach (var f in Rows<FlightBatchRecord>("flight_batches.json").Where(f => Here(f.Workarea) || Here(f.Subarea)))
+        var flights = Rows<FlightBatchRecord>("flight_batches.json");
+        var identities = flights.ToLookup(f => f.BatchId.Trim(), StringComparer.OrdinalIgnoreCase);
+        foreach (var f in flights.Where(f => InScope(f.WorkareaRef) &&
+            (!string.IsNullOrWhiteSpace(f.WorkareaRef) || Here(f.Workarea) || Here(f.Subarea))))
         {
             string key = "flight/" + f.BatchId;
             string label = f.Date + " " + f.BatchId;
             selectedDays.Add(f.Date);
+            var flightDay = ProjectDay(f.Date, zone);
             bool conflict = new[] { f.Workarea, f.Subarea }.Any(v => v.Length > 0 && (!Here(v) || Ambiguous(v)));
             items.Add(new(key, "现场记录", label, Join(Field("操作员", f.Operator), Field("开始", f.Start),
                 Field("结束", f.End), Field("航线版本", f.RouteVersion), Field("状态", f.Status),
                 Field("飞行器", f.Aircraft), Field("磁力仪", f.Magnetometer), Field("基站", f.BaseStation),
                 f.Result, f.Notes, string.Join("、", f.Issues)), "flight_batches.json#" + f.BatchId,
-                Conflict: conflict ? "工区归属冲突，请确认" : "核对本批次属于报告范围"));
+                Conflict: string.IsNullOrWhiteSpace(f.BatchId) || identities[f.BatchId.Trim()].Count() != 1
+                    ? "批次号缺失或重复，请核对台账" : conflict ? "工区归属冲突，请确认" : "核对本批次属于报告范围"));
             foreach (var (role, reference) in new[] { ("飞行器", f.Aircraft), ("磁力仪", f.Magnetometer), ("基站设备", f.BaseStation) })
             {
                 if (string.IsNullOrWhiteSpace(reference)) continue;
-                var matched = devices.Where(d => new[] {d.RecordId, d.EquipmentId, d.Name, d.Model, d.SerialNo}
+                var registered = register.Where(d => new[] {d.RecordId, d.EquipmentId, d.Name, d.Model, d.SerialNo}
                     .Any(s => string.Equals(s.Trim(), reference.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+                var matched = registered.Where(d => InScope(d.WorkareaRef)).ToList();
+                if (registered.Count > 0 && matched.Count == 0) continue;
                 // Unbound historical free text requires a deliberate choice from the register.
                 foreach (var d in matched.Count == 0 ? devices : matched)
                 {
@@ -57,15 +92,14 @@ public static class ReportSharedSources
                     string deviceKey = group + "/" + id;
                     items.Add(new(deviceKey, "设备", label + " " + role, Join(d.Name, d.Model, Field("编号",d.EquipmentId),
                         Field("序列号",d.SerialNo), d.Category), "equipment.json#" + id, group, key,
-                        matched.Count == 1 ? "" : "批次记载「" + reference + "」，请选择设备"));
-                    var applicable = tests.Where(t => (t.EquipmentRef == id || (t.EquipmentRef.Length == 0 &&
-                        t.EquipmentId == d.EquipmentId && devices.Count(x => x.EquipmentId == d.EquipmentId) == 1)) &&
-                        DateTime.TryParse(t.TestedAt, out var tested) && DateTime.TryParse(f.Date, out var date) &&
-                        tested.Date <= date.Date).ToList();
+                        registered.Count == 1 ? "" : "批次记载「" + reference + "」，请选择设备"));
+                    var applicable = tests.Where(x => x.Day <= flightDay).Select(x => x.Test)
+                        .Where(t => t.EquipmentRef == id || (t.EquipmentRef.Length == 0 &&
+                            t.EquipmentId == d.EquipmentId && register.Count(x => x.EquipmentId == d.EquipmentId) == 1)).ToList();
                     foreach (var t in applicable.Where(t => !applicable.Any(n => n.SupersedesTestId == t.TestId)))
                         items.Add(new(deviceKey + "/" + t.TestId, "试验条件", label + " " + d.Name,
                             Join(t.TestType,t.TestedAt,t.Status,t.Note,string.Join("、",t.EvidenceArtifacts)),
-                            "equipment_tests.json#" + t.TestId, Parent:deviceKey, Conflict:"确认试验适用时段"));
+                            "equipment_tests.json#" + t.TestId, Parent:deviceKey, Conflict:$"登记日 {ProjectDay(t.TestedAt, zone):yyyy-MM-dd}（{zone.Id}），确认实际试验时段"));
                 }
             }
             var dayStations = stations.Where(s => s.Date == f.Date).ToList();
@@ -73,7 +107,7 @@ public static class ReportSharedSources
                 string.Equals(station.StationId, f.BaseStation, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(f.BaseStation) &&
                 // Batch times carry no time basis. Confirm temporal coverage in the review.
-                dayStations.Count(s => s.StationId == station.StationId) == 1;
+                dayStations.Count(s => string.Equals(s.StationId, station.StationId, StringComparison.OrdinalIgnoreCase)) == 1;
             foreach (var b in dayStations.OrderByDescending(CoversFlight))
                 items.Add(new(key + "/station/" + b.RecordId, "基站", label + " 基站", Join(b.StationId,b.Site,
                     Field("经度",b.Longitude),Field("纬度",b.Latitude),Field("高程(m)",b.ElevationM),b.Crs,b.TimeBasis,
@@ -113,9 +147,10 @@ public static class ReportSharedSources
             selectedDays.Add(p.Date);
             items.Add(new("progress/" + p.ProgressId,"项目概况",p.Date + " 工区进度",
                 $"航线 {p.RouteSource}（{p.RouteFingerprint}），计划 {p.PlannedSortieCount} 架次，当日完成 {p.TodayCompletedSorties.Count}，当日复飞 {p.TodayRepeatedSorties.Count}，截至当日累计完成 {p.CompletedSorties.Count}",
-                "field_daily_progress.json#" + p.ProgressId, Conflict:"核对工区、设计版本及统计日期"));
+                "field_daily_progress.json#" + p.ProgressId, Conflict:(Ambiguous(p.Workarea) ? "工区归属冲突，请确认" : "核对工区、设计版本及统计日期") +
+                    $"。进度时区 {(!string.IsNullOrWhiteSpace(p.ProgressTimeZone) ? p.ProgressTimeZone : "未记录")}，项目 {zone.Id}"));
         }
-        foreach (var l in Rows<DailyLogRecord>("daily_logs.json"))
+        foreach (var l in Rows<DailyLogRecord>("daily_logs.json").Where(l => InScope(l.WorkareaRef)))
             items.Add(new("log/" + l.LogId,"现场记录",l.Date + " 项目日志",Join(l.Site,l.Weather,
                 Field("完成",string.Join("、",l.CompletedTasks)),Field("异常",string.Join("、",l.Anomalies)),l.Notes),
                 "daily_logs.json#" + l.LogId, Conflict:selectedDays.Contains(l.Date) ? "同日项目记录，请确认工区" : "项目记录，请确认日期和工区"));
@@ -150,6 +185,13 @@ public static class ReportSharedSources
         return accepted.Count == 0 ? inputs : inputs with { SharedItems = accepted.ToArray() };
     }
 
+    public static bool NeedsReview(ReportSharedItem saved, ReportSharedItem? live) =>
+        live is null ? !saved.RetainedAfterLoss :
+        saved.RetainedAfterLoss || saved.Key != live.Key || saved.Category != live.Category ||
+        saved.Source != live.Source || saved.Label != live.Label || saved.Parent != live.Parent ||
+        saved.Exclusive != live.Exclusive || saved.Conflict != live.Conflict ||
+        (saved.ReviewedValue ?? saved.Value) != live.Value;
+
     public static List<string> Changes(string root, string area, string areaId, ReportSharedItem[] saved, string? reportDate = null)
     {
         if (saved.Length == 0) return [];
@@ -158,8 +200,7 @@ public static class ReportSharedSources
         foreach (var item in saved)
         {
             var rows = live[item.Key].ToArray();
-            if (rows.Length == 0 && item.RetainedAfterLoss) continue;
-            if (item.RetainedAfterLoss || rows.Length != 1 || rows[0].Value != (item.ReviewedValue ?? item.Value) || rows[0].Label != item.Label)
+            if (rows.Length > 1 || NeedsReview(item, rows.FirstOrDefault()))
                 changes.Add(item.Label + "（" + item.Source + "）");
         }
         return changes;

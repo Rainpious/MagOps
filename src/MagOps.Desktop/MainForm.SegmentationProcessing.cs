@@ -134,6 +134,10 @@ public sealed partial class MainForm
         _processingRawExport = export;
         outputActions.Controls.Add(export); _rawProcessingActions.Add(export);
         outputActions.Controls.SetChildIndex(export, 0);
+        var preview=Button("日改总场检查", (_,_)=>RunUi("日改总场检查", ShowDiurnalPointMap),UiButtonRole.Subtle);
+        outputActions.Controls.Add(preview);
+        outputActions.Controls.SetChildIndex(preview,1);
+        _rawProcessingActions.Add(preview);
         outputActions.Controls.Add(replacement); _rawProcessingActions.Add(replacement);
         var report = Button("准备报告正式测线数据", (_, _) => RunUi("准备报告正式测线数据", PrepareReportFormalSource), UiButtonRole.Subtle);
         outputActions.Controls.Add(report); _rawProcessingActions.Add(report);
@@ -247,6 +251,7 @@ public sealed partial class MainForm
 
     private void ResetProcessingReview()
     {
+        _pointMap=null;
         // Shared action controls belong to the main workspace, never to a disposable review session.
         if (_processingSourceActions is not null) _processingIdleActions.Controls.Add(_processingSourceActions, 0, 0);
         if (_processingOutputActions is not null)
@@ -283,6 +288,7 @@ public sealed partial class MainForm
             UpdateProcessingContextStatus();
             return;
         }
+        RequireCurrentFieldClock();
         if (ProcessingReviewIsCurrent()) { _processingReview!.ActivateReviewWorkspace(); return; }
         if (_processingReview?.HasUnsavedWorkspaceReview == true &&
             !ConfirmContextSwitch("更新分线核验")) return;
@@ -396,6 +402,7 @@ public sealed partial class MainForm
         }
         if (_fieldDiurnalDatumNt.Value != 0 && !_fieldDiurnalDatumConfirmed.Checked)
             throw new InvalidOperationException("请确认非零 Datum，或恢复为 0。");
+        RequireCurrentFieldClock();
         var analysis = _fieldMagRawAnalysis ?? _fieldMagDataAnalysis ??
             throw new InvalidOperationException("请先扫描当前工区数据。");
         string output = EnsureManagedOutputDirectory("processing_diurnal", "生成完整日变");

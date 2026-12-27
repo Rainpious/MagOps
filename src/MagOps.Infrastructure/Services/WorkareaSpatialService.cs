@@ -142,6 +142,7 @@ public sealed class WorkareaSpatialService
     {
         ProjectTimeZoneId = timeZoneId ?? source.ProjectTimeZoneId,
         SourceDirectory = source.SourceDirectory, Fingerprint = screened.Fingerprint,
+        ClockTrace = source.ClockTrace,
         Files = source.Files, UavSamples = screened.IncludedSamples, BaseSamples = source.BaseSamples,
         GsmSessions = source.GsmSessions, QualityIssues = source.QualityIssues, GemLinkJobs = source.GemLinkJobs
     };
@@ -149,6 +150,7 @@ public sealed class WorkareaSpatialService
     public static FieldMagFolderAnalysis WithTimeZone(FieldMagFolderAnalysis source, string timeZoneId) => new()
     {
         ProjectTimeZoneId = timeZoneId, SourceDirectory = source.SourceDirectory, Fingerprint = source.Fingerprint,
+        ClockTrace = source.ClockTrace,
         Files = source.Files, UavSamples = source.UavSamples, BaseSamples = source.BaseSamples,
         GsmSessions = source.GsmSessions, QualityIssues = source.QualityIssues, GemLinkJobs = source.GemLinkJobs
     };

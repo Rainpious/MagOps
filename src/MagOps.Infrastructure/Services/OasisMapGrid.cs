@@ -9,6 +9,28 @@ public sealed record OasisGapReport(double LongestGapM, int ComparedSections, Oa
 
 public sealed record OasisMapGrid(int Width, int Height, double X, double Y, double Cell, float[] Values)
 {
+    // Use physical values, never palette classes or the clipped display limits.
+    public double? AutomaticContourInterval(CancellationToken token)
+    {
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
+        for (int n = 0; n < Values.Length; n++)
+        {
+            if ((n & 65535) == 0) token.ThrowIfCancellationRequested();
+            if (!float.IsFinite(Values[n])) continue;
+            min = Math.Min(min, Values[n]);
+            max = Math.Max(max, Values[n]);
+        }
+        return ContourStep(min, max);
+    }
+
+    public static double? ContourStep(double min, double max)
+    {
+        if (!(max > min) || !double.IsFinite(max - min)) return null;
+        double target = (max - min) / 12;
+        double power = Math.Pow(10, Math.Floor(Math.Log10(target)));
+        return power * ((target / power) switch { < 1.5 => 1, < 3.5 => 2, < 7.5 => 5, _ => 10 });
+    }
+
     public static OasisMapGrid Read(string grd, string xyz) => Read(grd, xyz, CancellationToken.None);
 
     public static OasisMapGrid Read(string grd, string xyz, CancellationToken token)
@@ -57,7 +79,7 @@ public sealed record OasisMapGrid(int Width, int Height, double X, double Y, dou
         return field;
     }
 
-    private bool HasData(double x, double y)
+    internal bool HasData(double x, double y)
     {
         int col = (int)Math.Round((x - X) / Cell), row = (int)Math.Round((y - Y) / Cell);
         return (uint)col < Width && (uint)row < Height && float.IsFinite(Values[row * Width + col]);

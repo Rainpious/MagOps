@@ -60,7 +60,11 @@ public sealed record OasisMapLegend(string Name, string Title, string Unit, doub
     public OasisPlotExtent? Extent { get; init; }
     public OasisColourTransform? Transform { get; init; }
     public string Palette { get; init; } = "";
-    public string Caption => Transform?.OasisZone != null ? $"Oasis 原生 · {Palette} · {Method} · {Transform.Colours.Length} 级" : Method == "全量程" ? Method :
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? ContourInterval { get; init; }
+    public string Caption => ContourInterval is double step
+        ? $"{ColourCaption} · 等值距 {step:G6} {Unit}" : ColourCaption;
+    private string ColourCaption => Transform?.OasisZone != null ? $"Oasis 原生 · {Palette} · {Method} · {Transform.Colours.Length} 级" : Method == "全量程" ? Method :
         string.Create(CultureInfo.InvariantCulture, $"{Method} · 超限 {100d * ClippedCells / ValidCells:F2}%");
 }
 

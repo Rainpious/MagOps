@@ -6,7 +6,11 @@ MagOps is a Windows desktop workspace for magnetic-survey project organization, 
 
 ## 下载与运行
 
-从 [Releases](https://github.com/Rainpious/MagOps/releases) 下载 Windows x64 ZIP，完整解压后运行 `MagOps.exe`。发行包自带 .NET 运行时，无需单独安装；命令行工具位于 `cli/MagOps.Cli.exe`。当前版本为 1.0.2，仍在持续开发和实机验收。
+从 [Releases](https://github.com/Rainpious/MagOps/releases) 下载 Windows x64 ZIP，完整解压后运行 `MagOps.exe`。发行包自带 .NET 运行时，无需单独安装；命令行工具位于 `cli/MagOps.Cli.exe`。当前版本为 1.0.3，仍在持续开发和实机验收。
+
+## 数据处理与成图
+
+在「成果 → 数据处理与成图」载入 CSV 或 CSV.GZ，先核对磁场列、投影和处理历史。左侧选择处理步骤，中间比较图件和差值，右侧调整参数。方向改正默认仅估计。可分别采用测点、网格或图件。静态试验可独立验算噪声和一致性。
 
 ## 质量验算
 
@@ -22,7 +26,7 @@ MagOps is a Windows desktop workspace for magnetic-survey project organization, 
 
 ## 切割线作业航线
 
-进入“绘制航线 → 切割线设计”，从工区边界布设成对切割线，在架次列表或地图上选择执行段。架次旁分别显示含起降往返的预计飞行航程和写入 KML 的作业航程。点击“按架次导出 KML”，每个架次得到一个文件，按飞行顺序连接切割线执行段。启用地形高程时，程序使用工区 DEM 和设置的目标离地高度沿线取高。
+进入“绘制航线 → 切割线设计”，从工区边界布设成对切割线，在架次列表或地图上选择执行段。架次旁分别显示含起降往返的预计飞行航程和写入 KML 的作业航程。点击“按架次导出 KML”，每个架次得到一个文件，按飞行顺序连接切割线执行段。按架次导出会读取工区绑定的 DEM 与航线页的离地高度。请先核对起降侧、执行顺序和地形覆盖。
 
 ## 报告编写
 

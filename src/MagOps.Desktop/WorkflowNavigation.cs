@@ -58,13 +58,22 @@ internal sealed class WorkflowNavigation : TableLayoutPanel
             Width = 240, MaxDropDownItems = 12, Margin = new Padding(6, 0, 0, 0)
         };
         _picker.Items.AddRange(choices.Select(p => new PageChoice(p)).ToArray());
+        bool navigatingPicker = false;
         void NavigateFromPicker()
         {
-            if (_syncingPicker || _picker.SelectedItem is not PageChoice choice || choice.Page.FeatureId == _activeFeature)
+            if (navigatingPicker || _syncingPicker || _picker.SelectedItem is not PageChoice choice || choice.Page.FeatureId == _activeFeature)
                 return;
             bool restoreFocus = _picker.ContainsFocus;
-            if (!navigate(choice.Page.FeatureId)) SelectFeature(_activeFeature);
-            if (restoreFocus && _picker.CanFocus) _picker.Focus();
+            navigatingPicker = true;
+            try
+            {
+                // Closing the dropdown can raise another selection notification.
+                if (_picker.DroppedDown) _picker.DroppedDown = false;
+                if (!navigate(choice.Page.FeatureId) || _activeFeature != choice.Page.FeatureId)
+                    SelectFeature(_activeFeature);
+                if (restoreFocus && _picker.CanFocus) _picker.Focus();
+            }
+            finally { navigatingPicker = false; }
         }
         _picker.SelectionChangeCommitted += (_, _) => NavigateFromPicker();
         _picker.SelectedIndexChanged += (_, _) =>

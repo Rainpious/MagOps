@@ -106,7 +106,9 @@ internal static class UiTheme
                 observedButton.DpiChangedAfterParent += (_, _) => UiComponents.FitButtonHeight(observedButton);
                 _ = new WorkspaceButtonAppearance(observedButton);
             }
-            if (control is TextBox or ComboBox or RichTextBox)
+            // System combos paint their own hot and focus frames. A second outline
+            // after WM_PAINT competes with the native hover animation.
+            if (control is TextBox or RichTextBox or ComboBox { FlatStyle: not FlatStyle.System })
                 _ = new WorkspaceFieldBorder(control);
             if (control is ListBox { DrawMode: DrawMode.Normal } observedList)
             {

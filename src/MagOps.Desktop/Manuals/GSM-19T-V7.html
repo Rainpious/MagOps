@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1730">
+<title>GSM-19T V7 外业操作互动指南｜精简版</title>
+<style>
+:root{
+  --bg:#eef3f8;--card:#fff;--ink:#172033;--muted:#667085;--navy:#0b1730;--line:#dbe3ec;
+  --p0:#c62828;--p1:#d96b18;--p2:#9a7800;--ok:#177245;--r:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  line-height:1.6;-webkit-font-smoothing:antialiased;
+}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.shell{max-width:760px;margin:auto;padding-bottom:82px}
+.hero{
+  color:#fff;background:linear-gradient(145deg,#081226,#17315b);
+  padding:calc(22px + env(safe-area-inset-top)) 17px 20px;border-radius:0 0 28px 28px
+}
+.eyebrow{display:flex;gap:7px;flex-wrap:wrap}
+.badge{font-size:12px;padding:5px 9px;border-radius:999px;background:#ffffff1a;border:1px solid #ffffff2a}
+.hero h1{font-size:27px;line-height:1.18;margin:12px 0 7px}
+.hero p{margin:0;color:#ced8e6;font-size:14px}
+.hero-actions{display:grid;grid-template-columns:1.3fr 1fr;gap:9px;margin-top:15px}
+.hero button{border:0;border-radius:13px;min-height:46px;font-weight:800}
+.hero button:first-child{background:#fff;color:var(--navy)}
+.hero button:last-child{background:#ffffff18;color:white;border:1px solid #ffffff2a}
+main{padding:13px}
+.page{display:none}
+.page.active{display:block;animation:fade .18s ease}
+@keyframes fade{from{opacity:.4;transform:translateY(4px)}to{opacity:1;transform:none}}
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:15px;margin-bottom:11px;box-shadow:0 3px 14px rgba(11,23,48,.045)
+}
+.kicker{font-size:12px;color:var(--muted);font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+h2{font-size:20px;line-height:1.3;margin:5px 0 12px}
+h3{font-size:16.5px;margin:16px 0 8px}
+p{margin:8px 0}
+.small{font-size:12.5px;color:var(--muted)}
+.level{border-left:5px solid;border-radius:13px;padding:12px 13px;margin:8px 0}
+.level b{display:block;margin-bottom:3px}
+.p0{border-color:var(--p0);background:#fff5f5}.p0 b{color:var(--p0)}
+.p1{border-color:var(--p1);background:#fff8f2}.p1 b{color:var(--p1)}
+.p2{border-color:#d1aa21;background:#fffbee}.p2 b{color:#7a5e00}
+.notice{background:#f7fafc;border:1px dashed #aebcca;border-radius:13px;padding:11px 12px;font-size:13px;color:#475467}
+.flow{display:flex;flex-direction:column}
+.step{position:relative;padding:0 0 17px 34px}
+.step:before{content:"";position:absolute;left:10px;top:22px;bottom:-1px;width:2px;background:var(--line)}
+.step:last-child:before{display:none}
+.dot{position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--navy);color:white;font-size:11px;font-weight:800}
+.step h4{margin:0 0 3px;font-size:15px}.step p{margin:0;color:#475467;font-size:13.5px}
+.checklist{display:flex;flex-direction:column;gap:8px}
+.checkitem{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:13px;background:white}
+.checkitem input{width:20px;height:20px;margin-top:2px;flex:0 0 auto}
+.checkitem label{font-size:14px}
+.progress-line{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px}
+.progress{height:10px;background:#e7edf4;border-radius:999px;overflow:hidden}.progress span{display:block;height:100%;width:0;background:var(--ok);transition:.2s}
+.path{
+  white-space:pre-wrap;background:#0e1729;color:#dbeafe;border-radius:13px;padding:11px 12px;
+  font:600 13px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace
+}
+.kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f6;border:1px solid #d8e0e9;border-bottom-width:2px;padding:2px 6px;border-radius:6px;font-weight:800}
+details{background:white;border:1px solid var(--line);border-radius:14px;margin:8px 0;overflow:hidden}
+summary{list-style:none;padding:13px 42px 13px 13px;font-weight:800;position:relative}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";position:absolute;right:14px;color:var(--muted);font-size:20px;top:11px}
+details[open] summary:after{content:"−"}
+.detail{border-top:1px solid var(--line);padding:13px;background:#fbfcfe}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btn{border:1px solid var(--navy);background:var(--navy);color:white;border-radius:12px;min-height:43px;padding:9px 13px;font-weight:800}
+.btn.light{background:white;color:var(--navy);border-color:var(--line)}
+.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:520px){.formgrid{grid-template-columns:1fr}}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.field input,.field select{width:100%;border:1px solid #cfd8e3;border-radius:12px;padding:10px 11px;min-height:44px;background:white}
+.result{margin-top:10px;background:#f7fafc;border:1px solid var(--line);border-radius:13px;padding:11px;font-size:14px}
+.result.ok{background:#effaf4;border-color:#b7e3c8;color:#145c39}
+.result.bad{background:#fff4f3;border-color:#f3beb9;color:#9c2620}
+.quickgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.quick{border:1px solid var(--line);background:#f8fafc;border-radius:14px;padding:12px;text-align:left;min-height:90px}
+.quick strong{display:block;margin-bottom:3px}.quick span{font-size:12px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:#475467;background:#f8fafc}
+.bottom{
+  position:fixed;z-index:30;left:50%;transform:translateX(-50%);bottom:0;width:min(760px,100%);
+  padding:7px 7px calc(7px + env(safe-area-inset-bottom));background:#fffffff2;backdrop-filter:blur(14px);
+  border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr)
+}
+.navbtn{border:0;background:transparent;color:#667085;border-radius:12px;min-height:51px;font-size:11px}
+.navbtn b{display:block;font-size:18px;line-height:1.1;margin-bottom:3px}.navbtn.active{background:#edf2f8;color:var(--navy);font-weight:800}
+.search{display:flex;gap:7px;align-items:center;margin-bottom:10px}
+.search input{width:100%;border:1px solid var(--line);border-radius:13px;padding:10px 12px;min-height:44px;background:white}
+.hidden{display:none!important}
+@media print{.bottom,.no-print{display:none!important}.shell{max-width:none;padding:0}.page{display:block!important}.hero{border-radius:0}body{background:white}.card{break-inside:avoid;box-shadow:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="hero">
+  <div class="eyebrow"><span class="badge">GSM-19T · V7</span><span class="badge">外业操作精简版</span><span class="badge">手机离线可用</span></div>
+  <h1>航磁地面基站<br>现场操作互动指南</h1>
+  <p>只保留外业真正会用到的内容：飞前设置、启动、监控、停止、下载、单点检查和常见故障。</p>
+  <div class="hero-actions no-print">
+    <button onclick="go('flow')">▶ 开始今日作业</button>
+    <button onclick="go('fault')">🛠 出问题了</button>
+  </div>
+</header>
+
+<main>
+<section class="page active" id="page-home">
+  <div class="card">
+    <div class="kicker">先记住</div><h2>4 条绝不能犯的错误</h2>
+    <div class="level p0"><b>时间系统不能混用</b>航空、导航/GPS、Base、后处理必须同一时间基准，推荐 UTC。</div>
+    <div class="level p0"><b>Base 开始后 Sensor 不能动</b>位置、方向、高度、支杆姿态不要改。</div>
+    <div class="level p0"><b>飞行有效时段不要无故停止 Base</b>停止后再启动会新建文件，并造成时间序列中断。</div>
+    <div class="level p0"><b>明显人工磁干扰不能当自然日变</b>车辆、铁器、发电机、电力设施等异常必须识别并记录。</div>
+    <div class="notice"><b>现场原则：</b>时间不确定，不放飞；基站不稳定，不放飞；Sensor 被移动，不隐瞒。</div>
+  </div>
+
+  <div class="card">
+    <div class="kicker">30 秒看懂</div><h2>一天只做这 5 件事</h2>
+    <div class="flow">
+      <div class="step"><span class="dot">1</span><h4>到站检查</h4><p>站址、Sensor、电缆、电池、周边磁环境。</p></div>
+      <div class="step"><span class="dot">2</span><h4>设参数</h4><p>Time → Base Mode → File → Cycle → Tuning → AC Filter。</p></div>
+      <div class="step"><span class="dot">3</span><h4>A-Start 并观察</h4><p>开始后至少观察 5–10 min，确认 Time / Field / Quality / Noise / 环境稳定。</p></div>
+      <div class="step"><span class="dot">4</span><h4>飞行期间别动</h4><p>Sensor 不动、Base 不停、异常事件记时间。</p></div>
+      <div class="step"><span class="dot">5</span><h4>飞后延长、1+C 停止、下载</h4><p>末架次后按项目要求继续记录，再停止并核对文件、下载保存。</p></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="kicker">快捷入口</div><h2>现场最常用</h2>
+    <div class="quickgrid">
+      <button class="quick" onclick="go('flow')"><strong>📋 一步一步操作</strong><span>今日作业打勾版</span></button>
+      <button class="quick" onclick="go('manual');openD('time')"><strong>⏱ 时间设置</strong><span>UTC / GPS / 有线同步</span></button>
+      <button class="quick" onclick="go('manual');openD('mobile')"><strong>📍 Mobile 单点</strong><span>候选点 / Repeat / Noise</span></button>
+      <button class="quick" onclick="go('fault')"><strong>🛠 故障排查</strong><span>按现象直接处理</span></button>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="page-flow">
+  <div class="card">
+    <div class="kicker">今日外业</div><h2>标准作业流程</h2>
+    <div class="progress-line"><span>完成度</span><b id="pct">0%</b></div>
+    <div class="progress"><span id="bar"></span></div>
+
+    <h3>① 飞前到站</h3>
+    <div class="checklist" id="list">
+      <div class="checkitem"><input type="checkbox" data-k="1"><label>站区没有新增车辆、机械、施工、发电机、钢构或明显电力干扰。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="2"><label>Sensor、非磁性支杆、电缆固定可靠；位置、方向、高度符合既定方案。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="3"><label>电池 / 外部电源能覆盖：飞前稳定 + 全架次 + 飞后延长 + 余量。</label></div>
+
+      <h3>② 开机与参数</h3>
+      <div class="checkitem"><input type="checkbox" data-k="4"><label>按 <span class="kbd">B</span> 开机。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="5"><label><b>Time：</b>确认项目时间系统，推荐 UTC；若 GPS 启用，按 UTC 管理。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="6"><label><b>Base Mode：</b><span class="kbd">A-Survey → survey mode → C-change → B-base</span>。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="7"><label><b>File：</b>设为当天项目规则文件名。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="8"><label><b>Cycle：</b>按项目要求；无特别规定且条件允许时优先 3 s / 5 s。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="9"><label><b>Tuning：</b>常规 Tune Initialize = YES、Auto Tune = YES。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="10"><label><b>AC Filter：</b>中国大陆常用 50 Hz。</label></div>
+
+      <h3>③ 启动与放飞前确认</h3>
+      <div class="checkitem"><input type="checkbox" data-k="11"><label>按 <span class="kbd">A-Start</span> 启动 Base。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="12"><label>至少观察 5–10 min：Time 连续、Field 无孤立跳点、Signal Quality 稳定、Noise 正常、无 ERROR。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="13"><label>确认站区没有新出现车辆 / 发电机 / 施工等干扰后，再通知飞行组。</label></div>
+
+      <h3>④ 飞行期间</h3>
+      <div class="checkitem"><input type="checkbox" data-k="14"><label>Sensor 不动，支杆不调，不在 Sensor 旁放工具，不无故插拔电缆。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="15"><label>Base 不无故停止；车辆、人员、发电机、掉电等异常事件记录准确时间。</label></div>
+
+      <h3>⑤ 飞后</h3>
+      <div class="checkitem"><input type="checkbox" data-k="16"><label>最后有效航磁段结束后，继续记录项目规定时间；无更严格规定时可约 30 min。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="17"><label>记录停止时间，按 <span class="kbd">1 + C</span> 停止 Base。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="18"><label><span class="kbd">C-Info → D-dir</span> 核对文件；确认当天文件、起止时间和是否异常分文件。</label></div>
+      <div class="checkitem"><input type="checkbox" data-k="19"><label>准备 GEMLinkW / 串口，执行 <span class="kbd">1-Send</span> 下载；确认文件可读后再离场。</label></div>
+    </div>
+    <div class="btnrow no-print"><button class="btn light" onclick="resetFlow()">重置今日流程</button></div>
+  </div>
+
+  <div class="card">
+    <div class="kicker">一眼看懂</div><h2>飞前检查顺序</h2>
+    <div class="path">Battery
+↓
+Sensor / Cable
+↓
+Time & Time Zone
+↓
+Survey Mode = Base
+↓
+File
+↓
+Cycle Time
+↓
+Tuning
+↓
+AC Filter
+↓
+短时稳定性检查
+↓
+A-Start</div>
+  </div>
+</section>
+
+<section class="page" id="page-manual">
+  <div class="card">
+    <div class="kicker">快速查阅</div><h2>实际操作说明</h2>
+    <div class="search no-print"><input id="search" placeholder="搜索：UTC、1+C、Noise、SEND…" oninput="filterDetails()"></div>
+
+    <details id="keys"><summary>按键与常用菜单</summary><div class="detail">
+      <p><b>开机：</b><span class="kbd">B</span>　<b>关机：</b><span class="kbd">O + F</span>　<b>多数菜单返回 Main Menu：</b><span class="kbd">1 + C</span></p>
+      <table>
+        <tr><th>入口</th><th>用途</th></tr>
+        <tr><td>A-Survey</td><td>Base / Mobile、Time、File、Cycle、Tuning、AC Filter</td></tr>
+        <tr><td>C-Info</td><td>Directory、RS-232、文件回看</td></tr>
+        <tr><td>E-Time-Synch</td><td>两台仪器有线时间同步</td></tr>
+        <tr><td>1-Send</td><td>下载数据到电脑</td></tr>
+        <tr><td>F-GPS</td><td>GPS 配置 / UTC 同步（有对应选件时）</td></tr>
+      </table>
+      <p><b>Survey Menu：</b><span class="kbd">F</span> 前移、<span class="kbd">B</span> 后移、<span class="kbd">C-change</span> 修改、<span class="kbd">A-start</span> 开始。</p>
+    </div></details>
+
+    <details id="site"><summary>站址与 Sensor 安装</summary><div class="detail">
+      <div class="level p0"><b>远离这些对象</b>车辆道路、铁门/钢构、发电机、泵站、输电线、变压器、电气柜、地下电缆、大电流设备、废钢/油桶，以及 Sensor 附近移动的手机、对讲机、工具和个人磁性物件。</div>
+      <p><b>候选点：</b>建议选 3–5 个位置，每处 Repeat 5–10 次，比较重复性、Signal Quality、Noise，并观察车辆/人员经过时是否跳变。</p>
+      <p><b>正式开始后：</b>位置、高度、方向、支杆姿态不要变。若确需移动，应停止当前 Base，并记录移动时间。</p>
+    </div></details>
+
+    <details id="time"><summary>时间设置 / GPS / 有线同步</summary><div class="detail">
+      <div class="level p0"><b>时间是最高优先级</b>一个项目只能有一个明确时间基准，推荐 UTC。</div>
+      <p><b>手工设时：</b></p>
+      <div class="path">Main Menu → A-Survey
+F/B 移动到 time → C-change
+输入 wyymmddhhmmss</div>
+      <p><code>w</code> 为星期（1=Monday，7=Sunday），其后为 yy mm dd hh mm ss。设完后必须重新核对日期、小时、分钟、秒。</p>
+      <p><b>GPS：</b>启用内置 GPS 时，GPS 会用 UTC 覆盖本地手工时间。</p>
+      <p><b>有线同步：</b></p>
+      <div class="path">Main Menu → E-Time-Synch
+连接 6-pin ↔ 6-pin 同步线
+两台按 C
+先在时间错误的仪器按 B-destination
+再在时间正确的仪器按 A-source</div>
+      <div class="level p0"><b>顺序不能反</b>Destination = 被校准；Source = 时间正确。</div>
+
+      <h3>时间输入串生成</h3>
+      <div class="formgrid">
+        <div class="field"><label>日期</label><input id="tcDate" type="date"></div>
+        <div class="field"><label>时间</label><input id="tcTime" type="time" step="1" value="09:30:00"></div>
+      </div>
+      <div class="btnrow no-print"><button class="btn" onclick="makeCode()">生成输入串</button></div>
+      <div id="codeOut" class="result">等待输入。</div>
+    </div></details>
+
+    <details id="base"><summary>Base 设置与启动</summary><div class="detail">
+      <div class="path">Main Menu → A-Survey
+survey mode → C-change → B-base</div>
+      <p><b>File：</b>Base 文件扩展名为 <code>.b</code>；修改 Survey Mode、跨午夜、停止后再启动，都可能产生新文件。</p>
+      <p><b>Cycle：</b>表示连续读数间隔。项目无其他规定且电量/存储允许时，优先 3 s / 5 s。</p>
+      <p><b>Tuning：</b>常规 Tune Initialize = YES，Auto Tune = YES。</p>
+      <p><b>AC Filter：</b>中国大陆一般 50 Hz。</p>
+      <p><b>启动：</b>确认 Time / File / Cycle / Tuning / AC Filter / Sensor / 电池 / 环境后，按 <span class="kbd">A-Start</span>。</p>
+      <div class="level p1"><b>启动后至少观察 5–10 min</b>确认时间连续、Field 稳定、Signal Quality 稳定、Noise 正常、没有 ERROR。</div>
+    </div></details>
+
+    <details id="monitor"><summary>飞行期间怎么监控</summary><div class="detail">
+      <p>飞行期间只做三件事：</p>
+      <p>① <b>保持不动：</b>Sensor、支杆、电缆、周边环境不变。</p>
+      <p>② <b>不要乱停：</b>不要无故停止 / 重启 Base。</p>
+      <p>③ <b>异常记时间：</b>车辆通过、发电机启动、人员进入、掉电/重启等事件记录准确时间。</p>
+    </div></details>
+
+    <details id="stop"><summary>正确停止 Base</summary><div class="detail">
+      <p>停止前确认最后一个需要日变改正的架次已经结束，并完成项目规定的飞后延长记录。</p>
+      <div class="path">记录 Base Stop Time
+↓
+1 + C
+↓
+Main Menu
+↓
+C-Info → D-dir 核对文件</div>
+      <div class="level p0"><b>不要把 Base 当 Mobile 随意“暂停再继续”</b>Base 一旦停止后再启动，会建立新文件。</div>
+    </div></details>
+
+    <details id="mobile"><summary>Mobile 单点 / Repeat / Noise</summary><div class="detail">
+      <div class="path">Main Menu → A-Survey
+survey mode → C-change → A-mobile
+设置 Time / File / Tuning / AC Filter
+A-Start → Reading</div>
+      <p>Mobile 不是自动连续循环。每次读数完成后会自动写入内存。</p>
+      <p><b>同一点 Repeat：</b>Reading Menu → <span class="kbd">1-repeat</span>。候选点建议每处 5–10 次。</p>
+      <p><b>Noise：</b>Reading → A-menu → 0-noise。原厂说明 100 或更低为正常范围，持续 &gt;100 应先查干扰源。</p>
+      <p><b>Signal Quality：</b>两位状态码，不是百分比；持续明显下降时要查原因。</p>
+    </div></details>
+
+    <details id="download"><summary>现场下载数据</summary><div class="detail">
+      <p><b>串口典型设置：</b><code>115200 / 8-N-1</code>；仪器端与电脑端 Baud 必须一致。</p>
+      <div class="path">GSM-19T 6-pin
+↓
+数据/串口线
+↓
+DB9 RS-232
+↓
+USB-RS232（如需）
+↓
+Windows / GEMLinkW</div>
+      <p><b>SEND：</b></p>
+      <div class="path">电脑端先准备接收
+Main Menu → 1-Send
+选择文件号
+C-change-number → F-ok
+按提示选择 Default / Custom
+开始传输</div>
+      <div class="level p0"><b>下载成功并确认文件可读前，不要删除仪器原始文件</b></div>
+    </div></details>
+  </div>
+</section>
+
+<section class="page" id="page-fault">
+  <div class="card">
+    <div class="kicker">现场故障</div><h2>按现象直接排查</h2>
+    <div class="field"><label>现在遇到什么问题？</label>
+      <select id="faultSel" onchange="showFault()">
+        <option value="">请选择…</option>
+        <option value="nofield">无磁场读数</option>
+        <option value="lowq">Signal Quality 持续低</option>
+        <option value="noise">Noise &gt;100</option>
+        <option value="spike">磁场孤立跳几十～数百 nT</option>
+        <option value="step">磁场出现永久阶跃</option>
+        <option value="mismatch">Base 与航空时间对不上</option>
+        <option value="nodata">下载无数据</option>
+        <option value="garbled">下载乱码</option>
+        <option value="multi">一天多个 .b 文件</option>
+        <option value="tune">自动 Tune 失败</option>
+        <option value="midnight">跨日出现新文件</option>
+        <option value="short">下载文件异常短</option>
+      </select>
+    </div>
+    <div id="faultOut" class="result">选择现象后显示处理顺序。</div>
+  </div>
+
+  <div class="card">
+    <div class="kicker">最常见的 4 个坑</div><h2>先排这些</h2>
+    <div class="level p1"><b>Base 与航空差整小时</b>先查 UTC / Local、日期、仪器时钟，不要先怀疑磁场。</div>
+    <div class="level p1"><b>Noise 持续高</b>先查电力线、发电机、电气设备、站址，不要靠反复 Tuning 解决。</div>
+    <div class="level p1"><b>一天多个 .b 文件</b>先查是否有人停止 / 重启 Base，或是否跨午夜。</div>
+    <div class="level p1"><b>永久阶跃</b>优先怀疑 Sensor / 支杆被移动，按分段 Base 处理并查现场记录。</div>
+  </div>
+</section>
+</main>
+</div>
+
+<nav class="bottom no-print">
+  <button class="navbtn active" data-page="home" onclick="go('home')"><b>⌂</b>首页</button>
+  <button class="navbtn" data-page="flow" onclick="go('flow')"><b>☑</b>流程</button>
+  <button class="navbtn" data-page="manual" onclick="go('manual')"><b>≡</b>操作</button>
+  <button class="navbtn" data-page="fault" onclick="go('fault')"><b>⚠</b>故障</button>
+</nav>
+
+<script>
+const P='gsm19t_field_';
+const fault={
+  nofield:['Sensor → 电缆 → Sensor 方向 → Tuning','先排环境和连接，再查硬件。'],
+  lowq:['高梯度 → Sensor 方向 → Noise','必要时换点 / 调整后重新验证。'],
+  noise:['输电线 / 发电机 / 电气设备 / 电缆 / 外部电源距离','优先消除干扰或换站，不要靠反复 Tuning。'],
+  spike:['车辆 / 人员 / 铁器','查现场事件时间并标记异常。'],
+  step:['Sensor 被移动 / 支杆变化','停止并记录，移动前后按不同 Base 段处理。'],
+  mismatch:['UTC/Local → 日期 → 时钟','先修正时间系统，不能靠插值解决。'],
+  nodata:['COM → 线缆 → 文件选择','从物理连接开始排查。'],
+  garbled:['Baud 不一致','两端统一 Baud，典型 115200 / 8-N-1。'],
+  multi:['Base 停止/重启 → 是否跨午夜','结合时间和现场记录判断。'],
+  tune:['强噪声 / 高梯度 / Sensor 方向','优先换站或改善环境，再处理初始场。'],
+  midnight:['V7 正常跨日分文件机制','不是故障，确认时间连续即可。'],
+  short:['选错文件 / 传输中断','回 C-Info → D-dir 核对文件和条数。']
+};
+function go(name){
+  document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
+  document.getElementById('page-'+name).classList.add('active');
+  document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active',b.dataset.page===name));
+  location.hash=name;window.scrollTo({top:0,behavior:'smooth'});
+}
+function openD(id){
+  setTimeout(()=>{const d=document.getElementById(id);d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'})},120)
+}
+function load(){
+  document.querySelectorAll('[data-k]').forEach(x=>{
+    x.checked=localStorage.getItem(P+x.dataset.k)==='1';
+    x.addEventListener('change',()=>{localStorage.setItem(P+x.dataset.k,x.checked?'1':'0');progress()})
+  });
+  progress();
+  const d=new Date();document.getElementById('tcDate').value=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const h=location.hash.replace('#','');if(['home','flow','manual','fault'].includes(h))go(h)
+}
+function progress(){
+  const all=[...document.querySelectorAll('[data-k]')],done=all.filter(x=>x.checked).length,p=all.length?Math.round(done/all.length*100):0;
+  document.getElementById('pct').textContent=p+'%';document.getElementById('bar').style.width=p+'%';
+}
+function resetFlow(){document.querySelectorAll('[data-k]').forEach(x=>{x.checked=false;localStorage.removeItem(P+x.dataset.k)});progress()}
+function makeCode(){
+  const ds=document.getElementById('tcDate').value,ts=document.getElementById('tcTime').value,o=document.getElementById('codeOut');
+  if(!ds||!ts){o.className='result bad';o.textContent='请填写日期和时间。';return}
+  const [y,m,d]=ds.split('-').map(Number),[hh,mm,ss0]=ts.split(':').map(Number),ss=Number.isFinite(ss0)?ss0:0;
+  let w=new Date(y,m-1,d,12).getDay();if(w===0)w=7;const pad=n=>String(n).padStart(2,'0');
+  const code=`${w}${pad(y%100)}${pad(m)}${pad(d)}${pad(hh)}${pad(mm)}${pad(ss)}`;
+  o.className='result ok';o.innerHTML=`输入串：<b><code>${code}</code></b><br><span class="small">设置后必须再次核对仪器日期与时分秒。</span>`;
+}
+function showFault(){
+  const v=document.getElementById('faultSel').value,o=document.getElementById('faultOut');
+  if(!v){o.textContent='选择现象后显示处理顺序。';return}
+  const [a,b]=fault[v];o.innerHTML=`<b>优先排查：</b>${a}<br><b>处理原则：</b>${b}`;
+}
+function filterDetails(){
+  const q=document.getElementById('search').value.trim().toLowerCase();
+  document.querySelectorAll('#page-manual details').forEach(d=>{
+    const hit=!q||d.textContent.toLowerCase().includes(q);
+    d.classList.toggle('hidden',!hit);if(q&&hit)d.open=true;
+  })
+}
+document.addEventListener('DOMContentLoaded',load);
+</script>
+
+</body>
+</html>

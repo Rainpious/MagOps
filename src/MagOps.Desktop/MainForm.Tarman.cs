@@ -44,6 +44,11 @@ public sealed partial class MainForm
         }
         if (action == "导出塔尔曼交付稿")
         {
+            if (_nativeReportWorkspace == null)
+            {
+                ExportCheckedWorkfile(path, report.Export);
+                return;
+            }
             string? destination = ChooseReportWorkfile(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "_交付稿.docx", action);
             if (destination is null) return;
             report.Export(path, destination);

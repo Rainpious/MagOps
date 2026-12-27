@@ -266,7 +266,8 @@ public sealed class CoordinateRegistryService
             ("UTM带号", parameters.Kind == CoordinateProjectionKind.Utm ? parameters.UtmZone.ToString(CultureInfo.InvariantCulture) : "不适用"),
             ("UTM半球", parameters.Kind == CoordinateProjectionKind.Utm ? (parameters.SouthernHemisphere ? "S" : "N") : "不适用"),
             ("经纬度基准", parameters.Kind == CoordinateProjectionKind.GaussKruger ? parameters.Datum : "WGS84 (EPSG:4326)"),
-            ("基准转换", parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning : "不执行基准转换")
+            ("基准转换", parameters.Kind == CoordinateProjectionKind.KertauRsoMalaya ? CoordinateProjectionService.RsoWarning :
+                parameters.Kind == CoordinateProjectionKind.Gdm2000Rso ? CoordinateProjectionService.GdmWarning : "不执行基准转换")
         }).Concat(CoordinateProjectionService.DefinitionParameters(parameters).Select(p => (p.Name, p.Value)))
           .Concat(includeAreaMeasurement ? MeasurementParameters(batch, parameters) : []).ToArray();
 

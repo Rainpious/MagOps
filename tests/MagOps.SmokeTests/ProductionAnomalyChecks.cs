@@ -98,26 +98,124 @@ internal static class ProductionAnomalyChecks
                 "saved review replays the same anomaly-filtered selection");
             var exporter = new DiurnalCorrectionExportService();
             var models = IgrfDatParser.Load(Path.Combine(AppContext.BaseDirectory, "config", "geomagnetics", "igrf.dat"));
+            // Hold line assignment fixed while varying only the clock in the exported records.
+            var midnight = new DateTimeOffset(2026,9,26,0,0,0,TimeSpan.Zero);
+            var timedRows = rows.Select((s,i) => s with
+            {
+                TimestampUtc = midnight.AddSeconds(i - 4 + (i >= 7 ? 7 : 0) + (i >= 11 ? 8 : 0))
+            }).ToArray();
+            var timedAnalysis = new FieldMagFolderAnalysis
+            {
+                UavSamples = timedRows,
+                BaseSamples = timedRows.Select((s,i) => new Gsm19TCanonicalSample(s.TimestampUtc,49900,null,"clock-base",i,[])).ToArray()
+            };
+            var timedCorrections = exporter.Correct(timedAnalysis,new DiurnalCorrectionOptions()).Samples
+                .ToDictionary(x => x.RoverSourceFile+"\u001f"+x.RoverSourceRow);
+            var timeTrace = new Dictionary<int,MagneticSegmentAssignment>();
+            var fixedLines = MagneticSurveyLineSegmentationService.FromAudit(rows,[task],audit);
+            MagneticPreLevelProcessingService.WriteProcessingCsv(Path.Combine(root,"clock.csv"),timedRows,timedCorrections,
+                models,segmentation:fixedLines,recordExported:(s,a) => timeTrace.Add(s.SourceRecord,a!.Value));
+            Check(timeTrace[4].ValidInterval == timeTrace[3].ValidInterval && timeTrace[4].GapEvent == "",
+                "consecutive one-second UTC midnight crossing stays in one interval");
+            Check(timeTrace[7].ValidInterval == timeTrace[6].ValidInterval && timeTrace[7].GapEvent == "",
+                "eight-second boundary retained by current export policy");
+            Check(timeTrace[11].GapEvent == "TIME_GAP" && timeTrace[11].GapSeconds == 9 &&
+                timeTrace[11].ValidInterval != timeTrace[10].ValidInterval && timeTrace[11].LinePass == timeTrace[10].LinePass,
+                "nine-second clock jump splits numerical interval without creating a new flight pass");
             var result = exporter.WriteNativeCorrection(target, analysis, new DiurnalCorrectionOptions(), models,
                 surveyLines: [task], surveyLineFingerprint: "route", auditRequest: request);
+            Check(result.PreLevel.HeightExcursions.Count == 0, "no short excursion across an excluded interval");
+            var splitClock = new FieldMagFolderAnalysis
+            {
+                Fingerprint = "midnight-qc",
+                UavSamples = timedRows,
+                BaseSamples = [
+                    new Gsm19TCanonicalSample(midnight.AddSeconds(-4),49900,null,"pre",1,[]) {SessionStableId="one"},
+                    new Gsm19TCanonicalSample(midnight.AddSeconds(-1),49900,null,"pre",2,["LOW_SQ"]) {SessionStableId="one"},
+                    new Gsm19TCanonicalSample(midnight.AddSeconds(1),49901,null,"post",1,[]) {SessionStableId="two"},
+                    new Gsm19TCanonicalSample(timedRows[^1].TimestampUtc,49901,null,"post",2,[]) {SessionStableId="two"}
+                ]
+            };
+            var clockDraft = exporter.WriteNativeCorrection(Path.Combine(root,"midnight-qc"),splitClock,
+                new DiurnalCorrectionOptions(),models,auditRequest:new AuditProductionRequest(splitClock.Fingerprint,[],[],[],true));
+            string reviewText=File.ReadAllText(clockDraft.Files.Single(f=>f.EndsWith(".md")));
+            Check(clockDraft.Correction.UncorrectedCount==4 && reviewText.Contains("3 条未改正，`NO_BASE_AFTER`") &&
+                reviewText.Contains("1 条未改正，`NO_BASE_BEFORE`") && reviewText.Contains("不同会话") &&
+                reviewText.Contains("pre #1") && !reviewText.Contains("pre #2") &&
+                !File.ReadAllText(result.Files.Single(f=>f.EndsWith(".md"))).Contains("UTC 午夜两侧未改正记录"),
+                "UTC day endpoints are reported without cross-day interpolation or rejected base points");
+            var zeroRows = rows.Select((s,i) => i == 10 ? s with { Signal = 0 } : i == 11 ? s with { Signal=0, MagneticFieldNt=0, SensorStatus="" } : s).ToArray();
+            // Reproduce a saved selection made before the field quarantine was applied.
+            Check(audit.SelectedSamples.Any(s => s.SourceRecord == 10), "historical selection includes signal control");
+            var zeroResult = exporter.WriteNativeCorrection(Path.Combine(root,"zeroSignal"),
+                new FieldMagFolderAnalysis { UavSamples = zeroRows, BaseSamples = analysis.BaseSamples, Fingerprint = "zero-signal" },
+                new DiurnalCorrectionOptions(),models,null,[task],null,"synthetic replay","route",null,audit,null);
+            using (var source = File.OpenRead(zeroResult.Files.Single(f => f.Contains("production_trace") && f.EndsWith(".csv.gz"))))
+            using (var stream = new GZipStream(source,CompressionMode.Decompress))
+            using (var zeroTrace = new StreamReader(stream))
+            {
+                var traceLines = zeroTrace.ReadToEnd().Split('\n',StringSplitOptions.RemoveEmptyEntries);
+                Check(traceLines.Skip(1).Count(r => r.Trim().EndsWith("\"ZERO_SIGNAL\"")) == 2 &&
+                    traceLines[0].Trim().EndsWith(",SelectedGateObservation") &&
+                    traceLines.Skip(1).Any(r => r.Trim().EndsWith("\"ZERO_SIGNAL\"") && r.Split(',')[1]=="10") &&
+                    !zeroResult.FinalExportedRows.Any(r => r.Sample.SourceRecord is 10 or 11),
+                    "selected T-state zero signal is quarantined and explicitly traceable");
+            }
+            using (var file = File.OpenRead(zeroResult.CorrectedCsvPath))
+            using (var stream = new System.IO.Compression.GZipStream(file,System.IO.Compression.CompressionMode.Decompress))
+            using (var reader = new StreamReader(stream))
+            {
+                var row = reader.ReadToEnd().Split('\n').Single(x=>x.Contains("ZERO_RAW_MAG"));
+                Check(row.Contains("MISSING_SENSOR_STATUS") && row.Contains("ZERO_SIGNAL") && row.Contains("EXACT"),
+                    "audit distinguishes exact pairing from raw zero signal quarantine");
+            }
+            var spikes = rows.Select((s,i) => s with
+            {
+                Satellites = i switch { 9 => 2, 43 => 0, 44 => null, _ => s.Satellites },
+                AltitudeM = i switch { 9 => 0, 43 => 1400, >= 54 and <= 62 => 0, _ => s.AltitudeM }
+            }).ToArray();
+            var diagnostic = exporter.WriteNativeCorrection(Path.Combine(root, "height"),
+                new FieldMagFolderAnalysis { UavSamples = spikes, BaseSamples = analysis.BaseSamples, Fingerprint = "height-test" }, new DiurnalCorrectionOptions(), models,
+                surveyLines: [task], surveyLineFingerprint: "route", auditRequest: request with { SourceFingerprint = "height-test" });
+            Check(diagnostic.PreLevel.HeightExcursions.Select(x => x.FirstRecord).SequenceEqual([9,43]),
+                "flag brief drops and rises only, not a sustained change");
+            Check(diagnostic.PreLevel.PositionReviews.Where(e=>e.Reason == PositionReview.LowSatellites)
+                .Select(e=>e.FirstRecord).SequenceEqual([9,43]), "report low satellite observations, not missing counts");
+            var seed = diagnostic.FinalExportedRows.First();
+            var parked = Enumerable.Range(0,7).Select(i=>(Sample:seed.Sample with { SourceRecord=i+1,
+                TimestampUtc=t.AddSeconds(i), Satellites=12 },seed.Assignment)).ToArray();
+            Check(PositionReview.Inspect(parked).Single() is {Reason: PositionReview.SameLocation, FirstCsvRow:2, LastCsvRow:8}
+                && PositionReview.Inspect(parked[..6]).Count==0, "same location requires more than five seconds");
+            var saving = parked[3];
+            parked[3] = (saving.Sample with { SourceRecord=99 },saving.Assignment);
+            Check(PositionReview.Inspect(parked).Count==0,"no same-location join across source break");
+            parked[3] = (saving.Sample with { TimestampUtc=t.AddSeconds(9) },saving.Assignment);
+            Check(PositionReview.Inspect(parked).Count==0,"no same-location join across time break");
+            var dataLines = File.ReadAllLines(diagnostic.ProcessingCsvPath);
+            Check(diagnostic.PreLevel.HeightExcursions.All(e => e.FirstRecord == e.LastRecord &&
+                double.Parse(dataLines[e.FirstCsvRow-1].Split(',')[10],System.Globalization.CultureInfo.InvariantCulture)
+                    == spikes[e.FirstRecord].AltitudeM), "flagged heights remain unchanged on indicated CSV rows");
             var csv = File.ReadAllLines(result.ProcessingCsvPath);
             Check(csv.Length - 1 == audit.SelectedSamples.Count, "processing CSV exactly materializes the filtered selection");
             var passes = csv.Skip(1).Select(l => l.Split(',')[2]).Distinct().ToArray();
-            Check(passes.Length >= 2, "Oasis runs on both sides of the anomaly have different LinePass values");
+            Check(passes.Length == 1, "exclusion preserves one recognized traversal");
+            var intervals = csv.Skip(1).Select(l => l.Split(',')[20]).ToArray();
+            Check(intervals.Distinct().Count() >= 2 && intervals.SequenceEqual(csv.Skip(1).Select(l => l.Split(',')[21])),
+                "numerical and spatial intervals both isolate the anomaly");
             Check(result.FinalExportedRows.Count == csv.Length - 1 &&
                 result.FinalExportedRows.Select(r => r.Assignment!.Value.LinePass!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     .SequenceEqual(csv.Skip(1).Select(l => l.Split(',')[2])),
-                "export result exposes exact final CSV rows and correction-gap LinePass in emitted order");
+                "export result exposes exact final CSV rows and recognized LinePass in emitted order");
             using (var parser = new Microsoft.VisualBasic.FileIO.TextFieldParser(result.ProcessingCsvPath))
             {
                 parser.SetDelimiters(","); parser.HasFieldsEnclosedInQuotes = true;
-                Check(parser.ReadFields()!.SequenceEqual(MagneticPreLevelProcessingService.ProcessingColumns), "canonical production column contract");
+                Check(parser.ReadFields()!.SequenceEqual(MagneticPreLevelProcessingService.ProcessingColumns.Concat(["MagOpsSegment","MagOpsOasisPass"])), "canonical production column contract");
                 Check(result.FinalProcessingRows.Count == result.FinalExportedRows.Count, "all final computed columns captured");
                 for (int i = 0; i < result.FinalProcessingRows.Count; i++)
                 {
                     var values = result.FinalProcessingRows[i]; var sample = result.FinalExportedRows[i].Sample;
                     Check(values.SourceFile == sample.SourceFile && values.SourceRecord == sample.SourceRecord &&
-                        parser.ReadFields()!.SequenceEqual(values.Values), "all emitted processing columns bind to original source record");
+                        parser.ReadFields()!.Take(20).SequenceEqual(values.Values) && result.FinalExportedRows[i].Assignment!.Value.ValidInterval.ToString() == intervals[i], "all emitted processing columns bind to original source record");
                 }
                 Check(parser.EndOfData, "processing payload does not omit emitted rows");
             }
@@ -136,6 +234,14 @@ internal static class ProductionAnomalyChecks
                     "trace accounts for every exported and abnormal excluded source row");
                 var header = lines[0].Trim().Split(',');
                 string Value(string row, string field) => row.Trim().Split(',')[Array.IndexOf(header, field)].Trim('"');
+                Check(records.Count(r => Value(r,"GapEvent") == "RECORD_GAP") >= 1 &&
+                    records.Where(r => r.Contains(",EXPORTED,")).All(r => Value(r,"ValidInterval").Length > 0),
+                    "trace distinguishes traversal from sample gaps");
+                Check(records.Any(r => Value(r,"GapEvent") == "RECORD_GAP" &&
+                    Value(r,"GapEvidence").Contains("SOURCE_UNVERIFIED") &&
+                    Value(r,"GapEvidence").Contains("POSITION_FREEZE_HEIGHT_JUMP") &&
+                    Value(r,"FirstSkippedSourceLine") == "" && int.Parse(Value(r,"SkippedSourceRecords")) > 0),
+                    "synthetic input keeps exclusion evidence but cannot claim physical source lines");
                 Check(records.Where(r => r.Contains(",ANOMALY_EXCLUDED,") || r.Contains(",EXPORTED,")).All(r =>
                     Value(r,"PartitionCode")=="P01" && Value(r,"MotherLineStableId")=="mother-L1" &&
                     Value(r,"SurveyTaskStableId")=="p0-task" && Value(r,"ExecutionSegmentStableId")=="segment-L1-1"),

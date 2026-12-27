@@ -332,7 +332,7 @@ public sealed class RouteExecutionSegmentPlanner
             Options=plan.Options, PartitionCode=plan.PartitionCode,
             PartitionManifestPath=plan.PartitionManifestPath,
             Warnings=[..plan.Warnings,warning], RoundTripDistanceM=plan.RoundTripDistanceM,
-            CheckLines=plan.CheckLines.ToList(), DesignBasis=plan.DesignBasis,
+            CheckLines=plan.CheckLines.ToList(), DesignBasis=plan.DesignBasis, Margins=plan.Margins,
             AccessPlanning=plan.AccessPlanning
         };
 

@@ -1192,13 +1192,14 @@ internal sealed partial class AutomaticSegmentationReviewDialog : Form
 
     private int ApplyDefaultMatchedSelections()
     {
+        var suggested = !TrackMode && _audit is not null ? SurveyCandidatePolicy.SuggestedLegIds(_audit).ToHashSet() : null;
         int added = 0;
         _populatingLegGrid = true;
         try
         {
         foreach (DataGridViewRow row in _legGrid.Rows)
         {
-            if (row.Tag is not ReviewLegRow value || !CanBatchAddLeg(value)) continue;
+            if (row.Tag is not ReviewLegRow value || !(suggested?.Contains(value.Leg.FlightLegId) ?? CanBatchAddLeg(value))) continue;
             if (row.Cells["Confirmed"].Value is true && row.Cells["Include"].Value is true) continue;
             row.Cells["Confirmed"].Value = true;
             row.Cells["Include"].Value = true;

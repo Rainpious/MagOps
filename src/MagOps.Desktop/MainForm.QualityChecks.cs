@@ -2,6 +2,13 @@
 
 public sealed partial class MainForm
 {
+    private QualityCheckWorkspaceControl? trialWorkspace;
+    private string? TrialFolder()
+    {
+        var c = _projectWorkareaContext.Current;
+        return c.HasProject && c.HasWorkarea
+            ? MagOps.Reporting.StaticBatch.Folder(c.ProjectRoot,c.WorkareaRelativePath) : null;
+    }
     private void BuildQualityCheckTab()
     {
         var page = new TabPage { Padding = Padding.Empty };
@@ -10,13 +17,14 @@ public sealed partial class MainForm
             if (page.Controls.Count > 0)
                 return;
 
-            var workspace = new QualityCheckWorkspaceControl
+            var workspace = trialWorkspace = new QualityCheckWorkspaceControl(TrialFolder)
             {
                 ResolveNativeOwner = () => NativeOwner,
                 ResolveFlightHeightDefaults = ResolveFlightHeightInputs
             };
             workspace.ResolveOffsetReview = () => ProcessingReviewIsCurrent() && _processingReview is { IsDisposed: false } review
                 ? review.CaptureOffsetReferences() : null;
+            _projectWorkareaContext.Changed += (_,_) => workspace.TrialContextChanged();
             page.Controls.Add(workspace);
         });
     }

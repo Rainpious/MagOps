@@ -19,6 +19,9 @@ public sealed record QualityFlightHeightResult(string Csv, QualityFlightHeightCo
 /// <summary>DEM-based flight height for an already selected and labelled set of survey observations.</summary>
 public static class QualityFlightHeightImport
 {
+    public static QualityFlightHeightColumns SuggestColumns(TextTable table, int? epsg) =>
+        SuggestColumns(table.Headers, epsg) with { Line = QualityHeaderRecognition.Suggest(table).Single(s => s.Field=="mother").Column };
+
     public static QualityFlightHeightColumns SuggestColumns(IReadOnlyList<string> headers, int? epsg)
     {
         var suggestions = QualityHeaderRecognition.Suggest(headers).ToDictionary(item => item.Field, item => item.Column);
@@ -103,24 +106,33 @@ public static class QualityFlightHeightImport
         string staging = Path.Combine(directory, ".flight-height-" + Guid.NewGuid().ToString("N"));
         try
         {
-            WriteCsv("飞高逐线统计.csv", "测线号,平均飞高（m）,有效点数,总点数,缺项点数,负值点数,状态",
-                result.Lines.Select(line => string.Join(",", Quote(line.Name),
-                    line.MeanHeightM?.ToString("F3", CultureInfo.InvariantCulture) ?? "", line.ValidPoints,
-                    line.TotalPoints, line.TotalPoints - line.ValidPoints, line.NegativePoints, Quote(line.Status))));
+            var trace = QualityHeightTrace.Capture(result);
             WriteCsv("飞高逐点明细.csv", "数据记录序号,测线号,经度,纬度,实测海拔（m）,DEM高程（m）,离地飞高（m）,状态",
                 result.Height.Points.Select(point => string.Join(",", point.InputIndex + 1,
                     Quote(result.PointLines[point.InputIndex]), Num(point.Source.Longitude), Num(point.Source.Latitude),
                     Num(point.Source.AltitudeM), Num(point.TerrainElevationM), Num(point.AboveGroundHeightM),
                     Quote(DemHeightService.Describe(point.Status)))));
-            AtomicFileWriter.Write(Path.Combine(staging, "飞高计算依据.json"), stream => JsonSerializer.Serialize(stream, new
+            string basis = Path.Combine(staging, QualityHeightTrace.BasisName);
+            AtomicFileWriter.Write(basis, stream => JsonSerializer.Serialize(stream, new
             {
                 Algorithm = DemHeightSnapshot.AlgorithmVersion,
-                result.Csv, result.Columns, result.Epsg, result.Height.SourceFingerprint, result.Height.DemSha256,
-                result.Height.Options, result.Height.Summary, result.Height.Notice,
+                Trace = trace,
+                Csv = Path.GetFullPath(result.Csv), result.Columns, result.Epsg, result.Height.SourceFingerprint, result.Height.DemSha256,
+                Options = result.Height.DemSha256.Length == 0 ? result.Height.Options :
+                    result.Height.Options with { DemPath = Path.GetFullPath(result.Height.Options.DemPath) },
+                result.Height.Summary, result.Height.Notice,
                 StatusCounts = result.Height.Points.GroupBy(point => point.Status)
                     .ToDictionary(group => group.Key.ToString(), group => group.Count()),
                 Statistics = "按已分线 CSV 的测线号汇总有效点的算术平均值。负值保留并计数，缺测线号只列缺项。"
             }, new JsonSerializerOptions { WriteIndented = true }));
+            string basisHash = QualityCheckService.Hash(basis);
+            WriteCsv(QualityHeightTrace.TableName, QualityHeightTrace.Header,
+                result.Lines.Select(line => string.Join(",", Quote(line.Name),
+                    line.MeanHeightM?.ToString("F3", CultureInfo.InvariantCulture) ?? "", line.ValidPoints,
+                    line.TotalPoints, line.TotalPoints - line.ValidPoints, line.NegativePoints, Quote(line.Status),
+                    result.Height.SourceFingerprint, trace.BatchId, basisHash)));
+            QualityHeightTrace.Seal(staging, trace, result.Height, basisHash);
+            EnsureSourceCurrent(result.Csv, result.Height.SourceFingerprint);
             Directory.Move(staging, target);
         }
         catch

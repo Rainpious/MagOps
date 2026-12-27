@@ -258,9 +258,9 @@ public sealed partial class MainForm
             !Path.GetFullPath(Root).Equals(
                 full,
                 StringComparison.OrdinalIgnoreCase);
-        if (projectChanged &&
+        if ((projectChanged || _processingWorkspace is not null) &&
             !ConfirmContextSwitch(
-                $"切换到项目“{new DirectoryInfo(full).Name}”"))
+                $"{(projectChanged ? "切换到" : "重新打开")}项目“{new DirectoryInfo(full).Name}”", leavingWorkarea: true))
         {
             return false;
         }
@@ -342,7 +342,7 @@ public sealed partial class MainForm
             throw new IOException($"目标项目目录已存在且非空：{root}");
 
         if (!ConfirmContextSwitch(
-                $"新建并切换到项目“{alias}”"))
+                $"新建并切换到项目“{alias}”", leavingWorkarea: true))
         {
             return;
         }
@@ -414,13 +414,13 @@ public sealed partial class MainForm
             return;
 
         if (!ConfirmContextSwitch(
-                $"新建并切换到工区“{values["name"].Trim()}”"))
+                $"新建并切换到工区“{values["name"].Trim()}”", leavingWorkarea: true))
         {
             return;
         }
 
         WorkareaRecord row = _workspace.RegisterWorkarea(Root, values["name"]);
-        SetCurrentWorkareaRelativePath(row.Path);
+        SetCurrentWorkareaRelativePath(row.Path, confirmContextSwitch: false);
         RefreshProject();
         RefreshArtifacts();
         RefreshWorkareaContextSelectors();
@@ -628,7 +628,7 @@ public sealed partial class MainForm
             selectedRelative,
             StringComparison.OrdinalIgnoreCase);
         if (workareaWillChange &&
-            !ConfirmContextSwitch($"切换到工区“{selectedRelative}”"))
+            !ConfirmContextSwitch($"切换到工区“{selectedRelative}”", leavingWorkarea: true))
         {
             return;
         }

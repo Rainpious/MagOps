@@ -137,7 +137,7 @@ public static class CheckLineAccuracyService
             yield return (x, y);
     }
 
-    private static CheckLineAccuracy Summary(List<CheckLineObservation> values, double? length)
+    internal static CheckLineAccuracy Summary(List<CheckLineObservation> values, double? length)
     {
         double? rms = values.Count == 0 ? null : Math.Sqrt(values.Average(row => Math.Pow(row.DifferenceNt, 2)));
         return new(rms, rms / Math.Sqrt(2), length, values);

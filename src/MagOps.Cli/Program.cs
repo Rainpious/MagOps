@@ -66,7 +66,7 @@ internal static partial class Program
         if (args.Length == 0 || args.Contains("--help") || args.Contains("-h")) return;
         if (args[0].StartsWith('-')) throw new ArgumentException("命令必须位于第一个参数。");
         var flags = new HashSet<string>(["--json", "--include-records", "--confirm-nt"], StringComparer.OrdinalIgnoreCase);
-        var values = new HashSet<string>(["--project", "--root", "--input", "--mapping", "--output", "--max-files", "--workarea", "--run-id", "--decisions", "--design", "--epsg", "--confirm", "--gradient-limit", "--mag-column", "--line-column"], StringComparer.OrdinalIgnoreCase);
+        var values = new HashSet<string>(["--project", "--root", "--input", "--mapping", "--output", "--max-files", "--workarea", "--run-id", "--decisions", "--design", "--projection", "--epsg", "--confirm", "--gradient-limit", "--mag-column", "--line-column"], StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 1; i < args.Length; i++)
         {
@@ -85,6 +85,7 @@ internal static partial class Program
                 "--mapping" => cmd is "preview-external-package" or "register-external-package" or "inspect-ground-magnetic-data" or "trial-ground-diurnal" or "export-ground-diurnal" or "inspect-intermediate-table" or "terrain-point-coverage",
                 "--output" => cmd is "register-external-package" or "export-ground-diurnal" or "analyze-segmentation-candidates" or "run-quality-offset" or "run-quality-dynamic-noise",
                 "--design" => cmd is "inspect-quality-offset" or "run-quality-offset",
+                "--projection" => cmd == "preflight-oasis-input",
                 "--epsg" => cmd is "inspect-quality-offset" or "run-quality-offset" or "run-quality-dynamic-noise",
                 "--confirm-nt" or "--gradient-limit" or "--mag-column" or "--line-column" => cmd == "run-quality-dynamic-noise",
                 "--confirm" => cmd == "run-quality-offset",
@@ -153,7 +154,7 @@ internal static partial class Program
             "classify-source-files" => Box(analysis.ClassifySourceFiles(input!, maxFiles)),
             "inspect-magnetic-data" => Box(analysis.InspectMagneticData(input!)),
             "preflight-field-production" => PreflightField(queries, projectRequest, GetOption(args, "--input"), cancellation),
-            "preflight-oasis-input" => PreflightOasis(GetOption(args, "--input"), cancellation),
+            "preflight-oasis-input" => PreflightOasis(GetOption(args, "--input"), GetOption(args, "--projection"), cancellation),
             "inspect-ground-magnetic-data" => Box(new GroundMagInspection().Inspect(input!, GetOption(args, "--mapping"),
                 args.Contains("--include-records", StringComparer.OrdinalIgnoreCase), cancellation)),
             "inspect-quality-offset" or "run-quality-offset" => ServiceResult(() => OffsetCommand(args, command)),
@@ -237,7 +238,7 @@ internal static partial class Program
     {
         string usage = "地面检查/试算：inspect-ground-magnetic-data 或 trial-ground-diurnal --input <原始目录> [--mapping <JSON>] [--include-records]；导出：export-ground-diurnal --input <目录> --mapping <JSON> --output <新目录>。用法: MagOps.Cli <command> [--project <root>] [--input <path>] [--json]；" +
             "地形：plan-dem / ensure-dem --input <范围JSON>（Copernicus 匿名下载，resolution 默认 30，可选 90）；plan-aw3d30 / download-aw3d30 / ensure-aw3d30 --input <范围JSON>（账号读取本机加密存储）；外部登记：preview-external-package / register-external-package --project <项目> --input <文件族目录> --mapping <声明JSON> [--output <项目内新目录>]；inspect-external-package --project <项目> --input <external-package.json>；preview-project-change --project <项目> --input <预览JSON>。" +
-            "外业与成图预检：preflight-field-production [--project <目录> --workarea <工区>] [--input <外业目录>]；preflight-oasis-input --input <处理用 CSV/CSV.GZ>。 " +
+            "外业与成图预检：preflight-field-production [--project <目录> --workarea <工区>] [--input <外业目录>]；preflight-oasis-input --input <处理用 CSV/CSV.GZ> [--projection auto|gk|3375|3168|rso-wgs84]。 " +
             "analyze-segmentation-candidates --input <配置JSON> [--decisions <补丁JSON>] [--output <新目录>] [--include-records]。偏航距：inspect-quality-offset --input <CSV> --design <ZIP> [--epsg <EPSG>]；run-quality-offset --input <CSV> --design <ZIP> --epsg <EPSG> --confirm <ConfirmationId> --output <目录>。动态噪声：run-quality-dynamic-noise --input <CSV> --output <目录> [--mag-column <磁场列>] [--line-column <测线列>] [--confirm-nt] [--gradient-limit <nT/km> --epsg <EPSG>]。";
         var result = exitCode == 0 ? ApplicationResult<object?>.Success($"op-{Guid.NewGuid():N}", null,
             new { usage, commands = new[] { "version", "inspect-business-facts", "preview-project-change", "preview-external-package", "register-external-package", "inspect-external-package", "plan-dem", "ensure-dem", "plan-aw3d30", "download-aw3d30", "ensure-aw3d30", "get-project-context", "list-workareas", "list-artifacts", "production-overview", "production-run",

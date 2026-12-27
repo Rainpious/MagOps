@@ -94,6 +94,7 @@ public sealed record FieldDailyAnalysisResult(
     public string ProgressAlgorithmVersion { get; init; } = "legacy-sortie-coverage";
     public string ProjectTimeZoneId { get; init; } = "Asia/Shanghai";
     public bool SurveyLineMatchingAvailable { get; init; }
+    public IReadOnlyList<DailyLine> IntervalLines { get; init; } = [];
     public IReadOnlyList<FieldSurveyLineProgressEstimate> SurveyLineProgress { get; init; } = [];
     public IReadOnlyList<string> TodayCompletedSurveyLineTaskIds { get; init; } = [];
     public IReadOnlyList<string> CompletedSurveyLineTaskIds { get; init; } = [];
@@ -112,7 +113,7 @@ public sealed record FieldDailyAnalysisResult(
 /// separate from RoutePlanner: it consumes already-designed route geometry and
 /// never changes route generation semantics.
 /// </summary>
-public sealed class FieldOperationsAnalysisService
+public sealed partial class FieldOperationsAnalysisService
 {
     private readonly SurveyLineProgressService _surveyLineProgress = new();
 
@@ -268,7 +269,9 @@ public sealed class FieldOperationsAnalysisService
         IEnumerable<string>? manualUavFiles = null,
         FieldMagFolderAnalysis? preparedData = null,
         double trackToleranceM = DefaultTrackMatchToleranceM,
-        IReadOnlyList<SurveyLinePass>? reviewedPasses = null)
+        IReadOnlyList<SurveyLinePass>? reviewedPasses = null,
+        TimeZoneInfo? projectTimeZone = null,
+        DailyLine[]? intervals = null)
     {
         if (!Directory.Exists(workareaRoot))
             throw new DirectoryNotFoundException($"当前工区目录不存在：{workareaRoot}");
@@ -276,7 +279,7 @@ public sealed class FieldOperationsAnalysisService
             throw new InvalidOperationException("没有可用于外业进度分析的设计航线。 ");
 
         date = date.Date;
-        TimeZoneInfo timeZone = TimeZoneInfo.FindSystemTimeZoneById(preparedData?.ProjectTimeZoneId ?? "Asia/Shanghai");
+        TimeZoneInfo timeZone = ProjectTime.ForAnalysis(preparedData, projectTimeZone);
         FieldSourceSummary gsm;
         FieldSourceSummary uav;
         if (preparedData is not null)
@@ -293,8 +296,8 @@ public sealed class FieldOperationsAnalysisService
             AddManualFiles(gsmFiles, manualGsm19TFiles);
             AddManualFiles(uavFiles, manualUavFiles);
 
-            gsm = ReadSourceSummary("GSM19T", gsmFiles);
-            uav = ReadSourceSummary("UAV_MAG", uavFiles);
+            gsm = ReadSourceSummary("GSM19T", gsmFiles, date, timeZone);
+            uav = ReadSourceSummary("UAV_MAG", uavFiles, date, timeZone);
         }
 
         List<FieldDailyProgressRecord> historyRows = history
@@ -369,9 +372,28 @@ public sealed class FieldOperationsAnalysisService
                     .ToHashSet(
                         StringComparer.OrdinalIgnoreCase);
 
-            lineProgress = reviewedPasses is null
+            if(intervals is not null && reviewedPasses is null)
+            {
+                progressAlgorithmVersion=FieldIntervalCoverage.Version;
+                completedBeforeLineIds=intervals.Where(l=>l.Previous.Count>0 && l.PriorGap<=10)
+                    .Select(l=>l.Task.TaskId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                lineProgress=intervals.Select(l=>{
+                    var t=l.Task;
+                    bool prior=completedBeforeLineIds.Contains(t.TaskId);
+                    bool done=!prior && l.Today.Count>0 && l.Gaps.Count==0;
+                    return new FieldSurveyLineProgressEstimate(t.Order,t.TaskId,t.SortieName,t.LineName,
+                        prior?"此前完成":done?"当日完成":l.Total>0?"部分完成":"未开展",
+                        l.Length,l.Total,l.Total/l.Length,l.CrossTrackP95,10,l.MaxGap,l.TodayPoints,prior,done,
+                        $"{l.Name} 新增 {l.Added:F1} m，累计 {l.Total:F1} m，最大缺口 {l.MaxGap:F1} m");
+                }).ToArray();
+            }
+            else
+            {
+                intervals=null;
+                lineProgress = reviewedPasses is null
                 ? _surveyLineProgress.Analyze(route.SurveyLines, BuildSurveyTrackPoints(preparedData, uav), completedBeforeLineIds)
                 : _surveyLineProgress.FromReviewedPasses(route.SurveyLines, reviewedPasses, completedBeforeLineIds);
+            }
 
             todayCompletedLineIds =
                 lineProgress
@@ -383,24 +405,33 @@ public sealed class FieldOperationsAnalysisService
             cumulativeLineIds.UnionWith(
                 todayCompletedLineIds);
 
-            plannedSurveyLineKm =
-                route.SurveyLines.Sum(x => x.LengthM) /
-                1000d;
-            todayCompletedSurveyLineKm =
-                route.SurveyLines
-                    .Where(x =>
-                        todayCompletedLineIds.Contains(
-                            x.TaskId,
-                            StringComparer.OrdinalIgnoreCase))
-                    .Sum(x => x.LengthM) /
-                1000d;
-            completedSurveyLineKm =
-                route.SurveyLines
-                    .Where(x =>
-                        cumulativeLineIds.Contains(
-                            x.TaskId))
-                    .Sum(x => x.LengthM) /
-                1000d;
+            if(intervals is not null)
+            {
+                plannedSurveyLineKm=intervals.Sum(l=>l.Length)/1000;
+                todayCompletedSurveyLineKm=intervals.Sum(l=>l.Added)/1000;
+                completedSurveyLineKm=intervals.Sum(l=>l.Total)/1000;
+            }
+            else
+            {
+                plannedSurveyLineKm =
+                    route.SurveyLines.Sum(x => x.LengthM) /
+                    1000d;
+                todayCompletedSurveyLineKm =
+                    route.SurveyLines
+                        .Where(x =>
+                            todayCompletedLineIds.Contains(
+                                x.TaskId,
+                                StringComparer.OrdinalIgnoreCase))
+                        .Sum(x => x.LengthM) /
+                    1000d;
+                completedSurveyLineKm =
+                    route.SurveyLines
+                        .Where(x =>
+                            cumulativeLineIds.Contains(
+                                x.TaskId))
+                        .Sum(x => x.LengthM) /
+                    1000d;
+            }
             remainingSurveyLineKm =
                 Math.Max(
                     0d,
@@ -410,8 +441,9 @@ public sealed class FieldOperationsAnalysisService
             foreach (PlannedFieldSortie sortie in route.Sorties
                 .OrderBy(x => x.Order))
             {
+                var segments=intervals?.Where(l=>l.Task.SortieName.Equals(sortie.Name,StringComparison.OrdinalIgnoreCase)).ToArray();
                 List<PlannedSurveyLineTask> sortieLines =
-                    route.SurveyLines
+                    (segments?.Select(l=>l.Task) ?? route.SurveyLines)
                         .Where(x =>
                             x.SortieName.Equals(
                                 sortie.Name,
@@ -460,6 +492,12 @@ public sealed class FieldOperationsAnalysisService
                         .Sum(x => x.LengthM) /
                     1000d;
 
+                if(segments is not null)
+                {
+                    sortieLength=segments.Sum(l=>l.Length);
+                    completedLength=segments.Sum(l=>l.Total);
+                    todayLineKm=segments.Sum(l=>l.Added)/1000;
+                }
                 bool completedBefore =
                     sortieLines.All(x =>
                         completedBeforeLineIds.Contains(
@@ -477,7 +515,7 @@ public sealed class FieldOperationsAnalysisService
                         ? "此前完成"
                         : completedToday
                             ? "当日完成"
-                            : completedCount > 0 ||
+                            : completedLength > 0 || completedCount > 0 ||
                               lineProgress.Any(x =>
                                   x.SortieName.Equals(
                                       sortie.Name,
@@ -510,10 +548,12 @@ public sealed class FieldOperationsAnalysisService
                         : $"横向偏差 P95 最大 {matchedLineProgress.Max(x => x.CrossTrackP95M):0.#} m；" +
                           $"最大缺口 {matchedLineProgress.Max(x => x.MaxGapM):0.#} m；" +
                           $"动态容差 {matchedLineProgress.Min(x => x.MatchToleranceM):0.#}–{matchedLineProgress.Max(x => x.MatchToleranceM):0.#} m";
+                if(segments is not null)
+                    diagnostic=string.Join("，",segments.Where(l=>l.Total>0 && l.MaxGap>10).Select(l=>$"{l.Name} 缺口 {l.MaxGap:F1} m"));
                 string evidence =
                     $"测线任务完成 {completedCount}/{sortieLines.Count}；" +
                     $"累计 {completedLength / 1000d:0.00}/{sortieLength / 1000d:0.00} km；" +
-                    $"当日新增 {todayLineCount} 条 / {todayLineKm:0.00} km；" +
+                    $"当日整线完成 {todayLineCount} 条，新增覆盖 {todayLineKm:0.00} km；" +
                     diagnostic;
 
                 progress.Add(
@@ -667,7 +707,9 @@ public sealed class FieldOperationsAnalysisService
         if (!useSurveyLineMatching)
             warnings.Add("当前航线源没有保留“架次→测线任务”身份；本次仅使用低容差兼容估算。正式项目进度建议使用绘制航线工程作为进度航线源。");
 
-        string progressSummary = useSurveyLineMatching
+        string progressSummary = intervals is not null
+            ? $"扫描目录内当日涉及 {intervals.Count(l=>l.Today.Count>0)} 条，整线完成 {todayCompletedLineIds.Count} 条，新增覆盖 {todayCompletedSurveyLineKm:F2} km，累计 {completedSurveyLineKm:F2}/{plannedSurveyLineKm:F2} km，剩余 {remainingSurveyLineKm:F2} km。"
+            : useSurveyLineMatching
             ? $"设计测线 {plannedSurveyLineKm:0.00} km；当日确认完成 {todayCompletedSurveyLineKm:0.00} km；" +
               $"累计完成 {completedSurveyLineKm:0.00} km；剩余 {remainingSurveyLineKm:0.00} km；" +
               $"架次累计完成 {cumulativeOrdered.Count}/{route.Sorties.Count}。"
@@ -678,7 +720,7 @@ public sealed class FieldOperationsAnalysisService
         string gsmTime = FormatTimeSpan(gsm.FirstTime, gsm.LastTime, timeZone);
         string uavTime = FormatTimeSpan(uav.FirstTime, uav.LastTime, timeZone);
         string dataSummary =
-            $"GSM-19T：{gsm.Files.Count} 个文件 / {gsm.SampleCount} 条记录{gsmTime}；" +
+            $"{(preparedData?.GsmAcquisitionSessions.Any(s=>s.ScalarTgBase)==true?"19T/19TG 基站":"GSM-19T")}：{gsm.Files.Count} 个文件 / {gsm.SampleCount} 条记录{gsmTime}；" +
             $"无人机磁测：{uav.Files.Count} 个文件 / {uav.SampleCount} 条记录 / {uav.TrackPointCount} 个航迹点{uavTime}。";
 
         int plannedDays = remaining.Count == 0
@@ -713,6 +755,7 @@ public sealed class FieldOperationsAnalysisService
                 progressAlgorithmVersion,
             SurveyLineMatchingAvailable =
                 useSurveyLineMatching,
+            IntervalLines = intervals ?? [],
             SurveyLineProgress =
                 lineProgress,
             TodayCompletedSurveyLineTaskIds =
@@ -756,7 +799,7 @@ public sealed class FieldOperationsAnalysisService
         int expectedDailySorties,
         int acceptedRelocations)
     {
-        return new FieldDailyProgressRecord
+        var record = new FieldDailyProgressRecord
         {
             Date = analysis.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Workarea = workareaName,
@@ -792,10 +835,6 @@ public sealed class FieldOperationsAnalysisService
             CompletedSurveyLineTaskIds =
                 analysis.CompletedSurveyLineTaskIds.ToList(),
             ProgressTimeZone = ProjectTime.Basis(TimeZoneInfo.FindSystemTimeZoneById(analysis.ProjectTimeZoneId)),
-            DailyCompletionPercent = Math.Min(
-                100d,
-                analysis.CompletedToday.Count /
-                (double)Math.Max(1, expectedDailySorties) * 100d),
             TotalCompletionPercent =
                 analysis.SurveyLineMatchingAvailable &&
                 analysis.PlannedSurveyLineKm > 0d
@@ -820,6 +859,8 @@ public sealed class FieldOperationsAnalysisService
                 MaxDistanceM = x.MaxDistanceM
             }).ToList()
         };
+        record.DailyCompletionPercent=FieldworkDocumentExportService.DayWorkPercent(record,expectedDailySorties);
+        return record;
     }
 
     public static string WriteRecommendationCsv(
@@ -1614,9 +1655,10 @@ public sealed class FieldOperationsAnalysisService
             : "projected";
     }
 
-    public static IReadOnlyList<string> DailySourcePaths(string root, DateTime date) => DiscoverDailyFiles(root, date, strict: true);
+    public static IReadOnlyList<string> DailySourcePaths(string root, DateTime date, bool includeUtcTables=true) =>
+        DiscoverDailyFiles(root, date, strict:true, includeUtcTables:includeUtcTables);
 
-    private static List<string> DiscoverDailyFiles(string workareaRoot, DateTime date, bool strict = false)
+    private static List<string> DiscoverDailyFiles(string workareaRoot, DateTime date, bool strict = false, bool includeUtcTables=true, bool utcOnly=false)
     {
         var folderLayout = new FolderLayoutService();
         string[] roots =
@@ -1657,8 +1699,12 @@ public sealed class FieldOperationsAnalysisService
                     string ext = Path.GetExtension(file).ToLowerInvariant();
                     if (!TextExtensions.Contains(ext) && ext is not ".gpx" and not ".kml")
                         continue;
-                    if (MatchesDate(file, date))
-                        result.Add(Path.GetFullPath(file));
+                    try
+                    {
+                        if ((!utcOnly && MatchesDate(file, date)) || (includeUtcTables && HasLegacyUtcHeader(file)))
+                            result.Add(Path.GetFullPath(file));
+                    }
+                    catch(IOException) when (!strict) { }
                 }
             }
             catch (UnauthorizedAccessException) when (!strict)
@@ -1725,6 +1771,11 @@ public sealed class FieldOperationsAnalysisService
     private static string Classify(string path)
     {
         string text = (Path.GetFileName(path) + " " + ReadProbe(path)).ToLowerInvariant();
+        // ISO dates ending in day 19 contain "19T" immediately before the hour.
+        // Remove only the date/time separator from device matching, never from the imported text.
+        if(text.Contains("19t",StringComparison.Ordinal))
+            text=System.Text.RegularExpressions.Regex.Replace(text,
+                @"([0-9]{4}[-_/]?[0-9]{2}[-_/]?19)t(?=[0-9]{2})","$1 ");
         if (GsmHints.Any(hint => text.Contains(hint, StringComparison.OrdinalIgnoreCase)))
             return "GSM19T";
         if (UavHints.Any(hint => text.Contains(hint, StringComparison.OrdinalIgnoreCase)))
@@ -1766,7 +1817,7 @@ public sealed class FieldOperationsAnalysisService
         LonHeaders.Any(hint => text.Contains(hint, StringComparison.OrdinalIgnoreCase)) &&
         LatHeaders.Any(hint => text.Contains(hint, StringComparison.OrdinalIgnoreCase));
 
-    private static FieldSourceSummary ReadSourceSummary(string kind, IReadOnlyList<string> files)
+    private static FieldSourceSummary ReadSourceSummary(string kind, IReadOnlyList<string> files, DateTime day, TimeZoneInfo zone)
     {
         var allTrack = new List<GeoCoordinate>();
         int samples = 0;
@@ -1774,18 +1825,21 @@ public sealed class FieldOperationsAnalysisService
         DateTimeOffset? last = null;
         var warnings = new List<string>();
 
+        var included=new List<string>();
         foreach (string file in files)
         {
             try
             {
-                ParsedFieldFile parsed = ParseFile(file);
+                ParsedFieldFile parsed = ParseFile(file,day,zone);
+                warnings.AddRange(parsed.Warnings.Select(x => $"{Path.GetFileName(file)}：{x}"));
+                if(parsed.SampleCount==0 && parsed.UtcTable)continue;
+                included.Add(file);
                 samples += parsed.SampleCount;
                 AppendTrack(allTrack, parsed.Track);
                 if (parsed.FirstTime.HasValue && (!first.HasValue || parsed.FirstTime.Value < first.Value))
                     first = parsed.FirstTime;
                 if (parsed.LastTime.HasValue && (!last.HasValue || parsed.LastTime.Value > last.Value))
                     last = parsed.LastTime;
-                warnings.AddRange(parsed.Warnings.Select(x => $"{Path.GetFileName(file)}：{x}"));
             }
             catch (Exception ex)
             {
@@ -1794,10 +1848,10 @@ public sealed class FieldOperationsAnalysisService
         }
 
         IReadOnlyList<GeoCoordinate> track = DownsampleTrack(allTrack, 20d, 60000);
-        return new FieldSourceSummary(kind, files, samples, track.Count, first, last, track, warnings);
+        return new FieldSourceSummary(kind, included, samples, track.Count, first, last, track, warnings);
     }
 
-    private static ParsedFieldFile ParseFile(string path)
+    private static ParsedFieldFile ParseFile(string path,DateTime day,TimeZoneInfo zone)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext == ".gpx")
@@ -1815,10 +1869,10 @@ public sealed class FieldOperationsAnalysisService
                 .ToList();
             return new ParsedFieldFile(points.Count, points, null, null, []);
         }
-        return ParseDelimitedText(path);
+        return ParseDelimitedText(path,day,zone);
     }
 
-    private static ParsedFieldFile ParseDelimitedText(string path)
+    private static ParsedFieldFile ParseDelimitedText(string path,DateTime day,TimeZoneInfo zone)
     {
         const int maxRows = 250000;
         using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
@@ -1847,6 +1901,9 @@ public sealed class FieldOperationsAnalysisService
             (lonIndex, latIndex) = InferLonLatColumns(dataPreview);
         int timeIndex = hasHeader ? FindHeader(header, TimeHeaders) : -1;
         int dateIndex = hasHeader ? FindHeader(header, DateHeaders) : -1;
+        var utc=hasHeader && Path.GetExtension(path).ToLowerInvariant() is ".csv" or ".tsv"
+            ? LegacyUtcHeader.Read(header) : null;
+        int invalid=0;
 
         var track = new List<GeoCoordinate>();
         DateTimeOffset? firstTime = null;
@@ -1857,6 +1914,12 @@ public sealed class FieldOperationsAnalysisService
         {
             if (fields.Length == 0)
                 return;
+            DateTimeOffset? stamp = utc==null ? ParseTimestamp(fields,dateIndex,timeIndex) : utc.Parse(fields);
+            if(utc!=null)
+            {
+                if(!stamp.HasValue){invalid++;return;}
+                if(ProjectTime.Date(stamp.Value,zone)!=day.Date)return;
+            }
             rows++;
             if (lonIndex >= 0 && latIndex >= 0 && lonIndex < fields.Length && latIndex < fields.Length &&
                 TryNumber(fields[lonIndex], out double lon) && TryNumber(fields[latIndex], out double lat) &&
@@ -1865,7 +1928,6 @@ public sealed class FieldOperationsAnalysisService
                 track.Add(new GeoCoordinate(lon, lat));
             }
 
-            DateTimeOffset? stamp = ParseTimestamp(fields, dateIndex, timeIndex);
             if (stamp.HasValue)
             {
                 if (!firstTime.HasValue || stamp < firstTime)
@@ -1887,11 +1949,13 @@ public sealed class FieldOperationsAnalysisService
         }
 
         var warnings = new List<string>();
+        if (invalid>0)warnings.Add($"兼容表有 {invalid} 行 UTC 缺失、无效或冲突，未计入作业日，请复核原件");
         if (rows >= maxRows && !reader.EndOfStream)
-            warnings.Add($"记录超过 {maxRows} 行，本次仅读取前 {maxRows} 行用于进度估算");
-        if (lonIndex < 0 || latIndex < 0)
+            warnings.Add(utc==null?$"记录超过 {maxRows} 行，本次仅读取前 {maxRows} 行用于进度估算":
+                $"已读取所选日 {maxRows} 行用于进度估算，后续未核对，请扫描原始磁测资料");
+        if ((utc==null || rows>0) && (lonIndex < 0 || latIndex < 0))
             warnings.Add("未识别经纬度列；该文件只计入资料记录数，不参与航迹匹配");
-        return new ParsedFieldFile(rows, track, firstTime, lastTime, warnings);
+        return new ParsedFieldFile(rows, track, firstTime, lastTime, warnings,utc!=null);
     }
 
     private static DateTimeOffset? ParseTimestamp(string[] fields, int dateIndex, int timeIndex)
@@ -2352,7 +2416,7 @@ public sealed class FieldOperationsAnalysisService
         IReadOnlyList<GeoCoordinate> Track,
         DateTimeOffset? FirstTime,
         DateTimeOffset? LastTime,
-        IReadOnlyList<string> Warnings);
+        IReadOnlyList<string> Warnings,bool UtcTable=false);
 
     private sealed class TrackGrid
     {

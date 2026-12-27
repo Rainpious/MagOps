@@ -49,7 +49,8 @@ public sealed partial class MainForm
                 if (label.Contains("塔尔曼")) ManageTarmanReport(label);
                 else ManagePingquanReport(label);
             }),
-            () => RunUi("项目报告资料字典", EditProjectReportProfile));
+            () => RunUi("项目报告资料字典", EditProjectReportProfile),
+            () => RunUi("基础成果报告", EditBasicReport));
         _reportWorkspace.Changed += (_, _) => UpdateDirtyStateIndicator();
         _dirtyStateCoordinator.Register(new DirtyFeatureRegistration(FeatureIds.ReportCompilation, "报告编写",
             () => ReportState?.HasChanges == true, () => "报告资料或人工章节尚未保存", SaveReportInputs, () => LoadReportContext(true)));
@@ -61,6 +62,39 @@ public sealed partial class MainForm
                 if (NativeOwner is null && IsFeatureActive(FeatureIds.ReportCompilation))
                     LoadReportContext();
             });
+    }
+
+    private void ExportCheckedWorkfile(string path, Action<string,string> copy)
+    {
+        var report = ReportExportReview.Inspect(path);
+        if (report.ReviewOnly && MessageBox.Show(this,
+            report.Summary + "\n\n工作稿尚未完成。是否另存供内部核对的审阅稿？", "交付前检查",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            SetStatus("已取消交付导出，工作稿保持不变。");
+            return;
+        }
+        string kind = report.ReviewOnly ? "审阅稿" : "交付稿";
+        string? destination = ChooseReportWorkfile(Path.GetDirectoryName(path)!,
+            Path.GetFileNameWithoutExtension(path) + "_" + kind + ".docx", "另存" + kind);
+        if (destination == null) return;
+        if (report.ReviewOnly && !Path.GetFileNameWithoutExtension(destination).Contains("审阅", StringComparison.Ordinal))
+            throw new InvalidDataException("待核工作稿的文件名请保留“审阅”标记。");
+        report.Export(destination, copy, report.ReviewOnly);
+        FileInteractions.For(this, "report_workfile_delivery", "output").OutputSucceeded(destination);
+        SetStatus((report.ReviewOnly ? "已另存内部审阅稿 " : "已导出，内容仍需人工签审 ") + destination);
+    }
+
+    private void EditBasicReport()
+    {
+        if (string.IsNullOrWhiteSpace(Root) || string.IsNullOrWhiteSpace(CurrentWorkareaRelativePath)
+            || string.IsNullOrWhiteSpace(CurrentWorkareaId) || _reportWorkspace == null)
+            throw new InvalidOperationException("请先选择项目和工区。");
+        if (_reportLoadFailed) throw new InvalidDataException("工区报告资料未正确载入，请先检查资料，再打开基础成果报告。");
+        using var dialog = new BasicReportDialog(Root, CurrentWorkareaRelativePath, CurrentWorkareaId,
+            _reportWorkspace.ReadInputs());
+        dialog.ShowDialog(this);
+        if (dialog.LastSaved != null) SetStatus("已装配基础成果报告，工作稿位于 " + dialog.LastSaved.Workfile);
     }
 
     private void EditProjectReportProfile()

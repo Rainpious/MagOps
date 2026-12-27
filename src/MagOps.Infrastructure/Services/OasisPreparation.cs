@@ -2,7 +2,19 @@ namespace MagOps.Infrastructure.Services;
 
 public sealed record OasisPreparation(bool IsLevelled, double Azimuth, double Spacing, int FirstCell)
 {
+    public bool FromRigai { get; init; }
+    public string? InputField { get; init; }
+    public bool ConfirmLegacyField { get; init; }
+    public string? InputSha256 { get; init; }
+
+    public static OasisPreparation InspectFile(string path, OasisProjectionMode mode, CancellationToken token)
+    {
+        // Read the channel, coordinates and digest from the same version of the input.
+        using var guard = File.OpenRead(path);
+        return Inspect(OasisSurveyInput.Read(path,mode,token),token) with { InputSha256 = OasisMapJob.SourceHash(path,token) };
+    }
     public double Inclination { get; init; }
+    public OasisProjectionCheck? ProjectionCheck { get; init; }
 
     public string ReductionSummary(double threshold)
     {
@@ -30,6 +42,11 @@ public sealed record OasisPreparation(bool IsLevelled, double Azimuth, double Sp
         int firstCell = 1;
         while ((Math.Ceiling(width / firstCell) + 3) * (Math.Ceiling(height / firstCell) + 3) > 12000000) firstCell++;
         token.ThrowIfCancellationRequested();
-        return new(survey.IsLevelled, azimuth, spacing, firstCell) { Inclination = survey.Inclination };
+        return new(survey.IsLevelled, azimuth, spacing, firstCell)
+        {
+            Inclination = survey.Inclination, ProjectionCheck = survey.ProjectionCheck,
+            FromRigai = survey.RigaiDerivation != null, InputField = survey.SourceChannels.GetValueOrDefault("Field"),
+            ConfirmLegacyField = survey.ConfirmLegacyField
+        };
     }
 }

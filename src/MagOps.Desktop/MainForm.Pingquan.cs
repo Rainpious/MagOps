@@ -43,6 +43,11 @@ public sealed partial class MainForm
         }
         if (action == "导出平泉交付稿")
         {
+            if (_nativeReportWorkspace == null)
+            {
+                ExportCheckedWorkfile(path, report.Export);
+                return;
+            }
             string? destination = ChooseReportWorkfile(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "_交付稿.docx", "导出已保存的工作稿");
             if (destination is null) return;
             report.Export(path, destination);

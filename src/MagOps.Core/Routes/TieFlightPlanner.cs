@@ -9,6 +9,10 @@ public sealed record TieLayout(string BatchId, int Order, int Count, double Inte
 {
     public string? FirstMotherId { get; init; }
     public bool? FirstLegReverse { get; init; }
+    public bool KeepDirection { get; init; } = true;
+    public string? ExecutionOrder { get; init; }
+    public string[]? CustomOrder { get; init; }
+    public string[]? FlippedTasks { get; init; }
     public double LateralShiftM { get; init; }
     // Null for older files, empty for a map placement, shared across the pairs of a centered layout.
     public string? CenteredBatchId { get; init; }
@@ -62,22 +66,53 @@ public static class TieFlightPlanner
                 RouteCheckLine? second = i < sorted.Length && Parallel(first, sorted[i]) ? sorted[i++] : null;
                 if (second != null && first.Design!.Layout?.FirstMotherId == second.Id) (first, second) = (second, first);
                 bool aligned = second == null || Dot(first, second) > 0;
+                var layout = first.Design!.Layout;
+                int begin = result.Count;
+                var reverse = layout?.FirstLegReverse ?? (layout?.KeepDirection == false ? (bool?)null : false);
+                bool? Direction(RouteCheckLine line) => line == first ? reverse : aligned ? !reverse : reverse;
+                void Finish()
+                {
+                    var tasks = result.GetRange(begin, result.Count - begin);
+                    var order = layout?.ExecutionOrder;
+                    if (order == "custom" && layout?.CustomOrder is { } keys)
+                    {
+                        var rank = keys.Select((key, index) => (key, index)).ToDictionary(x => x.key, x => x.index);
+                        if (rank.Count != tasks.Count || tasks.Any(t => !rank.ContainsKey(t.Legs[0].SegmentId)))
+                            throw new InvalidDataException("分段已变，请重新选择本组任务顺序。");
+                        tasks = tasks.OrderBy(t => rank[t.Legs[0].SegmentId]).ToList();
+                    }
+                    else if (order is "east" or "west" or "north" or "south")
+                    {
+                        double Axis(P p) => order is "east" or "west" ? p.X : p.Y;
+                        double sign = order is "east" or "north" ? -1 : 1;
+                        tasks = tasks.OrderBy(t => sign * t.Legs.Average(l => (Axis(l.Start) + Axis(l.End)) / 2)).ToList();
+                    }
+                    var flips = layout?.FlippedTasks?.ToHashSet();
+                    for (int k = 0; k < tasks.Count; k++)
+                    {
+                        var task = tasks[k];
+                        if (flips?.Remove(task.Legs[0].SegmentId) == true)
+                            task = Flip(task, first, second);
+                        result[begin + k] = task with { Name = $"C{begin + k + 1:000}" };
+                    }
+                    if (flips?.Count > 0) throw new InvalidDataException("分段已变，请重新选择本组开口方向。");
+                }
                 void Single(RouteCheckLine m, string reason)
                 {
                     double from = 0;
                     foreach (double to in m.Design!.CutFractions.Order().Append(1d))
                     {
-                        Allocate(result, new(m, from, to), null, true, projectM, reason);
+                        Allocate(result, new(m, from, to, Direction(m)), null, true, projectM, reason);
                         from = to;
                     }
                 }
-                if (second == null) { Single(first, "无相邻配线"); continue; }
+                if (second == null) { Single(first, "无相邻配线"); Finish(); continue; }
                 var axis = new S(first.Design!.Approach.Start, first.Design.Departure.End);
                 double Station(P p) => ((p.X - axis.Start.X) * (axis.End.X - axis.Start.X) + (p.Y - axis.Start.Y) * (axis.End.Y - axis.Start.Y)) / axis.Length;
                 double bStart = Station(second.Design!.Approach.Start), bEnd = Station(second.Design.Departure.End);
                 double overlapLo = Math.Max(0, Math.Min(bStart, bEnd)), overlapHi = Math.Min(axis.Length, Math.Max(bStart, bEnd));
                 if (overlapHi - overlapLo < RouteExecutionSegmentPlanner.MinimumSegmentLengthM)
-                { Single(first, "无共同切分区间"); Single(second, "无共同切分区间"); continue; }
+                { Single(first, "无共同切分区间"); Single(second, "无共同切分区间"); Finish(); continue; }
                 double BF(double station) => Math.Clamp((station - bStart) / (bEnd - bStart), 0, 1);
                 double AF(double station) => Math.Clamp(station / axis.Length, 0, 1);
                 var stations = first.Design.CutFractions.Select(f => f * axis.Length)
@@ -94,15 +129,16 @@ public static class TieFlightPlanner
                 boundaries.Add((1, aligned ? 1 : 0));
                 if (boundaries.Zip(boundaries.Skip(1)).Any(w => TooShort(w.Second.A - w.First.A, axis.Length) ||
                         TooShort(w.Second.B - w.First.B, Span(second))))
-                { Single(first, "相邻切点不足最小段长"); Single(second, "相邻切点不足最小段长"); continue; }
+                { Single(first, "相邻切点不足最小段长"); Single(second, "相邻切点不足最小段长"); Finish(); continue; }
                 foreach (var (start, end) in boundaries.Zip(boundaries.Skip(1)))
                 {
-                    var a = new Window(first, start.A, end.A);
-                    var b = new Window(second, Math.Min(start.B, end.B), Math.Max(start.B, end.B));
+                    var a = new Window(first, start.A, end.A, reverse);
+                    var b = new Window(second, Math.Min(start.B, end.B), Math.Max(start.B, end.B), Direction(second));
                     if (a.To - a.From < 1e-12) { if (b.To > b.From) Allocate(result, b, null, true, projectM, "对应线已到端点"); }
                     else if (b.To - b.From < 1e-12) Allocate(result, a, null, true, projectM, "对应线已到端点");
                     else Allocate(result, a, b, aligned, projectM, "");
                 }
+                Finish();
 
             }
         }
@@ -114,7 +150,36 @@ public static class TieFlightPlanner
 
     private static bool TooShort(double fraction, double length) => Math.Abs(fraction) > 1e-12 && Math.Abs(fraction) * length < RouteExecutionSegmentPlanner.MinimumSegmentLengthM;
 
-    private sealed record Window(RouteCheckLine Mother, double From, double To)
+    private static TieSortie Flip(TieSortie task, RouteCheckLine first, RouteCheckLine? second)
+    {
+        var legs = task.Legs.Select(l => l with { Start = l.End, End = l.Start,
+            FromFraction = l.ToFraction, ToFraction = l.FromFraction }).ToArray();
+        var flipped = Make(task.Budget, task.ProjectMaxM, task.LimitM, task.Pair, first, second, legs, task.Pairing);
+        if (flipped.TotalM > task.LimitM) throw new InvalidDataException("反转后航程超限，请调整切点或续航。");
+        return flipped;
+    }
+
+    private static TieSortie Make(TieFlightBudget budget, double projectM, double limit, string pair,
+        RouteCheckLine first, RouteCheckLine? second, TieFlightLeg[] legs, string pairing)
+    {
+        double cm = first.CentralMeridian;
+        var start = legs[0].Start;
+        var end = legs[^1].End;
+        bool cutSide = Interior(legs[0].FromFraction) || (legs.Length == 2 && Interior(legs[^1].ToFraction));
+        var launchMother = legs[0].MotherId == first.Id ? first : second!;
+        bool manualStart = AtManualCut(launchMother, legs[0].FromFraction);
+        bool manualEnd = legs.Length == 2 && AtManualCut(second!, legs[^1].ToFraction);
+        var home = cutSide && legs.Length == 2 ? new P((start.X + end.X) / 2, (start.Y + end.Y) / 2) : start;
+        if (manualStart != manualEnd) home = manualStart ? start : end;
+        double connection = legs.Length == 2 ? FlightDistance(legs[0].End, legs[1].Start, cm) : 0;
+        return new("", pair, legs, connection, FlightDistance(end, home, cm), budget, projectM, limit)
+        {
+            LaunchRecovery = home, OutboundM = FlightDistance(home, start, cm), Pairing = pairing,
+            LaunchBasis = manualStart != manualEnd ? "指定母线切点" : cutSide ? (legs.Length == 2 ? "对应切点一侧中点" : "母线切点") : "执行起点"
+        };
+    }
+
+    private sealed record Window(RouteCheckLine Mother, double From, double To, bool? Reverse = null)
     {
         public TieFlightLeg Slice(int index, int count, bool reverse) =>
             Leg(Mother, From + (To - From) * index / count, From + (To - From) * (index + 1) / count, reverse);
@@ -125,25 +190,8 @@ public static class TieFlightPlanner
         var budget = first.Mother.Design!.FlightBudget;
         double limit = budget.Limit(projectM), available = limit - budget.AccessAllowanceM;
         string pair = second == null ? first.Mother.Name : first.Mother.Name + " / " + second.Mother.Name;
-        double cm = first.Mother.CentralMeridian;
-        TieSortie Make(TieFlightLeg[] legs, double connection)
-        {
-            var start = legs[0].Start;
-            var end = legs[^1].End;
-            bool cutSide = Interior(legs[0].FromFraction) || (legs.Length == 2 && Interior(legs[^1].ToFraction));
-            var launchMother = legs[0].MotherId == first.Mother.Id ? first.Mother : second!.Mother;
-            bool manualStart = AtManualCut(launchMother, legs[0].FromFraction);
-            bool manualEnd = legs.Length == 2 && AtManualCut(second!.Mother, legs[^1].ToFraction);
-            var home = cutSide && legs.Length == 2 ? new P((start.X + end.X) / 2, (start.Y + end.Y) / 2) : start;
-            if (manualStart != manualEnd) home = manualStart ? start : end;
-            return new("", pair, legs, connection, FlightDistance(end, home, cm), budget, projectM, limit)
-            {
-                LaunchRecovery = home,
-                OutboundM = FlightDistance(home, start, cm),
-                LaunchBasis = manualStart != manualEnd ? "指定母线切点" : cutSide ? (legs.Length == 2 ? "对应切点一侧中点" : "母线切点") : "执行起点",
-                Pairing = legs.Length == 2 ? "对应段成对" : second == null ? singleReason : "配对航程超限"
-            };
-        }
+        TieSortie Create(TieFlightLeg[] legs) => Make(budget, projectM, limit, pair, first.Mother, second?.Mother, legs,
+            legs.Length == 2 ? "对应段成对" : second == null ? singleReason : "配对航程超限");
         TieSortie? Prefer(TieSortie a, TieSortie b, bool? preferReverse = null)
         {
             if (a.TotalM > limit) return b.TotalM <= limit ? b : null;
@@ -201,9 +249,9 @@ public static class TieFlightPlanner
                     var a = new Window(first.Mother, a0, a1); var b = new Window(second.Mother, Math.Min(b0, b1), Math.Max(b0, b1));
                     var x = a.Slice(0, 1, false); var y = b.Slice(0, 1, aligned);
                     var rx = a.Slice(0, 1, true); var ry = b.Slice(0, 1, !aligned);
-                    var forward = Make([x, y], FlightDistance(x.End, y.Start, cm));
-                    var reverse = Make([rx, ry], FlightDistance(rx.End, ry.Start, cm));
-                    var chosen = first.Mother.Design!.Layout?.FirstLegReverse switch
+                    var forward = Create([x, y]);
+                    var reverse = Create([rx, ry]);
+                    var chosen = first.Reverse switch
                     {
                         true => reverse.TotalM <= limit ? reverse : null,
                         false => forward.TotalM <= limit ? forward : null,
@@ -242,9 +290,9 @@ public static class TieFlightPlanner
                     double span = Span(w.Mother);
                     if ((from - w.From) * span < trim) from = w.From;
                     if ((w.To - to) * span < trim) to = w.To;
-                    if (from > w.From) Allocate(result, new(w.Mother, w.From, from), null, true, projectM, "错端余段");
-                    if (to < w.To) Allocate(result, new(w.Mother, to, w.To), null, true, projectM, "错端余段");
-                    return new(w.Mother, from, to);
+                    if (from > w.From) Allocate(result, new(w.Mother, w.From, from, w.Reverse), null, true, projectM, "错端余段");
+                    if (to < w.To) Allocate(result, new(w.Mother, to, w.To, w.Reverse), null, true, projectM, "错端余段");
+                    return new(w.Mother, from, to, w.Reverse);
                 }
                 var ca = Trim(first, a0, a1); var cb = Trim(second, b0, b1);
                 if (ca != first || cb != second) { Allocate(result, ca, cb, aligned, projectM, ""); return; }
@@ -258,7 +306,8 @@ public static class TieFlightPlanner
             {
                 var pieces = Enumerable.Range(0, n).Select(i =>
                 {
-                    var a = Make([window.Slice(i, n, false)], 0); var b = Make([window.Slice(i, n, true)], 0);
+                    var a = Create([window.Slice(i, n, false)]); var b = Create([window.Slice(i, n, true)]);
+                    if (window.Reverse is bool reversed) return reversed ? b : a;
                     bool manualA = window.Mother.Design!.CutFractions.Any(f => Math.Abs(f - a.Legs[0].FromFraction) < 1e-12);
                     bool manualB = window.Mother.Design.CutFractions.Any(f => Math.Abs(f - b.Legs[0].FromFraction) < 1e-12);
                     if (manualB != manualA && a.TotalM <= limit && b.TotalM <= limit) return manualB ? b : a;

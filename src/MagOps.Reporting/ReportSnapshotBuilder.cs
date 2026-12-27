@@ -26,7 +26,7 @@ public sealed class ReportSnapshotBuilder
             .Select(label => "共用资料待确认：" + label).ToList();
         string hash = Hash(inputs.ProductionCsv);
         sources.Add(new("production-csv", Path.GetFullPath(inputs.ProductionCsv), hash));
-        ReadProcessingReference(inputs.ProductionCsv, hash, sources, facts, warnings);
+        bool hasProductionTrace = ReadProcessingReference(inputs.ProductionCsv, hash, sources, facts, warnings);
         if (!sources.Any(s => s.Role == "processing-manifest" && Path.GetFileName(s.Path) == "报告正式测线_manifest.json"))
             warnings.Add("当前采用已有CSV范围，可能已受日变有效性或其他生产筛选影响；完整正式测线原始磁评估请从“分线与处理→准备报告正式测线数据”生成来源。");
         var figurePaths = inputs.FigurePaths.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -82,12 +82,16 @@ public sealed class ReportSnapshotBuilder
         using var reader = new TextFieldParser(inputs.ProductionCsv, System.Text.Encoding.UTF8, true);
         reader.SetDelimiters(","); reader.HasFieldsEnclosedInQuotes = true; reader.TrimWhiteSpace = false;
         string[] header = reader.ReadFields() ?? throw new InvalidDataException("CSV 没有表头。");
-        var columns = header.Select((x, i) => (Name: x.Trim().Trim('\uFEFF'), Index: i))
-            .ToDictionary(x => x.Name, x => x.Index, StringComparer.OrdinalIgnoreCase);
-        foreach (string required in new[] { "LineName", "LinePass", "LineTaskId", "Longitude", "Latitude", "DateUtc", "TimeUtc", "AltitudeM" })
-            if (!columns.ContainsKey(required)) throw new InvalidDataException($"不是受支持的处理用 CSV，缺少字段：{required}");
-        string Cell(string[] row, string key) => columns.TryGetValue(key, out int i) && i < row.Length ? row[i] : "";
-        if (!columns.ContainsKey("RawMagNt")) warnings.Add("CSV缺少原始磁通道RawMagNt，仅提供非磁性统计；不得以dTgz或rigai替代磁质量输入。");
+        var columns = new FormalSurveyColumns(header);
+        int intervalColumn = Array.FindIndex(header, h => h.Trim().Equals("MagOpsSegment", StringComparison.OrdinalIgnoreCase));
+        var intervalStarts = new HashSet<long>();
+        string? priorInterval = null;
+        var exchange = new ExchangeContinuity(header);
+        string[]? previousRow = null;
+        var boundaries = hasProductionTrace ? null : ReportSourceBoundaries.From(columns);
+        string Cell(string[] row, string key) => row[columns.IndexOf(key)];
+        if (columns.RawMagneticColumn == null) warnings.Add("CSV缺少原始磁通道RawMagNt，仅提供非磁性统计；不得以dTgz或rigai替代磁质量输入。");
+        long validMagneticPoints = 0;
         double? Number(string[] row, string key) => double.TryParse(Cell(row, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : null;
         long count = 0, broken = 0; double? minimumHeight = null, maximumHeight = null;
         DateTimeOffset? firstTime = null, lastTime = null, previousTime = null;
@@ -107,18 +111,21 @@ public sealed class ReportSnapshotBuilder
         while (!reader.EndOfData)
         {
             string[] row = reader.ReadFields() ?? [];
-            if (row.Length != header.Length) throw new InvalidDataException($"CSV 第 {count + 2} 行列数与表头不一致。");
+            var (time, rawMagNt) = columns.Read(row, count + 2);
+            if (rawMagNt.HasValue) validMagneticPoints++;
             var key = (Name: Cell(row, "LineName"), Task: Cell(row, "LineTaskId"), Pass: Cell(row, "LinePass"));
-            if (string.IsNullOrWhiteSpace(key.Name) || string.IsNullOrWhiteSpace(key.Task) || string.IsNullOrWhiteSpace(key.Pass))
-                throw new InvalidDataException($"CSV 第 {count + 2} 行缺少测线/任务/Pass 身份。");
             double? lon = Number(row, "Longitude"), lat = Number(row, "Latitude");
+            boundaries?.Read(row, count + 2, key.Task, key.Pass);
             if (lon is not (>= -180 and <= 180) || lat is not (>= -90 and <= 90))
                 throw new InvalidDataException($"CSV 第 {count + 2} 行经纬度无效。");
-            if (!DateTimeOffset.TryParse(Cell(row, "DateUtc") + "T" + Cell(row, "TimeUtc"), CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time))
-                throw new InvalidDataException($"CSV 第 {count + 2} 行 UTC 无效。");
             double gap = previousTime is null ? double.PositiveInfinity : (time - previousTime.Value).TotalSeconds;
-            bool continuous = key == previousKey && gap >= 0 && gap <= 5;
+            string interval = intervalColumn < 0 ? "" : row[intervalColumn].Trim();
+            bool intervalBreak = previousRow != null && (!exchange.Adjacent(previousRow,row) ||
+                intervalColumn >= 0 && (interval.Length == 0 || interval != priorInterval));
+            if (intervalBreak && key == previousKey) intervalStarts.Add(count + 2);
+            bool continuous = key == previousKey && gap >= 0 && gap <= 5 && !intervalBreak;
+            previousRow = row;
+            priorInterval = interval;
             if (!continuous)
             {
                 if (lastPoint is not null) Keep(lastPoint);
@@ -132,7 +139,7 @@ public sealed class ReportSnapshotBuilder
             if (Number(row, "AltitudeM") is { } height)
             { minimumHeight = Math.Min(minimumHeight ?? height, height); maximumHeight = Math.Max(maximumHeight ?? height, height); }
             surveyPoints.Add(new(count + 2, key.Task, key.Pass, time, lon.Value, lat.Value,
-                Number(row, "AltitudeM"), Number(row, "RawMagNt")));
+                Number(row, "AltitudeM"), rawMagNt));
             firstTime = firstTime is null || time < firstTime ? time : firstTime;
             lastTime = lastTime is null || time > lastTime ? time : lastTime;
             previousKey = key; previousLon = lon; previousLat = lat; previousTime = time; count++;
@@ -141,7 +148,15 @@ public sealed class ReportSnapshotBuilder
         if (count == 0) throw new InvalidDataException("处理用 CSV 为空，不能生成报告。");
         if (hash != Hash(inputs.ProductionCsv)) throw new IOException("统计过程中 CSV 已变化，请重新生成。");
         var traced = ReportProductionTrace.Attach(surveyPoints, sources, facts, warnings);
-        var survey = ReportSurveyStatistics.Build(inputs, traced, sources, facts, warnings);
+        var survey = ReportSurveyStatistics.Build(inputs, traced, sources, facts, warnings, boundaries, intervalStarts);
+        if (validMagneticPoints == 0)
+        {
+            if (columns.RawMagneticColumn != null)
+                warnings.Add("CSV 原始磁场列无可用的有限值，仅提供非磁性统计，不以其他磁场通道填补。");
+            int channel = facts.FindIndex(f => f.Id == "报告磁通道");
+            if (channel >= 0)
+                facts[channel] = facts[channel] with { Value = "", Status = "UNAVAILABLE", Method = "所选 CSV 无有效原始磁场观测值。" };
+        }
         var staticTrials = ReportStaticStatistics.Build(inputs, sources, facts, warnings);
         IReadOnlyList<BoundaryVertex> boundaryVertices = [];
         if (!string.IsNullOrWhiteSpace(inputs.DesignBoundaryKml))
@@ -178,14 +193,22 @@ public sealed class ReportSnapshotBuilder
         Fact("retained_lines", lines.Keys.Select(x => x.Task).Distinct().Count().ToString(), "条", "按LineTaskId去重，不等于独立设计验收");
         Fact("retained_passes", lines.Count.ToString(), "组", "按LineName/LineTaskId/LinePass分组");
         Fact("retained_length", (lines.Values.Sum(x => x.M) / 1000).ToString("0.000", CultureInfo.InvariantCulture), "km", "同一连续任务/Pass内水平球面距离累加；不跨负时间或大于5秒缺口，非设计工作量，含重复经过");
-        Fact("utc_range", $"{firstTime:yyyy-MM-dd HH:mm:ss} — {lastTime:yyyy-MM-dd HH:mm:ss}", "UTC", "最终CSV的UTC范围");
+        Fact("utc_date_column", columns.DateColumn, "", "所选 CSV 中明确标为 UTC 的日期列");
+        Fact("utc_time_column", columns.TimeColumn, "", "所选 CSV 中明确标为 UTC 的时间列");
+        Fact("utc_range", FormattableString.Invariant($"{firstTime:yyyy-MM-dd HH:mm:ss.FFFFFFF} — {lastTime:yyyy-MM-dd HH:mm:ss.FFFFFFF}"), "UTC", "最终 CSV 所有数据行的最早和最晚 UTC，未换算为作业日");
+        if (columns.RawMagneticColumn is { } rawColumn)
+            Fact("raw_magnetic_column", rawColumn, "", "对应原始总磁场 TmiRawNt 的实际 CSV 列名，按 nT 读取");
+        else
+            facts.Add(new("raw_magnetic_column", "", "", "UNAVAILABLE", "production-csv", "所选 CSV 未提供已确认的原始磁场列"));
+        Fact("raw_magnetic_valid_points", validMagneticPoints.ToString(CultureInfo.InvariantCulture), "点",
+            "所选 CSV 全部数据行中原始磁场为有限数值的点数，未按母线筛选，不代表磁测质量合格");
         if (minimumHeight is not null) Fact("elevation_range", $"{minimumHeight:0.###} — {maximumHeight:0.###}", "m", "AltitudeM海拔高程；不能代替离地飞行高度");
         foreach (string metric in new[] { "设计偏航验收", "离地高度验收", "GPS静态精度", "动态磁噪声", "静态磁噪声", "重复线总精度", "工区面积" })
             facts.Add(new(metric, "待补充独立依据", "", "UNAVAILABLE", "", "不得由拟合偏差、海拔范围或原始磁场极差替代"));
         facts.Add(new("实际完成面积", "", "km²", "UNAVAILABLE", "", "本阶段留空；后续按成图KMZ影像有效覆盖范围确认"));
         warnings.Add("这是报告草稿；统计范围是所选最终CSV，不自动证明已包含全部正式作业段或满足规范。");
         warnings.Add("长度按保留轨迹累计，包含重复飞行；不代表设计线长度、面积或独立完成工作量。");
-        if (broken > 0) warnings.Add($"同一任务/Pass中有{broken}处时间断续，长度和图件已断开。");
+        if (broken > 0) warnings.Add($"同一任务/Pass中有{broken}处时间或记录区间断续，长度和图件已断开。");
         foreach (var section in new[] { ("任务目的", inputs.Objectives), ("方法与设备", inputs.Methods),
                      ("处理说明", inputs.ProcessingDescription), ("成果解释", inputs.Interpretation), ("结论建议", inputs.Conclusions) })
             if (string.IsNullOrWhiteSpace(section.Item2)) warnings.Add(section.Item1 + "尚未填写。");
@@ -271,7 +294,8 @@ public sealed class ReportSnapshotBuilder
         warnings.Add("已附飞行评估来源，但其范围可能含未纳入航段。当前只保存独立参考，不将其候选统计写成最终生产质量结论。");
     }
 
-    private static void ReadProcessingReference(string csv, string csvHash, List<ReportSource> sources,
+    // Only a manifest that declares a point trace can supersede CSV boundary hints.
+    private static bool ReadProcessingReference(string csv, string csvHash, List<ReportSource> sources,
         List<ReportFact> facts, List<string> warnings)
     {
         var matches = new List<(string Path, string Hash, string Text)>();
@@ -279,16 +303,23 @@ public sealed class ReportSnapshotBuilder
         foreach (string path in Directory.EnumerateFiles(directory, "日变改正_manifest*.json")
                      .Concat(Directory.EnumerateFiles(directory, "报告正式测线_manifest.json")))
         {
+            bool matchesCsv = false;
             try
             {
                 string manifestHash = Hash(path);
                 using var document = JsonDocument.Parse(File.ReadAllText(path));
                 var root = document.RootElement;
                 if (!root.TryGetProperty("artifact_identities", out var identities) || identities.ValueKind != JsonValueKind.Array) continue;
-                bool matchesCsv = identities.EnumerateArray().Any(i =>
-                    i.TryGetProperty("file", out var name) && name.GetString() == Path.GetFileName(csv) &&
-                    i.TryGetProperty("content_sha256", out var contentHash) && csvHash.Equals(contentHash.GetString(), StringComparison.OrdinalIgnoreCase));
+                matchesCsv = identities.EnumerateArray().Any(i =>
+                    i.ValueKind == JsonValueKind.Object && i.TryGetProperty("file", out var name) && name.ValueKind == JsonValueKind.String &&
+                    Path.GetFileName(csv).Equals(name.GetString(), StringComparison.OrdinalIgnoreCase) &&
+                    i.TryGetProperty("content_sha256", out var contentHash) && contentHash.ValueKind == JsonValueKind.String &&
+                    csvHash.Equals(contentHash.GetString(), StringComparison.OrdinalIgnoreCase));
                 if (!matchesCsv) continue;
+                if (identities.EnumerateArray().Count(i => i.ValueKind == JsonValueKind.Object &&
+                    i.TryGetProperty("file", out var file) && file.ValueKind == JsonValueKind.String &&
+                    Path.GetFileName(csv).Equals(file.GetString(), StringComparison.OrdinalIgnoreCase)) != 1)
+                    throw new InvalidDataException("同一处理清单对当前 CSV 提供了多个文件身份，请核定唯一版本后重试。");
                 var parts = new List<string>();
                 void Add(JsonElement element, string key, string title)
                 {
@@ -308,17 +339,25 @@ public sealed class ReportSnapshotBuilder
                 matches.Add((path, manifestHash, string.Join("\n", parts)));
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
-            { warnings.Add("处理清单无法读取，未自动采用：" + Path.GetFileName(path)); }
+            {
+                if (matchesCsv)
+                    throw new InvalidDataException("匹配当前 CSV 的处理清单无法完整读取，请人工核定清单后重试。", ex);
+                warnings.Add("处理清单无法读取，未自动采用：" + Path.GetFileName(path));
+            }
         }
-        if (matches.Count != 1)
+        if (matches.Count > 1)
+            throw new InvalidDataException("存在多个匹配处理清单。请人工选定本次生产清单，将 CSV、该清单及其配套追溯文件一同复制到独立目录后重试。");
+        if (matches.Count == 0)
         {
-            warnings.Add(matches.Count == 0 ? "未找到与所选CSV内容哈希一致的处理清单，处理步骤需人工补充。" : "存在多个匹配处理清单，未自动选择；请核对处理记录。");
-            return;
+            warnings.Add("未找到与所选CSV内容哈希一致的处理清单，处理步骤需人工补充。");
+            return false;
         }
         var match = matches[0];
         sources.Add(new("processing-manifest", match.Path, match.Hash));
+        bool hasProductionTrace;
         using (var reference = JsonDocument.Parse(File.ReadAllText(match.Path)))
         {
+            hasProductionTrace = reference.RootElement.TryGetProperty("production_trace_file", out _);
             if (reference.RootElement.TryGetProperty("blocked_reasons", out var reasons) && reasons.ValueKind == JsonValueKind.Array)
                 foreach (var reason in reasons.EnumerateArray()) warnings.Add("正式测线来源核验提醒：" + reason.ToString());
             if (reference.RootElement.TryGetProperty("report_source_references", out var references))
@@ -332,6 +371,7 @@ public sealed class ReportSnapshotBuilder
         }
         facts.Add(new("processing_record", match.Text, "", "REFERENCE_ONLY", "processing-manifest",
             "同目录清单所记CSV名称与SHA256一致；只转录处理记录，不证明质量合格或已完成外部调平/成图"));
+        return hasProductionTrace;
     }
 
     private static double Distance(double x1, double y1, double x2, double y2)

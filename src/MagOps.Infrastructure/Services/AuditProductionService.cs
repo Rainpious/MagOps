@@ -200,7 +200,8 @@ public sealed class AuditProductionService
         {
             progress?.Invoke("全量识别测线身份、连续航段与端点边界…");
             int warningsBefore = blocked.Count;
-            var points = activeSamples.Where(p => p.Longitude.HasValue && p.Latitude.HasValue &&
+            var quarantine = FieldIntervalCoverage.Quarantined(analysis.UavSamples);
+            var points = activeSamples.Where(p => !quarantine.Contains((p.SourceFile,p.SourceRecord)) && p.Longitude.HasValue && p.Latitude.HasValue &&
                     WorkareaSpatialService.ValidCoordinate(p.Longitude.Value, p.Latitude.Value))
                 .Select(p => new SurveyTrackPoint(p.TimestampUtc, new(p.Longitude!.Value, p.Latitude!.Value), p.SourceFile, p.SourceRecord)
                 { AltitudeM = p.AltitudeM, RawMagNt = p.MagneticFieldNt }).ToArray();
@@ -263,7 +264,8 @@ public sealed class AuditProductionService
             if (regroup) execution = ActualLineRegroupingService.Reproject(execution, validTasks, assignments);
             execution = ApplyManualAssignments(execution, validTasks,
                 assignments, blocked, regroup);
-            execution = TransitEvidenceService.Annotate(execution, activeSamples, request?.TrackSegmentation, request?.SpatialScreening?.Range);
+            execution = TransitEvidenceService.Annotate(execution, activeSamples, request?.TrackSegmentation, request?.SpatialScreening?.Range,
+                request?.TrackSegmentation?.Enabled==true ? null : validTasks.Select(t=>t.SurveyTaskStableId).ToHashSet());
             execution = TrackRouteContextService.Annotate(execution, request?.TrackSegmentation);
             if (request?.TrackSegmentation is { } speedInput)
                 execution = execution with { Passes = execution.Passes.Select(pass =>

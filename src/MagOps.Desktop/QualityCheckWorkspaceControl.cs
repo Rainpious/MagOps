@@ -54,7 +54,10 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         return BusyOperationDialog.Run(form, title, message, work);
     }
 
-    public QualityCheckWorkspaceControl()
+    internal Action ShowTrials = null!;
+    internal Action TrialContextChanged = null!;
+    public QualityCheckWorkspaceControl() : this(()=>null) {}
+    public QualityCheckWorkspaceControl(Func<string?> folder)
     {
         Dock = DockStyle.Fill;
         AccessibleName = "独立质量验算工作区";
@@ -67,7 +70,13 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
         var modes = new SectionTabs(underline: true) { Dock = DockStyle.Fill, AccessibleName = "验算方式" };
         var quickPage = new TabPage("已分线验算");
         var customPage = new TabPage("按字段配置");
-        modes.TabPages.AddRange([quickPage, customPage]);
+        var trials=new TabPage("静态试验");
+        modes.TabPages.AddRange([quickPage, trials, customPage]);
+        modes.SelectedIndexChanged+=(_,_)=>{
+            if(modes.SelectedTab==trials && trials.Controls.Count==0) trials.Controls.Add(new StaticWorkspace(folder));
+        };
+        ShowTrials=()=>modes.SelectedTab=trials;
+        TrialContextChanged=()=>trials.Controls.OfType<StaticWorkspace>().FirstOrDefault()?.WorkareaChanged();
         root.Controls.Add(modes, 0, 1);
         quickPage.Controls.Add(BuildSegmentedQualityEntry());
 
@@ -411,7 +420,7 @@ internal sealed partial class QualityCheckWorkspaceControl : UserControl
                 for (int i = 0; i < loaded.Table.Headers.Length; i++) combo.Items.Add($"{i + 1}. {loaded.Table.Headers[i]}");
                 combo.SelectedIndex = 0;
             }
-            var suggestions = QualityHeaderRecognition.Suggest(loaded.Table.Headers);
+            var suggestions = QualityHeaderRecognition.Suggest(loaded.Table);
             _headerSuggestions = suggestions;
             var titles = new Dictionary<string, string> { ["mag"] = "磁通道", ["segment"] = "采集段", ["task"] = "采集任务", ["mother"] = "母测线号", ["source"] = "来源文件", ["sourceRecord"] = "原始记录号", ["time"] = "相对秒", ["timestamp"] = "日期时刻", ["date"] = "日期", ["lon"] = "经度", ["lat"] = "纬度", ["alt"] = "高程" };
             foreach (var suggestion in suggestions)

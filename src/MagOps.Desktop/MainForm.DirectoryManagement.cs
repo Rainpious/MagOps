@@ -169,7 +169,7 @@ public sealed partial class MainForm
     private async Task ApplyDirectoryRenameAsync()
     {
         if (_directoryBusy || !_directoryConsent.Checked || _directoryPlan is not { CanApply: true } plan) return;
-        if (Root != plan.ProjectRoot || !ConfirmContextSwitch("执行工区目录更名")) { InvalidateDirectoryPreview(); return; }
+        if (Root != plan.ProjectRoot || !ConfirmContextSwitch("执行工区目录更名", leavingWorkarea: true)) { InvalidateDirectoryPreview(); return; }
         await RunDirectoryOperationAsync(async () =>
         {
             await Task.Run(() => new WorkareaDirectoryRenameService().Apply(plan));
@@ -188,7 +188,7 @@ public sealed partial class MainForm
     private async Task RecoverDirectoryRenameAsync()
     {
         if (_directoryBusy || !_directoryRecoveryConsent.Checked || _directoryRecovery.SelectedItem is not string journal) return;
-        if (!ConfirmContextSwitch("恢复工区更名事务")) return;
+        if (!ConfirmContextSwitch("恢复工区更名事务", leavingWorkarea: true)) return;
         string root = Root, preferences = _userContext.StoragePath;
         await RunDirectoryOperationAsync(async () =>
         {

@@ -9,6 +9,7 @@ internal static class FeatureIds
     public const string FieldOperations = "field.operations";
     public const string SegmentationProcessing = "processing.segmentation";
     public const string ExcelProcessing = "processing.excel";
+    public const string ProcessingWorkspace = "results.processing-workspace";
     public const string OasisProcessing = "processing.oasis";
     public const string ExperimentalTools = "tools.experimental";
     public const string AnalysisTools = "tools.analysis";
@@ -17,6 +18,7 @@ internal static class FeatureIds
     public const string DataOrganization = "processing.data-organization";
     public const string ReportCompilation = "results.report";
     public const string QualityChecks = "results.quality-checks";
+    public const string Manuals = "help.manuals";
     public const string SoftwareInformation = "help.software-information";
 }
 
@@ -70,8 +72,10 @@ internal static class NavigationModel
         new(FeatureIds.FieldOperations, NavigationGroupIds.Field, "外业", "外业管理", 50),
         new(FeatureIds.SegmentationProcessing, NavigationGroupIds.Processing, "数据处理", "分线与处理", 55),
         new(FeatureIds.QualityChecks, NavigationGroupIds.Results, "成果", "质量验算", 65),
+        new(FeatureIds.ProcessingWorkspace, NavigationGroupIds.Results, "成果", "数据处理与成图", 68),
         new(FeatureIds.OasisProcessing, NavigationGroupIds.Results, "成果", "Oasis成图", 70),
         new(FeatureIds.ReportCompilation, NavigationGroupIds.Results, "成果", "报告编写", 75),
+        new(FeatureIds.Manuals, NavigationGroupIds.Help, "帮助", "说明书", 85),
         new(FeatureIds.SoftwareInformation, NavigationGroupIds.Help, "帮助", "软件信息", 90),
         // Restore these definitions together with their MainForm registrations if approved.
         // new(FeatureIds.ExcelProcessing, NavigationGroupIds.Processing, "数据处理", "Excel处理", 60, Frozen: true),
@@ -215,7 +219,7 @@ internal sealed class FeatureHost
 
     public string ActiveFeatureId => _active?.Feature.FeatureId ?? "";
     public TabPage? ActivePage => _active?.Page ?? _tabs.SelectedTab;
-    public IReadOnlyCollection<string> RegisteredFeatureIds => _byId.Keys.ToArray();
+    public IReadOnlyCollection<string> RegisteredFeatureIds => _byId.Keys;
 
     public event EventHandler? ActiveFeatureChanged;
 

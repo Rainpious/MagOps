@@ -11,7 +11,8 @@ public sealed record ProjectChangeResult(string ProjectId, string Root, string O
 {
     public bool ReadOnly => true;
     public bool CanExecute => false;
-    public string Scope => "文件清单和已识别文本引用预览；不代表私有工程内部引用已验证，不移动或删除文件。";
+    public IReadOnlyList<ProjectTextReference> ReferenceDetails { get; init; } = [];
+    public string Scope => "文件清单和文本引用线索仅供核对。历史路径保留原记录，私有工程内部引用未验证。预览不会移动、改写或删除文件。";
 }
 
 /// <summary>Read-only preparation; deliberately has no execution method.</summary>
@@ -41,9 +42,21 @@ public static class ProjectChangePreview
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains(':')) throw new ArgumentException("必须提供项目内相对路径。");
         string full = TerrainLibraryService.SafePath(root, relative); RejectLinks(full); return full;
     }
+    // A fast, read-only desktop inspection. Never compute target paths, write the
+    // ledger or hash large survey files just to check for stored path references.
+    public static ProjectReferenceReview InspectReferences(string root, CancellationToken token = default)
+    {
+        root = Path.GetFullPath(root);
+        RejectLinks(root);
+        var paths = EnumerateSafeFiles(root, token);
+        var workspace = new WorkspaceService(new JsonStore()).GetWorkspaceReadOnly(root);
+        return ProjectReferenceScan.Review(root, workspace.Root, workspace.ProjectId, [], paths, token);
+    }
+
     public static ProjectChangeResult Inspect(string root, ProjectChangeRequest request, CancellationToken token = default)
     {
         root = Path.GetFullPath(root);
+        var paths = EnumerateSafeFiles(root, token);
         var store = new JsonStore(); var workspace = new WorkspaceService(store).GetWorkspaceReadOnly(root);
         if (request.Operation is not ("directory-mapping" or "root-rename" or "deactivate" or "archive" or "delete")) throw new ArgumentException("不支持的生命周期预览操作。");
         var rows = store.Read(ProjectPaths.Json(root, "artifacts.json"), new List<MagOps.Core.Domain.ArtifactRecord>());
@@ -65,8 +78,11 @@ public static class ProjectChangePreview
             if (!string.Equals(Path.GetDirectoryName(root), Path.GetDirectoryName(newRoot), StringComparison.OrdinalIgnoreCase)) blockers.Add("根目录改名只接受同父目录目标。");
             if (Directory.Exists(newRoot) || File.Exists(newRoot)) blockers.Add("目标根目录已存在。");
         }
-        var files = new List<ProjectFilePreview>(); var references = new List<string>();
-        foreach (string path in EnumerateSafeFiles(root, token))
+        var files = new List<ProjectFilePreview>();
+        var review = ProjectReferenceScan.Review(root, workspace.Root, workspace.ProjectId,
+            maps.Select(m => Path.GetRelativePath(root, m.Old).Replace('\\', '/')).ToArray(), paths, token);
+        blockers.AddRange(review.Unverified);
+        foreach (string path in paths)
         {
             token.ThrowIfCancellationRequested(); string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
             var matches = maps.Where(m => SameOrUnder(path, m.Old)).ToArray();
@@ -75,16 +91,11 @@ public static class ProjectChangePreview
             var info = new FileInfo(path);
             if (request.Operation != "directory-mapping" || matches.Length > 0)
                 files.Add(new(relative, target, info.Length, GeneratedArtifactIdentity.Hash(path), row?.ArtifactId ?? "", row?.VersionFamily ?? "", !target.Equals(path, StringComparison.OrdinalIgnoreCase) && (File.Exists(target) || Directory.Exists(target))));
-            if (new[] { ".json", ".kml", ".xml", ".txt", ".csv", ".md" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
-            {
-                if (info.Length > 16 * 1024 * 1024) { blockers.Add("文本引用扫描超出 16 MB：" + relative); continue; }
-                string text = File.ReadAllText(path).Replace("\\\\", "/").Replace('\\', '/');
-                if (text.Contains(root.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) || maps.Any(m => text.Contains(Path.GetRelativePath(root, m.Old).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))) references.Add(relative);
-            }
-            else if (new[] { ".gdb", ".om", ".grd", ".mxd", ".qgz" }.Contains(Path.GetExtension(path).ToLowerInvariant())) blockers.Add("内部引用未验证：" + relative);
         }
         blockers.AddRange(files.Where(f => f.TargetExists).Select(f => "目标冲突，禁止覆盖：" + f.NewPath));
-        return new(workspace.ProjectId, root, request.Operation, newRoot, files, references, blockers.Distinct().ToArray());
+        return new(workspace.ProjectId, root, request.Operation, newRoot, files,
+            review.References.Select(r => r.File).ToArray(), blockers.Distinct().ToArray())
+        { ReferenceDetails = review.References };
     }
     private static bool SameOrUnder(string path, string root) => path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 }

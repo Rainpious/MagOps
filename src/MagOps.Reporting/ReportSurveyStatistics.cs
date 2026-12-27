@@ -6,7 +6,11 @@ namespace MagOps.Reporting;
 public static class ReportSurveyStatistics
 {
     public static ReportSurveyResult Build(ReportInputs inputs, IReadOnlyList<ReportSurveyPoint> input,
-        List<ReportSource> sources, List<ReportFact> facts, List<string> warnings)
+        List<ReportSource> sources, List<ReportFact> facts, List<string> warnings) =>
+        Build(inputs, input, sources, facts, warnings, null);
+
+    internal static ReportSurveyResult Build(ReportInputs inputs, IReadOnlyList<ReportSurveyPoint> input,
+        List<ReportSource> sources, List<ReportFact> facts, List<string> warnings, ReportSourceBoundaries? boundaries, IReadOnlySet<long>? intervalStarts = null)
     {
         foreach (double parameter in new[] { inputs.MaximumTimeGapSeconds, inputs.MaximumSpatialGapM,
                      inputs.KmlMatchToleranceM, inputs.RepeatMatchToleranceM, inputs.GradientLimitNtKm })
@@ -82,6 +86,7 @@ public static class ReportSurveyStatistics
         {
             facts.Add(new("母测线条数", "", "条", "UNAVAILABLE", "", "请在母测线资料中确认稳定身份、用途和KML方向依据；不按名称推断母线"));
             if (inputs.RepeatPairs.Length > 0) throw new InvalidDataException("重复线配对尚无可用正式任务映射。");
+            boundaries?.Describe(0, 0, facts, warnings);
             return new([], [], []);
         }
         // The first confirmed mapping of a mother defines its positive direction; never use flight order.
@@ -101,7 +106,7 @@ public static class ReportSurveyStatistics
         }
         var fragments = new List<List<ReportSurveyPoint>>();
         var cadence = new Dictionary<string, ReportFragmentCadence>();
-        int serial = 0;
+        int serial = 0, extraBreaks = 0;
         foreach (var group in input.Where(p => tasks.ContainsKey(p.TaskId)).GroupBy(p => (p.TaskId, p.Pass)))
         {
             var (mapping, route, direction) = tasks[group.Key.TaskId];
@@ -137,13 +142,20 @@ public static class ReportSurveyStatistics
                     int nextSign = Math.Abs(along - previous.ChainageM) > .01 ? Math.Sign(along - previous.ChainageM) : 0;
                     bool sourceGap = point.SourceId.Length > 0 && (previous.SourceId != point.SourceId || point.SourceRecord != previous.SourceRecord + 1);
                     if (dt < 0 || dt > inputs.MaximumTimeGapSeconds || distance > inputs.MaximumSpatialGapM ||
-                        point.CsvRow != previous.CsvRow + 1 || sourceGap || sign != 0 && nextSign != 0 && nextSign != sign) Flush();
+                        point.CsvRow != previous.CsvRow + 1 || sourceGap || intervalStarts?.Contains(point.CsvRow) == true ||
+                        sign != 0 && nextSign != 0 && nextSign != sign) Flush();
+                    else if (boundaries?.StartsAt(point.CsvRow) == true)
+                    {
+                        extraBreaks++;
+                        Flush();
+                    }
                     else if (nextSign != 0) sign = nextSign;
                 }
                 current.Add(point);
             }
             Flush();
         }
+        boundaries?.Describe(input.Count - omitted, extraBreaks, facts, warnings);
         var ordered = fragments.OrderBy(f => f[0].MotherId, StringComparer.Ordinal).ThenBy(f => f[0].ChainageM)
             .ThenBy(f => f[0].TaskId, StringComparer.Ordinal).ThenBy(f => f[0].Pass, StringComparer.Ordinal).ThenBy(f => f[0].CsvRow).ToArray();
         var mothers = new List<ReportMotherLine>();

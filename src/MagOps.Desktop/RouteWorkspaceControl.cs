@@ -65,6 +65,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private readonly Label _routeSourceSummary = UiComponents.HelpLabel("");
     private string _identifiedWorkareaBoundary = "";
     private string _identifiedWorkarea = "";
+    private Button _editRouteParameters = null!;
     private Button _routeSaveFromPreview = null!;
     private Button _useWorkareaBoundary = null!;
     private Button _routeOutputFromPreview = null!;
@@ -101,6 +102,24 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     private readonly ComboBox _routeKmlSplitMode = new();
     private readonly ComboBox _routeKmlDirectorySelector = new();
     private readonly TextBox _routeLineSpacing = new();
+    private readonly CheckBox _areaBuffer = new() { Text = "工区整体外扩", Name = "route.buffer", AutoSize = true };
+    private readonly CheckBox _lineExtension = new() { Text = "测线两端延长", Name = "route.extension", AutoSize = true };
+    private readonly NumericUpDown _bufferMetres = DistanceInput("工区外扩距离（米）");
+    private readonly NumericUpDown _extensionMetres = DistanceInput("测线每端延长（米）");
+    private static NumericUpDown DistanceInput(string label) => new()
+    {
+        AccessibleName = label, Minimum = 0.1m, Maximum = 10000, DecimalPlaces = 1,
+        Value = 50, Width = 85, Enabled = false
+    };
+    internal double BufferM => _areaBuffer.Checked ? (double)_bufferMetres.Value : 0;
+    internal double ExtensionM => _lineExtension.Checked ? (double)_extensionMetres.Value : 0;
+    internal void RestoreMargins(RouteMargins? saved)
+    {
+        _bufferMetres.Value = saved is { BufferM: > 0 } ? (decimal)saved.BufferM : 50;
+        _extensionMetres.Value = saved is { ExtensionM: > 0 } ? (decimal)saved.ExtensionM : 50;
+        _areaBuffer.Checked = saved is { BufferM: > 0 };
+        _lineExtension.Checked = saved is { ExtensionM: > 0 };
+    }
     private readonly TextBox _routeLineAzimuth = new();
     private readonly TextBox _routeInitialLine = new();
     private readonly TextBox _routeLineIncrement = new();
@@ -572,10 +591,23 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         inputLayout.Controls.Add(showSubdivision, 0, 6);
         inputLayout.Controls.Add(kmlSubdivisionGroup, 0, 7);
 
+        var distances = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true, Margin = Padding.Empty };
+        void AddDistance(CheckBox toggle, NumericUpDown metres, string unit, string hint)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 8, 2) };
+            toggle.Anchor = metres.Anchor = AnchorStyles.Left;
+            row.Controls.AddRange([toggle, metres, TopLabel(unit)]);
+            distances.Controls.Add(row);
+            _pathToolTip.SetToolTip(toggle, hint);
+            toggle.CheckedChanged += (_, _) => metres.Enabled = toggle.Checked;
+        }
+        AddDistance(_areaBuffer, _bufferMetres, "m", "按投影米制距离向外缓冲，再重新布线。原边界文件保留。");
+        AddDistance(_lineExtension, _extensionMetres, "m / 端", "每条测线最外侧的起点和终点分别延长，不填补凹形断口。");
         void RefreshSourceRows()
         {
             var source = GetSourceChoice();
             inputLayout.SuspendLayout();
+            distances.Enabled = source != RouteSourceChoice.Csv;
             bool manual = otherSources.Checked;
             sourceTypes.Visible = manual;
             plySourceRow.Visible = manual && source == RouteSourceChoice.Ply;
@@ -741,6 +773,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
             1,
             0);
 
+        parameterLayout.Controls.Add(distances, 0, 1);
         parameterLayout.Controls.Add(
             actionRow,
             0,
@@ -1007,7 +1040,10 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _routeSaveFromPreview = UiComponents.Button("保存航线工程", (_, _) => _actions.SaveProject());
         _routeBackFromOutput = UiComponents.Button("返回航线预览", (_, _) => ReturnToRoutePreview());
         _routeBackFromOutput.Visible = _routeSaveFromPreview.Visible = false;
-        actions.Controls.AddRange([_routeSaveFromPreview, _routeBackFromOutput, checks, load,
+        _editRouteParameters = UiComponents.Button("返回编辑参数", (_, _) => ShowLayout(RouteLayout.Inputs));
+        _editRouteParameters.Name = "editRouteParameters";
+        _editRouteParameters.Visible = false;
+        actions.Controls.AddRange([_editRouteParameters, _routeSaveFromPreview, _routeBackFromOutput, checks, load,
             new Label { Text = "视图", AutoSize = true, Margin = new Padding(12, 10, 2, 0) }, _routeView]);
         header.Controls.Add(actions, 0, 1);
         actions.Layout += (_, _) =>
@@ -1929,6 +1965,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
 
     internal void ResetForContextChange()
     {
+        RestoreMargins(null);
         _routeReturnFocus = null;
         _routeReturnLayout = RouteLayout.Map;
         SetRouteCommandFeedback(generation: true, "");
@@ -2160,6 +2197,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
     {
         _routeLayout = layout;
         _routeView.SelectedIndex = (int)layout;
+        _editRouteParameters.Visible = layout != RouteLayout.Inputs;
         _loadRouteButton.Visible = layout == RouteLayout.Inputs;
         _checkLinesButton.Visible = layout is RouteLayout.Inputs or RouteLayout.Map;
         _routeSaveFromPreview.Visible = layout is RouteLayout.Map or RouteLayout.Points;
@@ -2261,7 +2299,7 @@ internal sealed partial class RouteWorkspaceControl : UserControl
         _previewBoundaryPlan = plan;
         _routeContours.Checked = false;
         _routeMapFrame.CloseLegend();
-        _routePreview.SetBoundary(ResolvePreviewBoundary?.Invoke(plan) ?? []);
+        _routePreview.SetBoundary(plan.Margins is null ? ResolvePreviewBoundary?.Invoke(plan) ?? [] : []);
     }
 
     private void EnsurePointTable()

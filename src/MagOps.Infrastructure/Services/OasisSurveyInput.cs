@@ -15,7 +15,7 @@ public sealed record OasisSurveyHeader(IReadOnlyList<string> MissingColumns, boo
 
     public string Message => Ready
         ? $"已识别测线 {Channels["Line"]} 和磁场 {Channels["Field"]}。" +
-            (DerivesFromRigai ? "将按采集日期、经纬度和实测海拔计算 IGRF、T0 与 dTgz。" : "")
+            (DerivesFromRigai ? "将按站差计算 IGRF、T0 与 dTgz。" : "")
         : (HasLine ? "成图表缺少字段：" : "请先完成分线。成图表缺少字段：") + string.Join("、", MissingColumns) + "。";
 }
 
@@ -28,8 +28,12 @@ public sealed record OasisRigaiDerivation(double T0Nt, int InputRows, int Exclud
 public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevelled, double Meridian,
     double Inclination, double GridDeclination, double TotalField, double MaxPositionErrorM)
 {
+    public OasisProjectionCheck? ProjectionCheck { get; init; }
     public IReadOnlyDictionary<string, string> SourceChannels { get; init; } = new Dictionary<string, string>();
     public OasisRigaiDerivation? RigaiDerivation { get; init; }
+    internal bool ConfirmLegacyField { get; init; }
+    // Physical rows of the immediate CSV, in native SampleId order (not raw instrument IDs).
+    internal IReadOnlyList<long>? InputRows { get; init; }
 
     public static bool IsSurveyFile(string path) => path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".csv.gz", StringComparison.OrdinalIgnoreCase);
@@ -87,41 +91,66 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
         using var reader = new TextFieldParser(stream, System.Text.Encoding.UTF8, true);
         reader.SetDelimiters(",");
         var header = reader.ReadFields() ?? throw new InvalidDataException("CSV 没有表头。");
-        return ResolveColumns(header, requireMapChannels: true).Header;
+        var magnetic = new SurveyMagneticColumns(header);
+        if (magnetic.HasDeclaration)
+            magnetic.Check(reader.ReadFields() ?? throw new InvalidDataException("有效测点表没有声明记录。"), 2);
+        return ResolveColumns(path, header, magnetic, requireMapChannels: true).Header;
     }
 
     private sealed record SurveyColumns(OasisSurveyHeader Header, int Line, int Pass, int Task,
         int X, int Y, int Longitude, int Latitude, int Inclination, int Declination, int TotalField, int Field,
         int Date, int Altitude, int RawMag, bool IsLevelled);
 
-    private static SurveyColumns ResolveColumns(string[] header, bool requireMapChannels)
+    private static SurveyColumns ResolveColumns(string path, string[] header, SurveyMagneticColumns magnetic, bool requireMapChannels, CancellationToken token = default)
     {
+        ProcessingSession.CheckAuditColumns(header);
         var missing = new List<string>();
         var mapping = new Dictionary<string, string>();
         int Channel(string role, bool required, params string[] aliases)
         {
-            int index = SurveyTableChannels.Find(header, aliases);
+            int index = SurveyTableChannels.Find(magnetic.Names, aliases);
             if (index >= 0) mapping[role] = header[index].Trim();
             else if (required) missing.Add(string.Join(" 或 ", aliases));
             return index;
         }
 
-        int line = Channel("Line", true, SurveyTableChannels.Line);
+        int line = SurveyTableChannels.ResolveLegacyLine(path, header, Channel("Line", true, SurveyTableChannels.Line), token);
+        if (line >= 0) mapping["Line"] = header[line].Trim();
         int pass = Channel("LinePass", false, "LinePass"), task = Channel("LineTaskId", false, "LineTaskId");
         int x = Channel("X", true, "X", "Easting"), y = Channel("Y", true, "Y", "Northing");
         int lon = Channel("Longitude", true, SurveyTableChannels.Longitude);
         int lat = Channel("Latitude", true, SurveyTableChannels.Latitude);
-        int field = Channel("Field", true, requireMapChannels ? ["dT", "dTgz", "rigai"] : ["dT", "dTgz"]);
-        bool usesRigai = field >= 0 && header[field].Trim().Equals("rigai", StringComparison.OrdinalIgnoreCase);
+        string[] available = requireMapChannels
+            ? ["dT", "dTgz", "rigai", "RmiFinalNt", "RmiMicrolevelledNt", "RmiPreLevelNt",
+                "RmiIgrfCorrectedNt", "RoverBaseDifferenceNt", "miclev"] : ["dT", "dTgz"];
+        int field;
+        if (magnetic.HasDeclaration)
+        {
+            if (magnetic.Quantity is not ("站差" or "调平前异常" or "已调平异常") ||
+                !requireMapChannels && magnetic.Quantity == "站差")
+                throw new InvalidDataException($"当前有效测点表声明为“{magnetic.Quantity}”。不能当作实测异常或站差，请在「数据处理与成图」中核对。");
+            field = magnetic.Active;
+            mapping["Field"] = header[field].Trim();
+        }
+        else
+        {
+            field = Channel("Field", true, available);
+            if (field >= 0 && SurveyMagneticColumns.NeedsReview(path,header[field],header))
+                throw new InvalidDataException($"文件名或列名提示成品回采。快速入口无法确认 {header[field].Trim()} 的含义，请在「数据处理与成图」中明确输入通道。");
+            if (field < 0 && SurveyTableChannels.Find(magnetic.Names, "GridSampledRmiNt") >= 0)
+                throw new InvalidDataException("网格回采值不能作为实测磁异常，请在「数据处理与成图」中核验母网格。");
+        }
+        string name = field < 0 ? "" : magnetic.Names[field].ToLowerInvariant();
+        bool usesRigai = name is "rigai" or "roverbasedifferencent";
         bool requiresIgrfColumns = requireMapChannels && !usesRigai;
-        int inc = Channel("Inc", requiresIgrfColumns, "Inc");
-        int dec = Channel("Dec", requiresIgrfColumns, "Dec");
-        int tof = Channel("Tof", requiresIgrfColumns, "Tof");
+        int inc = Channel("Inc", requiresIgrfColumns, "Inc", "IgrfInclinationDeg");
+        int dec = Channel("Dec", requiresIgrfColumns, "Dec", "IgrfDeclinationDeg");
+        int tof = Channel("Tof", requiresIgrfColumns, "Tof", "IgrfTotalFieldNt");
         int date = Channel("Date", usesRigai, SurveyTableChannels.Date);
         Channel("Time", false, SurveyTableChannels.Time);
         int altitude = Channel("Altitude", usesRigai, SurveyTableChannels.Altitude);
-        int rawMag = Channel("RawMag", false, SurveyTableChannels.RawMag);
-        bool levelled = field >= 0 && header[field].Trim().Equals("dT", StringComparison.OrdinalIgnoreCase);
+        int rawMag = Channel("RawMag", false, SurveyMagneticColumns.Raw);
+        bool levelled = name is "dt" or "rmifinalnt" or "rmimicrolevellednt" or "miclev";
         return new(new(missing, line >= 0, mapping, usesRigai), line, pass, task, x, y, lon, lat,
             inc, dec, tof, field, date, altitude, rawMag, levelled);
     }
@@ -129,10 +158,13 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
     public static OasisSurveyInput Read(string path) => Read(path, CancellationToken.None);
     public static OasisSurveyInput Read(string path, CancellationToken token) => Read(path, null, token);
 
-    public static OasisSurveyInput ReadCheckLines(string path, GeneratedArtifactContext expected) =>
-        Read(path, expected, CancellationToken.None, requireMapChannels: false);
+    public static OasisSurveyInput Read(string path, OasisProjectionMode projection, CancellationToken token) =>
+        Read(path, null, token, projection: projection);
 
-    private static OasisSurveyInput Read(string path, GeneratedArtifactContext? expected, CancellationToken token, bool requireMapChannels = true)
+    public static OasisSurveyInput ReadCheckLines(string path, GeneratedArtifactContext expected) =>
+        Read(path, expected, CancellationToken.None, requireMapChannels: false, projection: OasisProjectionMode.GaussKruger);
+
+    internal static void ValidateSource(string path, GeneratedArtifactContext? expected, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (File.Exists(path + GeneratedArtifactIdentity.Suffix) ||
@@ -154,66 +186,77 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
         if (path.Contains("REVIEW_DRAFT", StringComparison.OrdinalIgnoreCase) ||
             path.Contains(".review-draft", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("请选择已核定的处理用 CSV。当前路径标为复核草稿。");
+    }
+
+    private static OasisSurveyInput Read(string path, GeneratedArtifactContext? expected, CancellationToken token, bool requireMapChannels = true,
+        OasisProjectionMode projection = OasisProjectionMode.Auto)
+    {
+        ValidateSource(path, expected, token);
         using var file = File.OpenRead(path);
         using Stream stream = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
             ? new GZipStream(file, CompressionMode.Decompress) : file;
         using var reader = new TextFieldParser(stream, System.Text.Encoding.UTF8, true);
         reader.SetDelimiters(",");
         var header = reader.ReadFields() ?? throw new InvalidDataException("CSV 没有表头。");
-        var columns = ResolveColumns(header, requireMapChannels);
+        var magnetic = new SurveyMagneticColumns(header);
+        long firstNumber = reader.LineNumber;
+        string[]? first = null;
+        if (magnetic.HasDeclaration)
+        {
+            first = reader.ReadFields() ?? throw new InvalidDataException("有效测点表没有声明记录。");
+            magnetic.Check(first,firstNumber);
+        }
+        var columns = ResolveColumns(path, header, magnetic, requireMapChannels, token);
         if (!columns.Header.Ready) throw new InvalidDataException(columns.Header.Message);
         int line = columns.Line, pass = columns.Pass, task = columns.Task;
+        int mapPass = requireMapChannels ? SurveyTableChannels.Find(header, OasisPassPlan.Column) : -1;
+        int surveySegment = mapPass >= 0 ? SurveyTableChannels.Find(header, "MagOpsSurveySegment") : -1;
+        string? previousSegment = null;
         int[] alternateLineColumns = Enumerable.Range(0, header.Length).Where(i => i != line &&
             header[i].Trim().Equals(header[line].Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
         int x = columns.X, y = columns.Y, lon = columns.Longitude, lat = columns.Latitude;
         int inc = columns.Inclination, dec = columns.Declination, tof = columns.TotalField;
         int field = columns.Field;
+        var zeroTotal = requireMapChannels ? SurveyMagneticColumns.ZeroTotalCheck(header,field) : null;
         bool deriveFromRigai = columns.Header.DerivesFromRigai;
         var igrf = deriveFromRigai ? new IgrfConfigurationService().LoadCurrent() : null;
         var lines = new List<OasisSurveyLine>();
-        double cm = double.NaN, maxError = 0, sumInc = 0, sumSin = 0, sumCos = 0, sumField = 0;
+        var coordinates = new OasisProjection(projection);
+        double sumInc = 0, sumField = 0;
         double residualSum = 0;
         int count = 0, excludedInvalidMag = 0;
-        while (!reader.EndOfData)
+        var inputRows = requireMapChannels && !columns.IsLevelled ? new List<long>() : null;
+        while (first != null || !reader.EndOfData)
         {
             token.ThrowIfCancellationRequested();
-            long rowNumber = reader.LineNumber;
-            var row = reader.ReadFields()!;
-            if (row.Length != header.Length) throw new InvalidDataException($"第 {rowNumber} 行列数与表头不符。");
+            long rowNumber = first == null ? reader.LineNumber : firstNumber;
+            var row = first ?? reader.ReadFields()!;
+            if (first == null) magnetic.Check(row,rowNumber);
+            first = null;
             bool Numeric(int i, out double value) => double.TryParse(row[i], NumberStyles.Float, CultureInfo.InvariantCulture, out value)
                 && double.IsFinite(value) && Math.Abs(value) < 1e30;
             double Number(int i) => Numeric(i, out double value) ? value
                 : throw new InvalidDataException($"第 {rowNumber} 行 {header[i]} 缺少有效数值。");
+            if (zeroTotal?.Invoke(row) == true)
+                throw new InvalidDataException($"第 {rowNumber} 行原始总场为零，已传入站差和 {header[field]}。请在“数据处理与成图”中复核屏蔽点，或从原始资料重新处理。");
             if (deriveFromRigai && columns.RawMag >= 0 && (!Numeric(columns.RawMag, out double rawMag) || rawMag <= 0))
             {
                 excludedInvalidMag++;
+                if (mapPass >= 0) previousSegment = null;
                 continue;
             }
             string name = row[line].Trim(), flight = pass < 0 ? "" : row[pass].Trim();
             string taskId = task < 0 ? "" : row[task].Trim();
+            if (mapPass >= 0 && taskId.Length > 0 && flight.Length > 0 && row[mapPass].Trim().Length > 0)
+                flight = row[mapPass].Trim();
             if (alternateLineColumns.Any(i => row[i].Trim() is not ("" or "D0") && row[i].Trim() != name))
                 throw new InvalidDataException($"第 {rowNumber} 行的同名线号列互相冲突。");
             if (name.Length == 0) throw new InvalidDataException($"第 {rowNumber} 行缺少测线号。");
             var point = new OasisMapPoint(Number(x), Number(y), Number(field));
             double longitude = Number(lon), latitude = Number(lat);
-            if (!double.IsFinite(cm))
-            {
-                double near = Math.Round(longitude / 3) * 3;
-                cm = Enumerable.Range(-2, 5).Select(offset => near + offset * 3)
-                    .Where(candidate => candidate >= -180 && candidate <= 180)
-                    .MinBy(candidate => Error(candidate));
-            }
-            double Error(double candidate)
-            {
-                var en = CoordinateService.GaussKrugerForward(longitude, latitude, candidate);
-                return double.Hypot(en.Easting - point.X, en.Northing - point.Y);
-            }
-            var en = CoordinateService.GaussKrugerForward(longitude, latitude, cm);
-            maxError = Math.Max(maxError, double.Hypot(en.Easting - point.X, en.Northing - point.Y));
-            if (maxError > 5) throw new InvalidDataException($"第 {rowNumber} 行经纬度与米制高斯投影不符，无法配准 KMZ（误差 {maxError:F1} m）。");
+            double? trueDeclination = null;
             if (requireMapChannels)
             {
-                var north = CoordinateService.GaussKrugerForward(longitude, latitude + 0.00001, cm);
                 double declination, inclination, total;
                 if (igrf is not null)
                 {
@@ -233,15 +276,18 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
                 }
                 else
                     (declination, inclination, total) = (Number(dec), Number(inc), Number(tof));
-                double az = declination * Math.PI / 180 + Math.Atan2(north.Easting - en.Easting, north.Northing - en.Northing);
-                sumSin += Math.Sin(az); sumCos += Math.Cos(az);
+                trueDeclination = declination;
                 if (Math.Abs(inclination) > 90 || total <= 0) throw new InvalidDataException($"第 {rowNumber} 行地磁方向或总场超出范围。");
                 sumInc += inclination;
                 sumField += total;
             }
-            if (lines.Count == 0 || lines[^1].Name != name || lines[^1].Pass != flight || lines[^1].TaskId != taskId)
+            coordinates.Check(longitude, latitude, point.X, point.Y, rowNumber, trueDeclination);
+            string segment = surveySegment >= 0 ? row[surveySegment].Trim() : "";
+            if (lines.Count == 0 || previousSegment != segment || lines[^1].Name != name || lines[^1].Pass != flight || lines[^1].TaskId != taskId)
                 lines.Add(new(name, flight, taskId, []));
+            previousSegment = segment;
             lines[^1].Points.Add(point);
+            inputRows?.Add(rowNumber);
             count++;
         }
         if (count == 0) throw new InvalidDataException("CSV 没有有效测点。");
@@ -257,10 +303,15 @@ public sealed record OasisSurveyInput(List<OasisSurveyLine> Lines, bool IsLevell
             derivation = new(t0, count + excludedInvalidMag, excludedInvalidMag,
                 igrf.SourcePath ?? "", igrf.SourceSha256 ?? "");
         }
-        return new(lines, columns.IsLevelled, cm, sumInc / count, Math.Atan2(sumSin, sumCos) * 180 / Math.PI, sumField / count, maxError)
+        var (check, gridDeclination) = coordinates.Result();
+        return new(lines, columns.IsLevelled, check.Parameters.CentralMeridian!.Value, sumInc / count,
+            gridDeclination, sumField / count, check.MaxErrorM)
         {
+            ProjectionCheck = check, InputRows = inputRows,
             SourceChannels = columns.Header.Channels,
-            RigaiDerivation = derivation
+            RigaiDerivation = derivation,
+            ConfirmLegacyField = !magnetic.HasDeclaration &&
+                magnetic.Names[field].ToLowerInvariant() is "rigai" or "dt" or "dtgz"
         };
     }
 }

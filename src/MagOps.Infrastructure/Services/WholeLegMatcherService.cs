@@ -63,7 +63,7 @@ public sealed record WholeLegMatchOptions(double MaximumTimeGapSeconds = 8d,
 /// </summary>
 public sealed class WholeLegMatcherService
 {
-    public const string AlgorithmVersion = "spatial-body-endpoint-13-whole-track-recovery";
+    public const string AlgorithmVersion = "spatial-body-endpoint-14-valid-track";
 
     public SurveyExecutionResult Match(IReadOnlyList<PlannedSurveyLineTask> planned,
         IEnumerable<SurveyTrackPoint> source, IReadOnlyList<MissionTimeWindow> windows,

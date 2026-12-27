@@ -9,7 +9,7 @@ public sealed record ReportField(string Id, string Chapter, string Name, string 
 
 public static class ReportFieldDictionary
 {
-    public const string Version = "2";
+    public const string Version = "3";
     public static IReadOnlyList<ReportField> Fields { get; } = Load();
     private static readonly Dictionary<string, ReportField> ById = Fields.ToDictionary(f => f.Id);
 

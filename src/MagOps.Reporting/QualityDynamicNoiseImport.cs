@@ -30,12 +30,23 @@ public sealed class QualityDynamicNoiseImport
         var table = new TextTableAnalysisService().Read(path);
         if (table.Rows.Count == 0) throw new InvalidDataException("实飞 CSV 没有数据记录。");
         string[] headers = table.Headers;
-        var suggestions = QualityHeaderRecognition.Suggest(headers).ToDictionary(item => item.Field);
+        var suggestions = QualityHeaderRecognition.Suggest(table).ToDictionary(item => item.Field);
         var warnings = new List<string>();
         int? Optional(string field, string role)
         {
             var candidate = suggestions[field];
-            if (candidate.Candidates.Length > 1) warnings.Add($"{role}有多个候选，未用于识别连续片段。{candidate.Note}。");
+            if (candidate.Candidates.Length > 1 && field is "timestamp" or "date" or "time")
+            {
+                if (candidate.Column == null) throw new InvalidDataException($"{role}有多列，无法确定采集间隔。请先核对字段，或在高级验算中明确映射。");
+                warnings.Add($"{role}采用“{headers[candidate.Column.Value]}”，动态验算核对同义时间列。");
+            }
+            else if (field == "mother" && candidate.Candidates.Length > 1 &&
+                     candidate.Candidates.All(i => MagOps.Infrastructure.Services.LegacySurveyLines.IsLegacy(headers[i])))
+            {
+                if (candidate.Column == null) throw new InvalidDataException(candidate.Note);
+                warnings.Add(candidate.Note);
+            }
+            else if (candidate.Candidates.Length > 1) warnings.Add($"{role}有多个候选，未用于识别连续片段。{candidate.Note}。");
             return candidate.Column;
         }
 

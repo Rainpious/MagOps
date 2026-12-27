@@ -392,7 +392,7 @@ public sealed partial class MainForm
             !ConfirmContextSwitch(
                 string.IsNullOrWhiteSpace(normalized)
                     ? "清除当前工区"
-                    : $"切换到工区“{normalized}”"))
+                    : $"切换到工区“{normalized}”", leavingWorkarea: true))
         {
             if (refreshSelectors)
                 RefreshWorkareaContextSelectors();

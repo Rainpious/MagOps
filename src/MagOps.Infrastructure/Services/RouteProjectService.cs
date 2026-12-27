@@ -41,6 +41,7 @@ public sealed class RouteProjectService
             ExtensionData = previous?.ExtensionData,
             CheckLines = plan.CheckLines.ToList(),
             DesignBasis = plan.DesignBasis,
+            Margins = plan.Margins,
             SchemaVersion = subdivisionWorkspace is null ? "magops-route-project-2" : "magops-route-project-3",
             SubdivisionWorkspace = subdivisionWorkspace,
             CsvPath = plan.SourcePath,

@@ -502,6 +502,18 @@ public sealed class RouteExportService
         RouteExportDirectoryLayout finalLayout =
             GetSeparatedOutputLayout(baseDirectory, workareaName);
 
+        // Both the active bundle and its previous snapshot can be replaced.
+        foreach (string? input in new[] { plan.SourcePath, plan.PartitionManifestPath,
+                     kmlIncludeElevation && exportKml ? kmlTerrainGeoTiffPath : null })
+        {
+            if (string.IsNullOrWhiteSpace(input)) continue;
+            string file = Path.GetFullPath(input);
+            string target = Path.TrimEndingDirectorySeparator(finalLayout.BaseDirectory);
+            if (file.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                file.StartsWith(target + ".previous" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"航线成果目录或其备份内包含输入文件，请另选输出目录后重试。{file}");
+        }
+
         RouteExportBundle staged = AtomicDirectoryBundle.Execute(
             finalLayout.BaseDirectory,
             stage =>

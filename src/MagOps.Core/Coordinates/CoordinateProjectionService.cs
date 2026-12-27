@@ -5,6 +5,11 @@ namespace MagOps.Core.Coordinates;
 public static class CoordinateProjectionService
 {
     private const double Rad = Math.PI / 180;
+    // A non-authority definition. Never publish it as EPSG:3375 or EPSG:3168.
+    public const string CustomRsoLabel = "自定义半岛 RSO（WGS84）";
+    public const string CustomRsoWarning = "按 WGS84 椭球、假东 804670.24 m 计算，未指定 EPSG 代码。请核实项目原投影定义。";
+    public const string CustomRsoProj = "+proj=omerc +no_uoff +lat_0=4 +lonc=102.25 +alpha=323.0257905 +gamma=323.13010236 +k=0.99984 +x_0=804670.24 +y_0=0 +datum=WGS84 +units=m +no_defs +type=crs";
+    public const string GdmWarning = "EPSG:3375 适用西马半岛，GDM2000 与 WGS84 按 EPSG:10543 近似等同（约 1 m），不转换高程。";
     public const string RsoWarning = "RSO使用EPSG:3168及EPSG:8659（-11,+851,+5 m）转换到WGS84，标称精度15 m；不是高精度控制转换，不转换高程。";
     public static ProjectionParameters Normalize(ProjectionParameters p) => p.Kind switch
     {
@@ -14,12 +19,18 @@ public static class CoordinateProjectionService
         CoordinateProjectionKind.Utm => throw new ArgumentException("UTM带号必须为1～60。"),
         CoordinateProjectionKind.KertauRsoMalaya => p with
         { Datum = "Kertau (RSO)", CentralMeridian = 102.25, FalseEasting = 804670.24, FalseNorthing = 0 },
+        CoordinateProjectionKind.Gdm2000Rso => p with
+        { Datum = "GDM2000", CentralMeridian = 102.25, FalseEasting = 804671, FalseNorthing = 0 },
+        CoordinateProjectionKind.Wgs84PeninsulaRso => p with
+        { Datum = "WGS84", CentralMeridian = 102.25, FalseEasting = 804670.24, FalseNorthing = 0 },
         _ => throw new ArgumentException("未知投影方式。")
     };
     public static string Label(ProjectionParameters p) => p.Kind switch
     {
         CoordinateProjectionKind.Utm => $"WGS84 / UTM {p.UtmZone}{(p.SouthernHemisphere ? "S" : "N")} (EPSG:{(p.SouthernHemisphere ? 32700 : 32600) + p.UtmZone})",
         CoordinateProjectionKind.KertauRsoMalaya => "Kertau (RSO) / RSO Malaya (m) (EPSG:3168)",
+        CoordinateProjectionKind.Gdm2000Rso => "GDM2000 / Peninsula RSO (EPSG:3375)",
+        CoordinateProjectionKind.Wgs84PeninsulaRso => CustomRsoLabel,
         _ => "高斯-克吕格三度带（横轴墨卡托）"
     };
     public static IReadOnlyList<(string Name, string Value)> DefinitionParameters(ProjectionParameters p) => p.Kind switch
@@ -29,6 +40,13 @@ public static class CoordinateProjectionService
             ("椭球长半轴_m", "6377295.664"), ("椭球扁率倒数", "300.8017"), ("纬度原点_deg", "4"),
             ("方位角_deg", "323.0257905"), ("整饰角_deg", "323.130102361111"), ("比例因子", "0.99984"),
             ("基准转换操作", "EPSG:8659 (15896 + 1158)"), ("地心平移XYZ_m", "-11,+851,+5"), ("基准转换标称精度_m", "15") },
+        CoordinateProjectionKind.Gdm2000Rso => new[] { ("EPSG", "3375"), ("投影方法", "Hotine Oblique Mercator variant A / EPSG:9812"),
+            ("椭球长半轴_m", "6378137"), ("椭球扁率倒数", "298.257222101"), ("纬度原点_deg", "4"),
+            ("方位角_deg", "323.025796466667"), ("整饰角_deg", "323.130102361111"), ("比例因子", "0.99984"),
+            ("基准转换操作", "EPSG:10543"), ("地心平移XYZ_m", "0,0,0"), ("基准转换标称精度_m", "1") },
+        CoordinateProjectionKind.Wgs84PeninsulaRso => new[] { ("投影方法", "Hotine Oblique Mercator variant A / EPSG:9812"),
+            ("椭球长半轴_m", "6378137"), ("椭球扁率倒数", "298.257223563"), ("纬度原点_deg", "4"),
+            ("方位角_deg", "323.0257905"), ("整饰角_deg", "323.13010236"), ("比例因子", "0.99984") },
         _ => new[] { ("比例因子", "1"), ("纬度原点_deg", "0") }
     };
     public static (double Easting, double Northing) Forward(double lon, double lat, ProjectionParameters source)
@@ -36,6 +54,11 @@ public static class CoordinateProjectionService
         var p = Normalize(source);
         if (!double.IsFinite(lon) || !double.IsFinite(lat) || lon is < -180 or > 180 || lat is < -90 or > 90)
             throw new ArgumentException("经纬度必须为有限值且在有效范围内。");
+        if (p.Kind is CoordinateProjectionKind.Gdm2000Rso or CoordinateProjectionKind.Wgs84PeninsulaRso)
+        {
+            CheckGdm2000Area(lon, lat, p.Kind);
+            return (p.Kind == CoordinateProjectionKind.Gdm2000Rso ? Gdm2000 : Custom).Forward(lon, lat);
+        }
         if (p.Kind == CoordinateProjectionKind.KertauRsoMalaya)
         {
             CheckRsoArea(lon, lat);
@@ -56,6 +79,13 @@ public static class CoordinateProjectionService
     {
         var p = Normalize(source);
         if (!double.IsFinite(e) || !double.IsFinite(n)) throw new ArgumentException("投影坐标必须为有限数值。");
+        if (p.Kind == CoordinateProjectionKind.Gdm2000Rso) return Gdm2000RsoInverse(e, n);
+        if (p.Kind == CoordinateProjectionKind.Wgs84PeninsulaRso)
+        {
+            var result = Custom.Inverse(e, n);
+            CheckGdm2000Area(result.Longitude, result.Latitude, p.Kind);
+            return result;
+        }
         if (p.Kind == CoordinateProjectionKind.KertauRsoMalaya)
         {
             var local = RsoInverse(e, n);
@@ -101,6 +131,7 @@ public static class CoordinateProjectionService
     private static double Ecc(double rf) { double f = 1 / rf; return Math.Sqrt(f * (2 - f)); }
     private static readonly double EccRso = Ecc(300.8017);
     private static readonly HotineVariantA Kertau = new(6377295.664, EccRso, 323.0257905, 804670.24);
+    private static readonly HotineVariantA Custom = new(6378137, Ecc(298.257223563), 323.0257905, 804670.24, 323.13010236);
     private static readonly HotineVariantA Gdm2000 = new(6378137, Ecc(298.257222101), 323.025796466667, 804671);
 
     /// <summary>EPSG:4751 native geographic to EPSG:3168. No datum shift here.</summary>
@@ -120,21 +151,21 @@ public static class CoordinateProjectionService
         return result;
     }
 
-    private static void CheckGdm2000Area(double lon, double lat)
+    private static void CheckGdm2000Area(double lon, double lat, CoordinateProjectionKind kind = CoordinateProjectionKind.Gdm2000Rso)
     {
         if (!double.IsFinite(lon) || !double.IsFinite(lat) || lon is < 98.02 or > 105.82 || lat is < 1.13 or > 7.81)
-            throw new ArgumentException("坐标超出 EPSG:3375 的适用范围。");
+            throw new ArgumentException(kind == CoordinateProjectionKind.Gdm2000Rso ? "坐标超出 EPSG:3375 的适用范围。" : "坐标超出自定义半岛 RSO 的适用范围。");
     }
 
-    // Both Peninsula RSO definitions use EPSG method 9812 and share the projection centre,
-    // scale and rectified grid angle. The ellipsoid, azimuth and false easting differ.
+    // EPSG method 9812. Keep the rectified angle at the precision of each definition.
     private sealed class HotineVariantA
     {
-        private const double GridAngle = 323.130102361111 * Rad;
+        private readonly double _gridAngle;
         private readonly double _eccentricity, _falseEasting, _b, _a, _h, _gamma0, _lambda0;
 
-        public HotineVariantA(double radius, double eccentricity, double azimuth, double falseEasting)
+        public HotineVariantA(double radius, double eccentricity, double azimuth, double falseEasting, double gridAngle = 323.130102361111)
         {
+            _gridAngle = gridAngle * Rad;
             _eccentricity = eccentricity;
             _falseEasting = falseEasting;
             double phi = 4 * Rad, es = eccentricity * eccentricity;
@@ -159,13 +190,13 @@ public static class CoordinateProjectionService
             double uu = (-v0 * Math.Cos(_gamma0) + s * Math.Sin(_gamma0)) / t;
             double v = _a / (2 * _b) * Math.Log((1 - uu) / (1 + uu));
             double u = _a / _b * Math.Atan2(s * Math.Cos(_gamma0) + v0 * Math.Sin(_gamma0), Math.Cos(longitude));
-            return (_falseEasting + v * Math.Cos(GridAngle) + u * Math.Sin(GridAngle), u * Math.Cos(GridAngle) - v * Math.Sin(GridAngle));
+            return (_falseEasting + v * Math.Cos(_gridAngle) + u * Math.Sin(_gridAngle), u * Math.Cos(_gridAngle) - v * Math.Sin(_gridAngle));
         }
 
         public (double Longitude, double Latitude) Inverse(double e, double n)
         {
-            double v = (e - _falseEasting) * Math.Cos(GridAngle) - n * Math.Sin(GridAngle);
-            double u = n * Math.Cos(GridAngle) + (e - _falseEasting) * Math.Sin(GridAngle);
+            double v = (e - _falseEasting) * Math.Cos(_gridAngle) - n * Math.Sin(_gridAngle);
+            double u = n * Math.Cos(_gridAngle) + (e - _falseEasting) * Math.Sin(_gridAngle);
             double q = Math.Exp(-_b * v / _a), s = (q - 1 / q) / 2, t = (q + 1 / q) / 2, vv = Math.Sin(_b * u / _a);
             double uu = (vv * Math.Cos(_gamma0) + s * Math.Sin(_gamma0)) / t;
             if (!double.IsFinite(uu) || Math.Abs(uu) >= 1) throw new ArgumentException("无效RSO坐标。");

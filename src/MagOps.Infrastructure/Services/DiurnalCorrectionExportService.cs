@@ -92,7 +92,7 @@ public sealed class DiurnalCorrectionExportService
                     sourceId = registered.ArtifactId;
                 }
             }
-            File.WriteAllText(sourcePath, JsonSerializer.Serialize(new
+            File.WriteAllText(sourcePath, FieldMagClockTrace.Serialize(analysis, new
             { analysis.Fingerprint, Options = options, Sources = catalog.Entries,
                 BaseValidity = DiurnalBaseValidityGate.Evaluate(analysis.BaseSamples),
                 Algorithm = DiurnalCorrectionEngine.AlgorithmVersion }, new JsonSerializerOptions { WriteIndented = true }));
@@ -136,7 +136,7 @@ public sealed class DiurnalCorrectionExportService
                         x.TimestampUtc,
                         x.MagneticFieldNt,
                         x.SourceFile,
-                        x.SourceRecord))
+                        x.SourceRecord) { SessionStableId = x.SessionStableId })
                 .ToList();
 
         return _engine.Correct(
@@ -328,6 +328,7 @@ public sealed class DiurnalCorrectionExportService
                     exportedRows[index].Sample.SourceRecord, values)));
         int processingRecordCount =
             preLevel.ProcessingRecords;
+        preLevel = preLevel with { PositionReviews = PositionReview.Inspect(exportedRows) };
         var exportedKeys = exportedRows.Select(r => (r.Sample.SourceFile, r.Sample.SourceRecord)).ToHashSet();
         var taskById = effectiveSurveyLines.Where(t => !string.IsNullOrWhiteSpace(t.SurveyTaskStableId))
             .GroupBy(t => t.SurveyTaskStableId).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
@@ -456,7 +457,19 @@ public sealed class DiurnalCorrectionExportService
         }, new JsonSerializerOptions { WriteIndented = true }));
         files.Add(anomalyPath);
         string tracePath = Path.Combine(directory, "生产CSV_逐点追溯.csv.gz");
-        ProductionCsvTraceService.Write(tracePath, analysis.UavSamples, audit, exportedRows, sourceCatalog, lineSegmentation);
+        var gaps = ProductionGapEvidence.Collect(analysis.Files,audit,exportedRows);
+        int selectedZeroSignal = ProductionCsvTraceService.Write(tracePath, analysis.UavSamples, audit, exportedRows, sourceCatalog, lineSegmentation, gaps);
+        if (selectedZeroSignal > 0)
+            File.AppendAllText(qc, $"\n## 已选记录的零信号隔离\n\n{selectedZeroSignal} 个已选点因信号值为零未进入处理表，详见追溯列 SelectedGateObservation = ZERO_SIGNAL。探头状态 T 仍按相同规则处理。原 ProductionStatus 仅给出汇总状态，不能据此推断缺少日变或坐标。\n", new UTF8Encoding(false));
+        if (gaps.Count > 0)
+        {
+            using var review = new StreamWriter(qc, true, new UTF8Encoding(false));
+            review.WriteLine($"\n## 同趟源记录跳号复核\n\n共 {gaps.Count} 处。逐点追溯表中断点右侧记录的 GapEvidence 列汇总夹行特征，SkippedSourceRecords 为跳过记录数，FirstSkippedSourceLine、LastSkippedSourceLine 为原文件物理行号。原始特征只供复核，未据此改值或接回。");
+            review.WriteLine("\n|夹行特征|断点数|夹行数|\n|---|---:|---:|");
+            foreach (var group in gaps.Values.GroupBy(g => g.Observations).OrderByDescending(g => g.Count()))
+                review.WriteLine($"|{group.Key}|{group.Count()}|{group.Sum(g => (long)g.Skipped)}|");
+            review.WriteLine("\nINVALID_SOURCE_CLOCK 为原时标无效，MIDNIGHT_OUTSIDE_INTERVAL 为零时落在同日相邻原始时标之外，ZERO_COORDINATE_FIELD 为经纬度字段出现零，SOURCE_REPEAT 为同文件前序同键记录，ZERO_SIGNAL 为原始信号值为零，GPS_STATUS_ZERO 为定位状态为零。其余生产异常码见生产异常区间。SOURCE_UNVERIFIED 表示未核验原件，RANGE_NOT_CHECKED 表示单处超过一万条，UNRESOLVED 表示原因待核。每条夹行优先列出时标、坐标、重复、零信号、零定位状态中的首个特征，质量隔离另列。");
+        }
         files.Add(tracePath);
         string executionPath = Path.Combine(directory, "审计执行与生产选择.json");
         File.WriteAllText(executionPath, JsonSerializer.Serialize(audit, new JsonSerializerOptions { WriteIndented = true }));
@@ -484,7 +497,7 @@ public sealed class DiurnalCorrectionExportService
                 "日变改正_manifest.json");
         File.WriteAllText(
             manifest,
-            JsonSerializer.Serialize(
+            FieldMagClockTrace.Serialize(analysis,
                 new
                 {
                     schema_version =
@@ -631,6 +644,8 @@ public sealed class DiurnalCorrectionExportService
                                     x.RelativePath,
                                 original_source =
                                     x.SourceFile,
+                                source_sha256 = analysis.Files.FirstOrDefault(f =>
+                                    StringComparer.OrdinalIgnoreCase.Equals(f.Path, x.SourceFile))?.SourceContentSha256,
                                 canonical_records =
                                     x.CanonicalRecordCount
                             })
@@ -816,12 +831,8 @@ public sealed class DiurnalCorrectionExportService
                 FinalExportedRows = exportedRows.AsReadOnly(), FinalProcessingRows = processingRows.AsReadOnly() };
     }
 
-    private static bool IsEligibleRover(
-        UavMagCanonicalSample row) =>
-        row.MagneticFieldNt.HasValue &&
-        !row.SensorStatus.Equals(
-            "F",
-            StringComparison.OrdinalIgnoreCase);
+    private static bool IsEligibleRover(UavMagCanonicalSample row) =>
+        FieldMagCoverageService.IsEligibleRover(row);
 
     private static void WriteCorrectedCsvGzip(
         string path,
@@ -917,6 +928,10 @@ public sealed class DiurnalCorrectionExportService
                             "NOT_CORRECTED");
                     }
 
+                    // Full audit records include observations outside the processing selection.
+                    if (row.Signal == 0) flags.Add("ZERO_SIGNAL");
+                    if (row.MagneticFieldNt == 0) flags.Add("ZERO_RAW_MAG");
+                    if (string.IsNullOrWhiteSpace(row.SensorStatus)) flags.Add("MISSING_SENSOR_STATUS");
                     writer.WriteLine(
                         string.Join(
                             ",",
@@ -1128,6 +1143,25 @@ public sealed class DiurnalCorrectionExportService
                 "无同刻 Base 时，在同一 UTC 日内使用前后 Base 做线性插值。")
             .AppendLine();
 
+        PositionReview.AppendQc(sb,preLevel);
+        if (preLevel.HeightNotice.Length > 0)
+        {
+            sb.AppendLine("## 高度通道复核").AppendLine().AppendLine(preLevel.HeightNotice).AppendLine();
+            if (preLevel.ConstantLaserValue is double laser)
+                sb.AppendLine($"激光原值 {laser:G17}，至少 100 条输出记录全部同值。请对照设备日志核实单位与有效性。").AppendLine();
+            if (preLevel.HeightExcursions.Count > 0)
+            {
+                sb.AppendLine("同文件、测线趟次和连续区间，前后两点间隔不超过 2 秒、高度差不超过 10 m，中间 1～4 点均比两端同向偏离至少 100 m。仅提示，原高度已参与 IGRF。CSV 行号含表头，源号按采集记录计。")
+                    .AppendLine().AppendLine("|源文件|测线|趟次|连续段|起始 UTC|源号|CSV 行|前点 m|区间最低 m|区间最高 m|后点 m|")
+                    .AppendLine("|---|---|---|---|---|---|---|---:|---:|---:|---:|");
+                static string Cell(string s) => System.Net.WebUtility.HtmlEncode(s).Replace("|","&#124;").ReplaceLineEndings(" ");
+                foreach (var e in preLevel.HeightExcursions)
+                    sb.AppendLine(FormattableString.Invariant($"|{Cell(e.SourceName)}|{Cell(e.LineName)}|{e.Pass}|{e.Interval}|{e.StartUtc.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff}|{e.FirstRecord}–{e.LastRecord}|{e.FirstCsvRow}–{e.LastCsvRow}|{e.LeftM:0.###}|{e.MinM:0.###}|{e.MaxM:0.###}|{e.RightM:0.###}|"));
+                sb.AppendLine();
+            }
+            sb.AppendLine("请结合飞控记录复核。程序保留原值，未自动修正或剔除。").AppendLine();
+        }
+
         if (correction.Options.MaxInterpolationGapSeconds.HasValue)
         {
             sb.AppendLine(
@@ -1151,6 +1185,21 @@ public sealed class DiurnalCorrectionExportService
                     : $"；QC `{string.Join(",", day.QualityFlags)}`"));
         }
 
+        int zeroGps = analysis.UavSamples.Count(r=>r.GpsStatus=="0");
+        if (zeroGps > 0)
+            sb.AppendLine().AppendLine("## 定位状态复核").AppendLine()
+                .AppendLine($"全部整合记录中定位状态为 0 的有 {zeroGps} 条。完整日变表按 GpsStatus 和 QcFlags 中的 GPS_STATUS_ZERO 查找，按来源编号和源记录号对照逐点追溯表。这些点不进入处理表，即使经纬度非零、磁场已配对。")
+                .AppendLine("SelectedGateObservation 仅标记已选但未输出的记录，同时零信号时优先标记 ZERO_SIGNAL。未选记录请查完整表。");
+        int zeroSignal = analysis.UavSamples.Count(r=>r.Signal==0);
+        int zeroRaw = analysis.UavSamples.Count(r=>r.MagneticFieldNt==0);
+        int missingStatus = analysis.UavSamples.Count(r=>string.IsNullOrWhiteSpace(r.SensorStatus));
+        if (zeroSignal + zeroRaw + missingStatus > 0)
+        {
+            sb.AppendLine().AppendLine("## 完整日变表的机载原始字段").AppendLine()
+                .AppendLine($"- 全部整合记录中，零信号 ZERO_SIGNAL {zeroSignal} 条，原始总场为零 ZERO_RAW_MAG {zeroRaw} 条，缺状态 MISSING_SENSOR_STATUS {missingStatus} 条。三项可重叠。")
+                .AppendLine("- 完整表保留日变配对结果。零信号不进入生产处理表。缺状态或零磁值请按来源记录核查，不能仅凭日变已配对判定测点有效。");
+        }
+        DiurnalMidnightReview.Append(sb, analysis, correction);
         sb.AppendLine()
             .AppendLine(
                 "## 尚待 GEMLink 5.4.8.1 黄金测试确认")

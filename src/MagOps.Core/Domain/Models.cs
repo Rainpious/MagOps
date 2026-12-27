@@ -48,6 +48,8 @@ public sealed record WorkareaBoundary(string RelativePath, string Sha256, string
 
 public sealed class WorkareaRecord : ExtensibleRecord
 {
+    [System.ComponentModel.Browsable(false), JsonPropertyName("oasis_projection"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OasisProjection { get; set; }
     [JsonPropertyName("spatial_meridian")] public WorkareaMeridian? Meridian { get; set; }
     [JsonPropertyName("survey_boundary")] public WorkareaBoundary? Boundary { get; set; }
     [JsonPropertyName("previous_display_names")] public List<string> PreviousDisplayNames { get; set; } = [];
@@ -77,6 +79,17 @@ public sealed class TaskRecord : ExtensibleRecord
     [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
 }
 
+/// <summary>Per-package decisions live on the registered manifest row, never in the copied package.</summary>
+public sealed record ExternalPackageReview(
+    [property: JsonPropertyName("review_id")] string ReviewId,
+    [property: JsonPropertyName("package_id")] string PackageId,
+    [property: JsonPropertyName("manifest_sha256")] string ManifestSha256,
+    [property: JsonPropertyName("decision")] string Decision,
+    [property: JsonPropertyName("reviewer")] string Reviewer,
+    [property: JsonPropertyName("evidence")] string Evidence,
+    [property: JsonPropertyName("reviewed_at")] DateTimeOffset ReviewedAt,
+    [property: JsonPropertyName("source_reviews")] Dictionary<string, string> SourceReviews);
+
 public sealed class ArtifactRecord : ExtensibleRecord
 {
     [JsonPropertyName("artifact_id")] public string ArtifactId { get; set; } = "";
@@ -97,6 +110,8 @@ public sealed class ArtifactRecord : ExtensibleRecord
     [JsonPropertyName("version_label")] public string VersionLabel { get; set; } = "original";
     [JsonPropertyName("selected")] public bool? Selected { get; set; }
     [JsonPropertyName("quality_status")] public string QualityStatus { get; set; } = "UNREVIEWED";
+    [JsonPropertyName("external_package_reviews"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ExternalPackageReview>? ExternalPackageReviews { get; set; }
     [JsonPropertyName("spatial_reference_status")] public string SpatialReferenceStatus { get; set; } = "UNVERIFIED";
     [JsonPropertyName("source_freshness_status")] public string SourceFreshnessStatus { get; set; } = "UNVERIFIED";
     [JsonPropertyName("freshness_reason")] public string FreshnessReason { get; set; } = "";

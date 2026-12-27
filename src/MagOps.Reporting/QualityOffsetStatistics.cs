@@ -82,6 +82,19 @@ public sealed partial class QualityCheckService
                 ? group.OrderBy(row => row.Group, SurveyLineNameOrder.Comparer)
                 : group.AsEnumerable());
 
+    internal static IEnumerable<string> OffsetTableRows(QualityCheckResult result)
+    {
+        string Row(params object?[] cells) => string.Join(",", cells.Select(v => "\"" +
+            (v is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : v?.ToString() ?? "").Replace("\"", "\"\"") + "\""));
+        string header = Row("顺序", "母线身份", "状态", "输入点数", "可计算点数", "整线端点外点数", "未对应点数", "坐标无效点数", "其他不可计算点数",
+            "平均偏航距_m", "最大偏航距_m", "RMS_m", "P95_m", "可计算点比例", "外部参考KML（嵌入/拟合时为空）", "参考线名称", "统计口径");
+        yield return result.Request.OffsetReferenceMode == "ACTUAL_FIT" ? header.Replace("偏航距", "实测拟合偏离") : header;
+        foreach (var l in OffsetLinesInDisplayOrder(result.OffsetLines))
+            yield return Row(l.LineOrder, l.Identity, l.Status, l.InputPoints, l.ValidPoints, l.EndOutsidePoints,
+                l.UnmappedPoints, l.InvalidCoordinatePoints, l.OtherRejectedPoints, l.MeanM, l.MaximumM, l.RmsM, l.P95M,
+                l.ComputablePointRatio, l.KmlPath, l.Placemark, OffsetBasis(result.Request) + "；有限参考折线水平距离；不按匹配容差剔除；P95线性插值；比例非里程覆盖率");
+    }
+
     public static void WriteOffsetLines(string directory, QualityCheckResult result)
     {
         if (result.OffsetLines.Length == 0) return;
@@ -90,15 +103,7 @@ public sealed partial class QualityCheckService
         string Row(params object?[] cells) => string.Join(",", cells.Select(v => "\"" +
             (v is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : v?.ToString() ?? "").Replace("\"", "\"\"") + "\""));
         string Header(params string[] cells) => Row(cells.Select(c => (object?)Name(c)).ToArray());
-        using (var writer = new StreamWriter(new FileStream(Path.Combine(directory, Name("偏航距逐母线统计.csv")), FileMode.CreateNew), new UTF8Encoding(true)))
-        {
-            writer.WriteLine(Header("顺序", "母线身份", "状态", "输入点数", "可计算点数", "整线端点外点数", "未对应点数", "坐标无效点数", "其他不可计算点数",
-                "平均偏航距_m", "最大偏航距_m", "RMS_m", "P95_m", "可计算点比例", "外部参考KML（嵌入/拟合时为空）", "参考线名称", "统计口径"));
-            foreach (var l in OffsetLinesInDisplayOrder(result.OffsetLines))
-                writer.WriteLine(Row(l.LineOrder, l.Identity, l.Status, l.InputPoints, l.ValidPoints, l.EndOutsidePoints,
-                    l.UnmappedPoints, l.InvalidCoordinatePoints, l.OtherRejectedPoints, l.MeanM, l.MaximumM, l.RmsM, l.P95M,
-                    l.ComputablePointRatio, l.KmlPath, l.Placemark, OffsetBasis(result.Request) + "；有限参考折线水平距离；不按匹配容差剔除；P95线性插值；比例非里程覆盖率"));
-        }
+        QualityLineTrace.WriteTable(directory, result, "OFFSET");
         var summary = OffsetSummary(result)!;
         using var output = new StreamWriter(new FileStream(Path.Combine(directory, Name("偏航距总体统计.csv")), FileMode.CreateNew), new UTF8Encoding(true));
         output.WriteLine(Header("输入母线数", "可计算母线数", "输入点数", "可计算点数", "整线端点外点数", "未对应点数", "坐标无效点数", "其他不可计算点数",

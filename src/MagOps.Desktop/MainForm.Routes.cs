@@ -380,15 +380,18 @@ public sealed partial class MainForm
         };
     }
 
+    private bool HasRouteMargins => _routeWorkspace.BufferM > 0 || _routeWorkspace.ExtensionM > 0;
+
     private void GenerateRoutePlanFromPly()
     {
-        GenerateRouteEndpointsFromPlyCore(loadSource: true, showNotice: true);
-        GenerateRoutePlanCore(checkTerrain: true);
+        GenerateRouteEndpointsFromPlyCore(loadSource: true, showNotice: true, out var margins);
+        _routeWorkspace.SetSourceChoice(RouteSourceChoice.Ply);
+        GenerateRouteWithMargins(true, margins);
     }
 
     private string GenerateRouteEndpointsFromPlyCore(
         bool loadSource,
-        bool showNotice)
+        bool showNotice, out RouteMargins? margins)
     {
         TryLoadProjectTerrainForRoute();
 
@@ -402,7 +405,12 @@ public sealed partial class MainForm
             throw new OperationCanceledException("未选择 PLY 工区边界。");
 
         SurveyLinePlanOptions options = BuildSurveyLinePlanOptions();
-        SurveyLinePlanResult plan = _plySurveyLines.Plan(source, options);
+        margins = null;
+        SurveyLinePlanResult plan;
+        if (HasRouteMargins)
+            (plan, margins) = RouteMarginDesign.Create(_plySurveyLines.ReadBoundary(source), options,
+                _routeWorkspace.BufferM, _routeWorkspace.ExtensionM);
+        else plan = _plySurveyLines.Plan(source, options);
         if (plan.Lines.Count == 0)
             throw new InvalidOperationException("当前 PLY/参数没有生成任何有效测线。");
 
@@ -732,6 +740,7 @@ public sealed partial class MainForm
 
     private void RefreshRouteSubdivisionPreview()
     {
+        if (HasRouteMargins) throw new InvalidOperationException("分区预览暂不使用整区外扩和测线延长，请先取消这两项。");
         if (!File.Exists(_routeWorkspace.GetKmlPath()))
         {
             _routeWorkspace.ClearSubdivisionPreview();
@@ -790,6 +799,7 @@ public sealed partial class MainForm
 
     private void SplitRouteKmlIntoSubareas()
     {
+        if (HasRouteMargins) throw new InvalidOperationException("分区裁切暂不使用整区外扩和测线延长，请先取消这两项。");
         KmlSurveySubdivisionPreparation preparation =
             PrepareCurrentRouteKmlSubdivision();
         bool pinTemplate = _routeWorkspace.GetKmlSplitModeIndex() == 4;
@@ -1526,7 +1536,7 @@ public sealed partial class MainForm
         string rawEndpointPath = PrepareKmlRawEndpointCsv(
             source,
             out string operationKey,
-            out string sourceNote);
+            out string sourceNote, out var margins);
 
         string routeReady = PrepareKmlRouteReadyEndpointCsv(
             rawEndpointPath,
@@ -1537,7 +1547,7 @@ public sealed partial class MainForm
         _routeWorkspace.SetSourceChoice(RouteSourceChoice.Kml);
         LoadRouteSourceCore(confirmCentralMeridian: true);
         ApplyPartitionBoundaryStartIfNeeded();
-        GenerateRoutePlanCore(checkTerrain);
+        GenerateRouteWithMargins(checkTerrain, margins);
         if (_routeWorkspace.TerrainPending) return;
 
         SetStatus(
@@ -1547,8 +1557,9 @@ public sealed partial class MainForm
     private string PrepareKmlRawEndpointCsv(
         string source,
         out string operationKey,
-        out string sourceNote)
+        out string sourceNote, out RouteMargins? margins)
     {
+        margins = null;
         string rawEndpointPath;
 
         if (_kmlSurveySubdivision.TryResolveGeneratedChild(
@@ -1556,6 +1567,8 @@ public sealed partial class MainForm
                 out KmlSurveySubdivisionResolvedChild? child) &&
             child is not null)
         {
+            if (HasRouteMargins)
+                throw new InvalidOperationException("分区子区复用母测线端点，请取消外扩和延长，或选择完整母区边界。");
             if (child.ContainsFrozenSnakeExtension)
             {
                 throw new InvalidDataException(
@@ -1597,6 +1610,16 @@ public sealed partial class MainForm
 
         KmlSurveySubdivisionPreparation preparation =
             PrepareCurrentRouteKmlSubdivision();
+        var mother = preparation.MotherPlan;
+        if (HasRouteMargins)
+        {
+            var region = _kmlSurveySubdivision.ReadProjectedRegion(source, preparation.CentralMeridian, "WGS84");
+            if (!region.IsSimpleSinglePolygon)
+                throw new InvalidDataException("外扩和延长需要单个无孔的工区多边形，请先核对边界。");
+            var original = region.Polygons[0].OuterRing;
+            (mother, margins) = RouteMarginDesign.Create(original, mother.Options,
+                _routeWorkspace.BufferM, _routeWorkspace.ExtensionM);
+        }
         string fileName =
             $"{Path.GetFileNameWithoutExtension(source)}_KML母测线端点.csv";
         rawEndpointPath = ResolveToolOutputFilePath(
@@ -1607,7 +1630,7 @@ public sealed partial class MainForm
             ".csv");
         _plySurveyLines.WriteEndpointCsv(
             rawEndpointPath,
-            preparation.MotherPlan);
+            mother);
         if (TryGetManagedOutputContext(out _, out _, out _))
         {
             RegisterGeneratedBusinessFile(
@@ -1617,7 +1640,7 @@ public sealed partial class MainForm
 
         operationKey = "route_endpoint_design";
         sourceNote =
-            $"普通 Polygon KML 按当前线距/方位角生成 {preparation.MotherPlan.Lines.Count} 条母测线。";
+            $"普通 Polygon KML 按当前线距/方位角生成 {mother.Lines.Count} 条母测线。";
         return rawEndpointPath;
     }
 
@@ -1747,6 +1770,19 @@ public sealed partial class MainForm
                 !GeneratedArtifactIdentity.Hash(plan.SourcePath).Equals(partition.SourceSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"{partition.PartitionCode} 的端点来源缺失或已变化，请核对并重新生成该分区，再导出或保存正式基准。");
             RouteBoundarySafetyService.EnsurePlanInsideBoundary(plan, partition.Boundary, $"{partition.PartitionCode} 有效边界");
+            return;
+        }
+        if (ReferenceEquals(_routePlan, plan) &&
+            _routeWorkspace.GetSourceChoice() is RouteSourceChoice.Ply or RouteSourceChoice.Kml &&
+            (_routeWorkspace.BufferM != (plan.Margins?.BufferM ?? 0) ||
+             _routeWorkspace.ExtensionM != (plan.Margins?.ExtensionM ?? 0)))
+            throw new InvalidOperationException("外扩或延长参数已变化，请重新生成航线后再保存或导出。");
+        if (plan.Margins is { } margins)
+        {
+            if (plan.Mode != "projected" || !string.IsNullOrEmpty(plan.PartitionCode))
+                throw new InvalidDataException("外扩与延长只适用于投影米制的整区航线。");
+            RouteBoundarySafetyService.EnsurePlanInsideBoundary(plan,
+                RouteMarginDesign.Allowed(margins), "本次设计边界及指定的测线延长段");
             return;
         }
         if (!TryResolveCurrentRouteSafetyBoundary(
@@ -2193,9 +2229,13 @@ public sealed partial class MainForm
 
     private string RequireRouteKmlTerrain() => RequireTerrainForPlans(_routePlan is null ? [] : [_routePlan]);
 
-    private string RequireTerrainForPlans(IReadOnlyList<RoutePlanResult> plans)
+    private string RequireTerrainForPlans(IReadOnlyList<RoutePlanResult> plans, bool tieFlight = false)
     {
-        string? projectTerrain = TryLoadProjectTerrainForRoute();
+        // Resolve the active workarea again at export. A stale textbox or another area's DEM is not a fallback.
+        string? projectTerrain = tieFlight && IsProjectInitialized()
+            ? new WorkareaTerrainService().Resolve(Root, CurrentWorkareaRelativePath, out _)
+                ?? throw new InvalidOperationException("请先为当前工区绑定地形，再导出大疆切割线 KML。")
+            : TryLoadProjectTerrainForRoute();
         string path = projectTerrain ?? _routeWorkspace.GetTerrainDemPath();
         if (!File.Exists(path))
         {
@@ -2219,6 +2259,8 @@ public sealed partial class MainForm
         if (plans.Count > 0 &&
             !new RouteTerrainCoverage(GetRouteWorkareaLonLat(plans[0]), plans).Covers(dem, out string coverageMessage))
         {
+            if (tieFlight)
+                throw new InvalidOperationException(coverageMessage + " 请补齐当前工区及切割线外延、连接段的地形覆盖后重试。");
             throw new InvalidOperationException(
                 coverageMessage +
                 "\r\n\r\n当前已选择“使用地形高程”，因此不会继续生成可能缺高程的半套 KML。" +
@@ -2974,6 +3016,21 @@ public sealed partial class MainForm
 
     private void GenerateRoutePlanCore(bool checkTerrain)
     {
+        var existing = _routePlan;
+        var saved = existing?.Margins is not null &&
+            string.Equals(existing.SourcePath, _routeWorkspace.GetCsvPath(), StringComparison.OrdinalIgnoreCase)
+            ? existing.Margins : null;
+        if (_routeWorkspace.GetSourceChoice() is RouteSourceChoice.Kml or RouteSourceChoice.Ply &&
+            (HasRouteMargins || saved is not null))
+        {
+            GenerateRouteFromSelectedSource();
+            return;
+        }
+        GenerateRouteWithMargins(checkTerrain, saved);
+    }
+
+    private void GenerateRouteWithMargins(bool checkTerrain, RouteMargins? margins)
+    {
         if (!ResolveSiteDraft("重新生成航线")) return;
         bool hasManualEdits =
             _routeEditedSorties.Count > 0 ||
@@ -2997,7 +3054,7 @@ public sealed partial class MainForm
         {
             source = GenerateRouteEndpointsFromPlyCore(
                 loadSource: true,
-                showNotice: false);
+                showNotice: false, out margins);
         }
 
         if (_routeInference is null ||
@@ -3093,6 +3150,7 @@ public sealed partial class MainForm
                 _routeActivePartition?.ManifestPath ?? ""));
 
         candidate.DesignBasis = _routeDesignBasis;
+        candidate.Margins = margins;
         candidate.CheckLines = checkSnapshot;
         candidate.AccessPlanning = accessSnapshot;
         EnsureRoutePlanMatchesProjectSpatialReference(
@@ -3145,6 +3203,8 @@ public sealed partial class MainForm
         string partitionStartSummary = partitionCode.Length > 0
             ? $"分区起始侧：{_routeWorkspace.GetPartitionStartSideText()}；起始角点偏好：{_routeWorkspace.GetStartDirectionText()}。\r\n"
             : "";
+        if (candidate.Margins is { } margins)
+            partitionStartSummary += $"工区整体外扩 {margins.BufferM:0.#} m，测线每端延长 {margins.ExtensionM:0.#} m。\r\n";
         string text =
             $"已生成 {_routePlan.Sorties.Count} 个架次；起点：{_routePlan.StartPoint.Label} / {_routePlan.StartPoint.Pid}；" +
             $"最大单架次 {options.MaxSortieKm:0.###} km；离地高程 AGL {aglM:0.###} m。\r\n" +
@@ -3318,6 +3378,7 @@ public sealed partial class MainForm
         RouteExecutionSegmentPlan result =
             _routePlanningWorkflow.ApplyCutLine(_routePlan, targets, ax, ay, bx, by);
         result.Plan.DesignBasis = _routePlan.DesignBasis;
+        result.Plan.Margins = _routePlan.Margins;
         result.Plan.CheckLines = _routePlan.CheckLines.ToList();
         _routePlan = result.Plan;
         EnsureCurrentRoutePlanBoundarySafe(_routePlan);
@@ -3626,7 +3687,7 @@ public sealed partial class MainForm
             GenerateRoutePlan();
         EnsureCurrentRoutePlanBoundarySafe(_routePlan!);
 
-        string output = RequireRouteOutput();
+        string output = RequireRouteResultsDirectory();
         string workareaName = CurrentRouteWorkareaName();
         bool kmlIncludeElevation = kml && _routeWorkspace.GetUseTerrain();
         string? kmlTerrain = kmlIncludeElevation ? RequireRouteKmlTerrain() : null;
@@ -3697,7 +3758,7 @@ public sealed partial class MainForm
             sortie,
             number);
 
-        string output = RequireRouteOutput();
+        string output = RequireRouteResultsDirectory();
         string workareaName = CurrentRouteWorkareaName();
         bool kmlIncludeElevation = kml && _routeWorkspace.GetUseTerrain();
         string? kmlTerrain = kmlIncludeElevation ? RequireRouteKmlTerrain() : null;
@@ -3832,7 +3893,7 @@ public sealed partial class MainForm
             out _,
             out _);
 
-        string output = RequireRouteOutput();
+        string output = RequireRouteResultsDirectory();
         string workareaName = CurrentRouteWorkareaName();
         bool kmlIncludeElevation = _routeWorkspace.GetUseTerrain();
         string? kmlTerrain = kmlIncludeElevation ? RequireRouteKmlTerrain() : null;
@@ -3983,7 +4044,7 @@ public sealed partial class MainForm
             throw new InvalidOperationException("分区航线尚未生成完成，暂时没有可导出的子区。");
         foreach (var plan in plans) EnsureCurrentRoutePlanBoundarySafe(plan);
 
-        string output = RequireRouteOutput();
+        string output = RequireRouteResultsDirectory();
         string workareaName = CurrentRouteWorkareaName();
         bool kmlIncludeElevation = kml && _routeWorkspace.GetUseTerrain();
         string? kmlTerrain = kmlIncludeElevation ? RequireTerrainForPlans(plans) : null;
@@ -4281,6 +4342,7 @@ public sealed partial class MainForm
             EnsureRoutePlanMatchesProjectSpatialReference(project.CentralMeridian);
             _routeWorkspace.SetOutputPath(project.OutputDirectory);
             _routeWorkspace.SelectHeaderlessOrderText(project.HeaderlessOrder);
+            _routeWorkspace.RestoreMargins(null);
             RestoreRouteSubdivisionWorkspace(subdivision);
             RememberOpenedRouteProject(filePath, snapshot.Revision, project.CsvPath, project.PartitionManifestPath);
             if (!restoringCachedProject) RememberOpenedProject();
@@ -4343,7 +4405,10 @@ public sealed partial class MainForm
             _routeWorkspace.SetStartPointText(
                 start.DisplayLabel);
         }
-        GenerateRoutePlan();
+        if (project.Margins is not null || _routePlan?.Margins is not null)
+            _routeWorkspace.SetSourceChoice(RouteSourceChoice.Csv);
+        _routeWorkspace.RestoreMargins(project.Margins);
+        GenerateRouteWithMargins(false, project.Margins);
         _routePlan!.Options.TakeoffAnchorMode = Enum.TryParse<RouteTakeoffAnchorMode>(project.TakeoffAnchorMode, true, out var anchorMode) ? anchorMode : RouteTakeoffAnchorMode.Automatic;
         _routePlan.Options.FlightDirection = Enum.TryParse<RouteFlightDirection>(project.FlightDirection, true, out var flightDirection) ? flightDirection : RouteFlightDirection.Automatic;
         _routePlan.Options.TakeoffAnchorRef = project.TakeoffAnchorRef ?? "";
@@ -4371,6 +4436,7 @@ public sealed partial class MainForm
 
         _routePlan.Sorties.Clear();
         _routePlan.Sorties.AddRange(project.Sorties);
+        if (_routePlan.Margins is not null) EnsureCurrentRoutePlanBoundarySafe(_routePlan);
         RefreshRoutePlanUi();
         SetRouteWorkspaceDirty(false);
         SetStatus(sourceChanged
@@ -4386,6 +4452,21 @@ public sealed partial class MainForm
         long ticks = File.Exists(full) ? File.GetLastWriteTimeUtc(full).Ticks : 0;
         string order = _routeWorkspace.GetHeaderlessOrderText();
         return $"{full}|{ticks}|{order}|{_routeWorkspace.GetCoordModeIndex()}";
+    }
+
+    // Only the results bundle can be swapped or rolled back as a unit.
+    // The parent also contains design inputs, saved projects and task baselines.
+    private string RequireRouteResultsDirectory()
+    {
+        string folder = RequireRouteOutput();
+        if (IsProjectInitialized() && IsPathInsideCurrentProject(folder) &&
+            !string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)),
+                "航线成果", StringComparison.OrdinalIgnoreCase))
+        {
+            folder = Path.Combine(folder, "航线成果");
+            _routeWorkspace.SetOutputPath(folder);
+        }
+        return folder;
     }
 
     private string RequireRouteOutput()

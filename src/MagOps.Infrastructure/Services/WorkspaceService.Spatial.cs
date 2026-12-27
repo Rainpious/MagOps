@@ -40,6 +40,44 @@ public sealed partial class WorkspaceService
             ProductionSnapshotService.ProjectSpatialReferenceFingerprint(EffectiveMeridian(root, project, area).Value);
     }
 
+    // Only the Oasis CSV grid is configured here. Flight design and production GK
+    // settings describe different coordinates and must not be changed by an import.
+    public OasisProjectionMode ReadOasisProjection(string root, string workarea)
+    {
+        var code = RequireArea(GetWorkareas(root), workarea).OasisProjection;
+        return code switch
+        {
+            null or "" => OasisProjectionMode.Auto,
+            "GK" => OasisProjectionMode.GaussKruger,
+            "EPSG:3375" => OasisProjectionMode.Gdm2000Rso,
+            "EPSG:3168" => OasisProjectionMode.KertauRsoMalaya,
+            "RSO-WGS84" => OasisProjectionMode.Wgs84PeninsulaRso,
+            "WGS84-UTM" => OasisProjectionMode.Wgs84Utm,
+            _ => throw new InvalidDataException("工区成图投影无法识别，请重新指定。")
+        };
+    }
+
+    public void SaveOasisProjection(string root, string workarea, OasisProjectionMode mode)
+    {
+        using var guard = WorkspaceFileLock.AcquireForRoot(root);
+        var rows = GetWorkareas(root);
+        var area = RequireArea(rows, workarea);
+        string? value = mode switch
+        {
+            OasisProjectionMode.Auto => null,
+            OasisProjectionMode.GaussKruger => "GK",
+            OasisProjectionMode.Gdm2000Rso => "EPSG:3375",
+            OasisProjectionMode.KertauRsoMalaya => "EPSG:3168",
+            OasisProjectionMode.Wgs84PeninsulaRso => "RSO-WGS84",
+            OasisProjectionMode.Wgs84Utm => "WGS84-UTM",
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+        if (area.OasisProjection == value) return;
+        area.OasisProjection = value;
+        area.UpdatedAt = Now();
+        _store.Write(ProjectPaths.Json(root, "subareas.json"), rows);
+    }
+
     public WorkspaceRecord ConfirmWorkareaMeridian(string root, string workarea, double value, string source)
     {
         if (!double.IsFinite(value) || value is < -180 or > 180 || string.IsNullOrWhiteSpace(source))

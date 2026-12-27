@@ -13,7 +13,7 @@ public enum XyAxisOrder
     NorthingEasting
 }
 
-public enum CoordinateProjectionKind { GaussKruger, Utm, KertauRsoMalaya }
+public enum CoordinateProjectionKind { GaussKruger, Utm, KertauRsoMalaya, Gdm2000Rso, Wgs84PeninsulaRso }
 
 public sealed record ProjectionParameters(
     string Datum = "CGCS2000",

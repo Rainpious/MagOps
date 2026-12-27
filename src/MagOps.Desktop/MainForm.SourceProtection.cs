@@ -73,14 +73,23 @@ public sealed partial class MainForm
     {
         var dependencies = new List<ArtifactDependency>();
         string workareaRoot = Path.Combine(Root, CurrentWorkareaRelativePath);
-        dependencies.Add(ArtifactDependencies.SourceSet(Root, workareaRoot, date.ToString("yyyy-MM-dd")));
+        bool includeUtcTables=_fieldMagDataAnalysis is null;
+        dependencies.Add(ArtifactDependencies.SourceSet(Root, workareaRoot, date.ToString("yyyy-MM-dd"),includeUtcTables));
         if (_fieldMagDataAnalysis is { } data)
         {
+            RequireCurrentFieldClock();
+            if (_fieldClock is { Binding.Path.Length: > 0 } state)
+            {
+                var source=state.Binding;
+                dependencies.Add(source.Policy.Version.Length==0
+                    ? ArtifactDependencies.Existence(Root,source.Path)
+                    : ArtifactDependencies.File(Root,source.Path,source.Policy.Version));
+            }
             dependencies.Add(ArtifactDependencies.SourceSet(Root, data.SourceDirectory));
             dependencies.AddRange(data.Files.Select(x => ArtifactDependencies.File(Root, x.Path,
                 string.IsNullOrEmpty(x.SourceContentSha256) ? "MISSING_PARSED_HASH" : x.SourceContentSha256)));
         }
-        foreach (string file in FieldOperationsAnalysisService.DailySourcePaths(workareaRoot, date)
+        foreach (string file in FieldOperationsAnalysisService.DailySourcePaths(workareaRoot, date,includeUtcTables)
                      .Concat(_fieldManualGsm19TFiles).Concat(_fieldManualUavFiles).Distinct(StringComparer.OrdinalIgnoreCase))
             dependencies.Add(ArtifactDependencies.File(Root, file));
         foreach (var sortie in route.Sorties.Where(x => x.SourceFile.Length > 0))
@@ -99,8 +108,8 @@ public sealed partial class MainForm
         dependencies.Add(ArtifactDependencies.Query(Root, ProjectPaths.Json(Root, "dji_flight_sessions.json"),
             new() { ["workarea_path"] = CurrentWorkareaRelativePath.Replace('\\', '/').Trim('/') },
             fields: ["session_id", "source_file", "source_sha256", "internal_start_utc", "internal_end_utc", "duration_seconds", "total_distance_km"],
-            timestampDateField: "internal_start_utc", dateEquals: date.ToString("yyyy-MM-dd"),
-            timeZoneId: _fieldMagDataAnalysis?.ProjectTimeZoneId ?? "Asia/Shanghai"));
+            timestampDateField: "internal_start_utc", dateEquals: date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            timeZoneId: _projectTimeZone.Id));
         return dependencies;
     }
 

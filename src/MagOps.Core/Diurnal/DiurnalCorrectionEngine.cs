@@ -261,6 +261,13 @@ public sealed class DiurnalCorrectionEngine
                     continue;
                 }
 
+                if (!DiurnalBaseSample.CanInterpolate(previous.Sample.SessionStableId, next.Sample.SessionStableId))
+                {
+                    rowsForDay.Add(UncorrectedBetween(row, options, previous.Sample, next.Sample, baseGapSeconds,
+                        "BASE_SESSION_BOUNDARY"));
+                    continue;
+                }
+
                 double ratio =
                     (key - previous.Key) /
                     (double)denominator;

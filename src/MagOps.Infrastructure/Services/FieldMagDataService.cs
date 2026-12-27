@@ -43,6 +43,9 @@ public sealed record FieldMagFileScan(
     public string SourceFileStableId { get; init; } = "";
     /// <summary>SHA-256 of the exact bytes decoded to produce this parsed snapshot.</summary>
     public string SourceContentSha256 { get; init; } = "";
+    // Session evidence is small. The original records stay in the immutable field file.
+    public IReadOnlyList<GsmAcquisitionSession> GsmAcquisitionSessions { get; init; } = [];
+    public UavAcquisitionSession? UavAcquisitionSession { get; init; }
 }
 
 public sealed record UavMagCanonicalSample(
@@ -58,7 +61,14 @@ public sealed record UavMagCanonicalSample(
     string SensorStatus,
     string SourceFile,
     int SourceRecord,
-    IReadOnlyList<string> QualityFlags);
+    IReadOnlyList<string> QualityFlags)
+{
+    // GPSSta was absent from the established production identity. Read it for QC
+    // without silently changing which original observations survive de-duplication.
+    internal bool UsesGpsStaAlias { get; init; }
+    // Evidence about the next raw row, not a replacement sample or a time correction.
+    internal bool NextIsExactRepeat { get; init; }
+}
 
 public sealed record Gsm19TCanonicalSample(
     DateTimeOffset TimestampUtc,
@@ -71,6 +81,12 @@ public sealed record Gsm19TCanonicalSample(
     public string SourceFileStableId { get; init; } = "";
     public string SessionStableId { get; init; } = "";
     public int SessionOrdinal { get; init; }
+    public string InstrumentSerialNumber { get; init; } = "";
+    public string RawTimeText { get; init; } = "";
+    public int SourceLine { get; init; }
+    public DateTime? SourceDateTime { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string AcquisitionSessionId => SessionStableId;
 }
 
 public enum GsmSessionBoundaryKind
@@ -78,7 +94,8 @@ public enum GsmSessionBoundaryKind
     FileStart,
     ExplicitHeader,
     UtcDateRollover,
-    LongGap
+    LongGap,
+    ClockDiscontinuity
 }
 
 public sealed record GsmSessionBoundaryEvidence(
@@ -197,6 +214,8 @@ public sealed record FieldMagCachedAnalysisRestoreResult(
 
 public sealed class FieldMagFolderAnalysis
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal FieldMagClockTrace? ClockTrace { get; init; }
     public string ProjectTimeZoneId { get; init; } = "Asia/Shanghai";
     public string SourceDirectory { get; init; } = "";
     public string Fingerprint { get; init; } = "";
@@ -204,6 +223,12 @@ public sealed class FieldMagFolderAnalysis
     public IReadOnlyList<UavMagCanonicalSample> UavSamples { get; init; } = [];
     public IReadOnlyList<Gsm19TCanonicalSample> BaseSamples { get; init; } = [];
     public IReadOnlyList<GsmSession> GsmSessions { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<GsmAcquisitionSession> GsmAcquisitionSessions =>
+        Files.SelectMany(f => f.GsmAcquisitionSessions).ToArray();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<UavAcquisitionSession> UavAcquisitionSessions =>
+        Files.Select(f => f.UavAcquisitionSession).OfType<UavAcquisitionSession>().ToArray();
     public IReadOnlyList<FieldDataQualityIssue> QualityIssues { get; init; } = [];
     public IReadOnlyList<GemLinkBridgeJob> GemLinkJobs { get; init; } = [];
     public int UavRawFileCount => Files.Count(x => x.SensorFamily == FieldMagSensorFamily.UavOpticalPump && x.DataRole == FieldMagDataRole.Raw);
@@ -219,10 +244,10 @@ public sealed class FieldMagFolderAnalysis
 /// implemented independently in MagOps.Core.Diurnal; UTC dates remain an
 /// internal calculation boundary rather than a required physical-file split.
 /// </summary>
-public sealed class FieldMagDataService
+public sealed partial class FieldMagDataService
 {
     public const string IncrementalCacheSchemaVersion = "field-mag-cache-1";
-    public const string IncrementalCacheParserVersion = "field-mag-parser-6-gsm-role-date-guard";
+    public const string IncrementalCacheParserVersion = "field-mag-parser-11-gpssta";
     private const string IncrementalCacheIndexFileName = "index.json";
     private const string IncrementalCacheSummaryFileName = "summary.json";
     private const string IncrementalAnalysisSnapshotFileName = "analysis.json.gz";
@@ -263,16 +288,6 @@ public sealed class FieldMagDataService
     private static readonly Regex ShortDateRegex = new(
         @"(?<!\d)(?<month>\d{1,2})[-/.](?<day>\d{1,2})[-/.](?<year>\d{2})(?!\d)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    // Native GEM GSM-19T survey headers use a day + Roman-month + year form,
-    // for example: "/ID 1 file 14 survey.b   09 IX 26". Some real
-    // GSM-19T exports omit the separator before survey.b, e.g.
-    // "/ID 2025027 file 07survey.b   15 IX 26".
-    // Some continuation files may lose the "/ID" prefix but retain
-    // "file N survey.b DD <RomanMonth> YY", so do not require /ID here.
-    private static readonly Regex GsmSurveyFileDateRegex = new(
-        @"(?im)\bfile[\t ]+\d+[\t ]*survey\.b[\t ]+(?<day>\d{1,2})[\t ]+(?<month>XII|XI|IX|VIII|VII|VI|IV|III|II|I|X|V)[\t ]+(?<year>\d{2,4})(?=[\t ]|\r?$)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex DiurnalMarkerRegex = new(
         @"(?<![A-Za-z0-9_])i(?:---|\d{3}|\+\+\+)(?![A-Za-z0-9_])",
@@ -934,6 +949,9 @@ public sealed class FieldMagDataService
             .Concat(baseRows.Select(x => x.SourceFile))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Keep the acquisition bounds intact, but do not attribute unrelated
+        // or undated sessions from the same file to this project date.
+        var sessions = baseRows.Select(row => (row.SourceFileStableId, row.SessionStableId)).ToHashSet();
         var scans = new List<FieldMagFileScan>();
         foreach (FieldMagFileScan scan in analysis.Files.Where(x => sourceFiles.Contains(x.Path)))
         {
@@ -953,41 +971,33 @@ public sealed class FieldMagDataService
             {
                 RecordCount = recordCount,
                 FirstTimeUtc = stamps.Count == 0 ? null : stamps[0],
-                LastTimeUtc = stamps.Count == 0 ? null : stamps[^1]
+                LastTimeUtc = stamps.Count == 0 ? null : stamps[^1],
+                GsmAcquisitionSessions = scan.GsmAcquisitionSessions
+                    .Where(s => sessions.Contains((s.SourceFileStableId, s.AcquisitionSessionId))).ToArray()
             });
         }
 
-        // One Beijing day spans parts of two UTC dates. Quality issues only carry
-        // a rendered UTC range string, so include issues from those two possible
-        // UTC calendar dates without changing the underlying QC rules.
-        DateTime firstUtcDate = ProjectTime.DayStartUtc(date, timeZone).UtcDateTime.Date;
-        DateTime lastUtcDate = ProjectTime.DayStartUtc(date.AddDays(1), timeZone).AddTicks(-1).UtcDateTime.Date;
-        string utcDateA = firstUtcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        string utcDateB = lastUtcDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        List<FieldDataQualityIssue> issues = analysis.QualityIssues
-            .Where(x =>
-                x.TimeRangeUtc.Contains(utcDateA, StringComparison.Ordinal) ||
-                x.TimeRangeUtc.Contains(utcDateB, StringComparison.Ordinal))
-            .ToList();
+        // Flags were assigned on the full UTC timeline. Aggregate only the
+        // selected rows, without running day or session validity gates again.
+        // Unlocated diagnostics remain on the full analysis.
+        var issues = new List<FieldDataQualityIssue>();
+        AddPointQualityIssues(issues, uav, baseRows);
+        var jobDates = analysis.GemLinkJobs.Select(job => job.UtcDate.Date).ToHashSet();
 
         return new FieldMagFolderAnalysis
         {
             SourceDirectory = analysis.SourceDirectory,
             ProjectTimeZoneId = timeZone.Id,
             Fingerprint = $"{analysis.Fingerprint}:TZ:{timeZone.Id}:{date:yyyyMMdd}",
+            ClockTrace = analysis.ClockTrace?.Slice(baseRows),
             Files = scans,
             UavSamples = uav,
             BaseSamples = baseRows,
             GsmSessions = analysis.GsmSessions
-                .Where(session => baseRows.Any(row =>
-                    row.SessionStableId.Equals(session.SessionStableId, StringComparison.OrdinalIgnoreCase)))
-                .ToList(),
+                .Where(s => sessions.Contains((s.SourceFileStableId, s.SessionStableId))).ToArray(),
             QualityIssues = issues,
-            GemLinkJobs = analysis.GemLinkJobs
-                .Where(x =>
-                    x.UtcDate.Date >= firstUtcDate &&
-                    x.UtcDate.Date <= lastUtcDate)
-                .ToList()
+            GemLinkJobs = jobDates.Count == 0 ? [] : BuildGemLinkJobs(uav, baseRows, projectSlice: true)
+                .Where(job => jobDates.Contains(job.UtcDate.Date)).ToArray()
         };
     }
 
@@ -1036,6 +1046,7 @@ public sealed class FieldMagDataService
         {
             SourceDirectory = analysis.SourceDirectory,
             Fingerprint = $"{analysis.Fingerprint}:{date:yyyyMMdd}",
+            ClockTrace = analysis.ClockTrace?.Slice(baseRows),
             Files = scans,
             UavSamples = uav,
             BaseSamples = baseRows,
@@ -1668,6 +1679,7 @@ public sealed class FieldMagDataService
             BuildCanonicalUav(
                 parsed,
                 out int uavDuplicates,
+                out var uavCounts,
                 out bool uavUsedAggregateFallback);
         IReadOnlyList<Gsm19TCanonicalSample> baseSamples =
             BuildCanonicalBase(
@@ -1700,7 +1712,13 @@ public sealed class FieldMagDataService
                 file.Warnings)
             {
                 SourceFileStableId = file.SourceFileStableId,
-                SourceContentSha256 = file.SourceContentSha256
+                SourceContentSha256 = file.SourceContentSha256,
+                GsmAcquisitionSessions = file.GsmAcquisitionSessions ?? [],
+                UavAcquisitionSession = file.UavAcquisitionSession is { } clock ? clock with
+                {
+                    CanonicalRecordCount = uavCounts.GetValueOrDefault(file.Path).Kept,
+                    ExactDuplicateCount = uavCounts.GetValueOrDefault(file.Path).Duplicates
+                } : null
             })
             .ToList();
         IReadOnlyList<GsmSession> gsmSessions = BuildGsmSessionQc(
@@ -1892,7 +1910,9 @@ public sealed class FieldMagDataService
             cached.ExplicitRecordCount,
             cached.SourceFileStableId,
             cached.GsmSessions.Select(session => session with { SourceFile = fullPath }).ToArray(),
-            cached.SourceContentSha256);
+            cached.SourceContentSha256,
+            cached.GsmAcquisitionSessions,
+            cached.UavAcquisitionSession);
     }
 
     private static void WriteParsedCache(
@@ -1936,7 +1956,9 @@ public sealed class FieldMagDataService
                 file.ExplicitRecordCount,
                 file.SourceFileStableId,
                 file.Sessions.Select(session => session with { SourceFile = relativePath }).ToArray(),
-                file.SourceContentSha256);
+                file.SourceContentSha256,
+                file.GsmAcquisitionSessions,
+                file.UavAcquisitionSession);
 
         string temp =
             path +
@@ -2335,11 +2357,11 @@ public sealed class FieldMagDataService
 
         ParsedMagFile parsed = sensor switch
         {
-            FieldMagSensorFamily.UavOpticalPump => ParseUav(path, text, role, evidence),
+            FieldMagSensorFamily.UavOpticalPump => ParseUav(path, text, sha256, role, evidence),
             FieldMagSensorFamily.Gsm19T => ParseBase(path, text, role, evidence),
             FieldMagSensorFamily.DiurnalCorrection => ParseDerived(path, text, role, evidence),
             FieldMagSensorFamily.Gsm19TG => new ParsedMagFile(path, sensor, role, [], [], null, null,
-                evidence, ["已识别 GSM-19TG 移动梯度数据；当前读取器尚不支持此列格式，未解析观测，不作为日变基站输入。"]),
+                evidence, ["GSM-19TG 梯度或未确认格式；当前读取器尚不支持此列格式，未解析观测，不作为日变基站输入。"]),
             _ => new ParsedMagFile(path, sensor, role, [], [], null, null, evidence, [])
         };
         return parsed with { SourceContentSha256 = sha256 };
@@ -2352,9 +2374,13 @@ public sealed class FieldMagDataService
         string lower = probe.ToLowerInvariant();
 
         // Match the complete instrument model before filename-derived roles.
-        // GSM-19TG is a rover gradient instrument, not a GSM-19T base export.
+        // TG also supports scalar station acquisition. Reject mixed exports.
         if (Regex.IsMatch(probe, @"\bGSM-19TG\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            return (FieldMagSensorFamily.Gsm19TG, FieldMagDataRole.Raw, "检测到 GSM-19TG 移动梯度仪文件头；不归为 GSM-19T 日变基站");
+        {
+            if(GsmGroundInputReader.IsScalarTgBase(text))
+                return (FieldMagSensorFamily.Gsm19T, FieldMagDataRole.Raw, "GSM-19TG Base · .b / time nT sq");
+            return (FieldMagSensorFamily.Gsm19TG, FieldMagDataRole.Raw, "19TG 梯度或未确认格式，未纳入基站");
+        }
 
         bool looksDiurnal = name.Contains("rigai", StringComparison.OrdinalIgnoreCase) ||
                             name.Contains("diurnal", StringComparison.OrdinalIgnoreCase) ||
@@ -2368,17 +2394,19 @@ public sealed class FieldMagDataService
             return (FieldMagSensorFamily.DiurnalCorrection, role, "检测到 rigai/diurnal 或 GEMLink 插值标记");
         }
 
-        bool hasGsmColumnHeader =
-            probe.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                .Take(120)
-                .Any(line => TryParseGsm19TColumnMap(line, out _));
+        var firstLines = probe.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Take(120);
+        bool hasGsmColumnHeader = firstLines.Any(line => TryParseGsm19TColumnMap(line, out _));
+        bool hasSurveyRows = !hasGsmColumnHeader && firstLines.Any(line => GsmSurvey.IsMatch(line.Trim())) &&
+                             BaseRowRegex.IsMatch(probe);
         bool looksBase = Regex.IsMatch(probe, @"\bgem systems gsm-19t\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
-                         hasGsmColumnHeader ||
+                         hasGsmColumnHeader || hasSurveyRows ||
                          Path.GetExtension(path).Equals(".stn", StringComparison.OrdinalIgnoreCase);
         if (looksBase)
         {
             FieldMagDataRole role = LooksAggregateName(name) ? FieldMagDataRole.Aggregate : FieldMagDataRole.Raw;
-            return (FieldMagSensorFamily.Gsm19T, role, "检测到 GEM Systems GSM-19T 文件头或可解析 /time ... nT ... 列定义");
+            return (FieldMagSensorFamily.Gsm19T, role, hasSurveyRows
+                ? "检测到 GSM-19T survey.b 采集头与时钟记录"
+                : "检测到 GEM Systems GSM-19T 文件头或可解析 /time ... nT ... 列定义");
         }
 
         bool looksUav = lower.Contains("quspin", StringComparison.OrdinalIgnoreCase) ||
@@ -2414,245 +2442,6 @@ public sealed class FieldMagDataService
                normalized.EndsWith("allmag", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static ParsedMagFile ParseUav(
-        string path,
-        string text,
-        FieldMagDataRole role,
-        string evidence)
-    {
-        var warnings = new List<string>();
-        string? headerLine = FindUavHeaderLine(text);
-        HeaderMap map = HeaderMap.From(headerLine);
-        MatchCollection matches = UavTimestampRegex.Matches(text);
-        var rows = new List<UavMagCanonicalSample>(matches.Count);
-
-        for (int i = 0; i < matches.Count; i++)
-        {
-            Match match = matches[i];
-            int end = i + 1 < matches.Count ? matches[i + 1].Index : text.Length;
-            string segment = text[match.Index..end].Trim();
-            if (!TryParseUtcTimestamp(match.Groups["date"].Value, match.Groups["time"].Value, out DateTimeOffset stamp))
-                continue;
-
-            string[] fields = SplitUavSegment(segment, map.Delimiter);
-            int dateOffset = map.DateIndex >= 0 ? map.DateIndex : 0;
-            double? lon = FieldNumber(fields, map.LongitudeIndex, dateOffset);
-            double? lat = FieldNumber(fields, map.LatitudeIndex, dateOffset);
-            if (!IsLonLat(lon, lat))
-                (lon, lat) = InferLonLat(fields);
-
-            double? mag = FieldNumber(fields, map.MagIndex, dateOffset);
-            if (!mag.HasValue)
-                mag = InferMagneticField(fields);
-
-            double? altitude = FieldNumber(fields, map.AltitudeIndex, dateOffset);
-            double? laser = FieldNumber(fields, map.LaserAltitudeIndex, dateOffset);
-            double? signal = FieldNumber(fields, map.SignalIndex, dateOffset);
-            string gps = FieldText(fields, map.GpsStatusIndex, dateOffset);
-            int? satellites = FieldInteger(fields, map.SatellitesIndex, dateOffset);
-            string sensorStatus = FieldText(fields, map.SensorStatusIndex, dateOffset);
-            if (string.IsNullOrWhiteSpace(sensorStatus))
-                sensorStatus = InferSensorStatus(fields);
-
-            rows.Add(new UavMagCanonicalSample(
-                stamp,
-                lon,
-                lat,
-                altitude,
-                laser,
-                mag,
-                signal,
-                gps,
-                satellites,
-                sensorStatus,
-                path,
-                i + 1,
-                []));
-        }
-
-        if (matches.Count == 0)
-            warnings.Add("未识别到“UTC日期 + UTC时间”记录起点；该文件暂不能进入规范 UAV 数据集");
-        if (rows.Count > 0 && rows.Count != CountPhysicalDataLines(text))
-            warnings.Add("采用 record-level 时间戳提取；物理文本行数与恢复记录数不同，已按记录而非按行解析");
-        if (rows.Count > 0 && rows.All(x => !x.Longitude.HasValue || !x.Latitude.HasValue))
-            warnings.Add("已恢复时间记录，但未识别到有效经纬度列");
-
-        DateTimeOffset? first = rows.Count == 0 ? null : rows.Min(x => x.TimestampUtc);
-        DateTimeOffset? last = rows.Count == 0 ? null : rows.Max(x => x.TimestampUtc);
-        return new ParsedMagFile(path, FieldMagSensorFamily.UavOpticalPump, role, rows, [], first, last, evidence, warnings);
-    }
-
-    private static ParsedMagFile ParseBase(
-        string path,
-        string text,
-        FieldMagDataRole role,
-        string evidence)
-    {
-        var warnings = new List<string>();
-        string sourceFileStableId = ComputeGsmSourceFileStableId(text);
-        DateTime[] surveyDates = GsmSurveyFileDateRegex.Matches(text)
-            .Select(match => TryGsmSurveyDateParts(match, out DateTime date) ? (DateTime?)date.Date : null)
-            .Where(date => date.HasValue).Select(date => date!.Value).Distinct().ToArray();
-        if (surveyDates.Length > 1)
-        {
-            warnings.Add("GSM-19T 文件内存在多个采集日期：" +
-                string.Join(", ", surveyDates.Select(date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))) +
-                "；未将首个日期推广到全部记录。请按采集日期拆分并核对时区后重新读取，原文件保持不变。");
-            return new ParsedMagFile(path, FieldMagSensorFamily.Gsm19T, role, [], [], null, null,
-                evidence, warnings, SourceFileStableId: sourceFileStableId);
-        }
-        if (surveyDates.Length == 1)
-        {
-            Match filenameDate = IsoDateRegex.Match(Path.GetFileName(path));
-            if (filenameDate.Success && TryDateParts(filenameDate, out DateTime namedDate) && namedDate.Date != surveyDates[0])
-                warnings.Add("GSM-19T 采集头日期与文件名日期不一致；当前仅按采集头解析，实际日期及仪器时区仍需核对。");
-        }
-        if (!TryFindHeaderDate(text, path, out DateTime headerDate))
-        {
-            warnings.Add("未从 /ID 或文件名识别 GSM-19T 日期，无法建立绝对 UTC 时间轴");
-            return new ParsedMagFile(path, FieldMagSensorFamily.Gsm19T, role, [], [], null, null,
-                evidence, warnings, SourceFileStableId: sourceFileStableId);
-        }
-
-        var rows = new List<Gsm19TCanonicalSample>();
-        var boundarySeeds = new List<(int SourceRecord, GsmSessionBoundaryKind Kind, string Detail)>();
-        DateTime currentDate = headerDate.Date;
-        TimeSpan? previous = null;
-        DateTimeOffset? previousTimestamp = null;
-        int record = 0;
-        int malformedDataLines = 0;
-        Gsm19TColumnMap? columnMap = null;
-        bool sawExplicitColumnHeader = false;
-        bool pendingExplicitHeaderBoundary = false;
-        string columnEvidence = "fallback:time=0,mag=1,sq=2";
-
-        using var reader = new StringReader(text);
-        while (reader.ReadLine() is { } rawLine)
-        {
-            string line = rawLine.Trim();
-            if (line.Length == 0)
-                continue;
-
-            if (TryParseGsm19TColumnMap(line, out Gsm19TColumnMap parsedMap))
-            {
-                string nextEvidence = $"header:time={parsedMap.TimeIndex},mag={parsedMap.MagneticIndex},sq={parsedMap.SqIndex?.ToString(CultureInfo.InvariantCulture) ?? "none"}";
-                // A repeated/changed explicit data header after records is an auditable block boundary.
-                if (record > 0 && !string.Equals(columnEvidence, nextEvidence, StringComparison.Ordinal))
-                    pendingExplicitHeaderBoundary = true;
-                else if (record > 0 && sawExplicitColumnHeader)
-                    pendingExplicitHeaderBoundary = true;
-                columnMap = parsedMap;
-                sawExplicitColumnHeader = true;
-                columnEvidence = nextEvidence;
-                continue;
-            }
-
-            if (line.StartsWith("/", StringComparison.Ordinal))
-                continue;
-
-            string[] fields = SplitGsmFields(line);
-            Gsm19TColumnMap activeMap = columnMap ?? Gsm19TColumnMap.Default;
-            if (fields.Length <= activeMap.TimeIndex ||
-                !LooksLikeGsmCompactTime(fields[activeMap.TimeIndex]))
-                continue;
-
-            if (fields.Length <= activeMap.MagneticIndex ||
-                !TryParseCompactTime(fields[activeMap.TimeIndex], out TimeSpan time,
-                    out bool explicitNextDayMidnight) ||
-                !double.TryParse(fields[activeMap.MagneticIndex], NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double mag))
-            {
-                malformedDataLines++;
-                continue;
-            }
-
-            double? sq = null;
-            if (activeMap.SqIndex.HasValue)
-            {
-                int sqIndex = activeMap.SqIndex.Value;
-                if (fields.Length <= sqIndex ||
-                    !double.TryParse(fields[sqIndex], NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out double parsedSq))
-                {
-                    malformedDataLines++;
-                    continue;
-                }
-                sq = parsedSq;
-            }
-            else if (!sawExplicitColumnHeader && fields.Length > 2 &&
-                     double.TryParse(fields[2], NumberStyles.Float,
-                         CultureInfo.InvariantCulture, out double fallbackSq))
-            {
-                sq = fallbackSq;
-            }
-
-            bool dateRollover = false;
-            if (explicitNextDayMidnight)
-            {
-                currentDate = currentDate.AddDays(1);
-                dateRollover = true;
-            }
-            else if (previous.HasValue && time + TimeSpan.FromHours(12) < previous.Value)
-            {
-                currentDate = currentDate.AddDays(1);
-                dateRollover = true;
-            }
-            previous = time;
-
-            var timestamp = new DateTimeOffset(
-                currentDate.Year, currentDate.Month, currentDate.Day,
-                time.Hours, time.Minutes, time.Seconds, TimeSpan.Zero)
-                .AddTicks(time.Ticks % TimeSpan.TicksPerSecond);
-
-            int nextRecord = record + 1;
-            if (nextRecord == 1)
-                boundarySeeds.Add((nextRecord, GsmSessionBoundaryKind.FileStart, "source file start"));
-            else if (pendingExplicitHeaderBoundary)
-                boundarySeeds.Add((nextRecord, GsmSessionBoundaryKind.ExplicitHeader, columnEvidence));
-            else if (dateRollover)
-                boundarySeeds.Add((nextRecord, GsmSessionBoundaryKind.UtcDateRollover, "UTC date rollover"));
-            else if (previousTimestamp.HasValue &&
-                     (timestamp - previousTimestamp.Value).TotalSeconds > 999d)
-                boundarySeeds.Add((nextRecord, GsmSessionBoundaryKind.LongGap,
-                    $">{999.ToString(CultureInfo.InvariantCulture)}s timeline gap"));
-
-            pendingExplicitHeaderBoundary = false;
-            previousTimestamp = timestamp;
-            record = nextRecord;
-            rows.Add(new Gsm19TCanonicalSample(timestamp, mag, sq, path, record, [])
-            {
-                SourceFileStableId = sourceFileStableId
-            });
-        }
-
-        if (malformedDataLines > 0)
-            warnings.Add($"检测到 {malformedDataLines} 条疑似 GSM-19T 数据行无法按文件列头完整解析；原文件已保留，MagOps 未自动猜测或修复这些记录");
-        if (rows.Count == 0)
-            warnings.Add("未识别到 GSM-19T 的 HHMMSS.s / nT / SQ 数据记录");
-
-        IReadOnlyList<GsmSession> sessions =
-            BuildGsmSessions(sourceFileStableId, path, rows, boundarySeeds);
-        var sessionByRecord = sessions
-            .SelectMany(session => Enumerable.Range(
-                session.FirstSourceRecord,
-                session.LastSourceRecord - session.FirstSourceRecord + 1)
-                .Select(sourceRecord => (sourceRecord, session)))
-            .ToDictionary(x => x.sourceRecord, x => x.session);
-        rows = rows.Select(row =>
-        {
-            GsmSession session = sessionByRecord[row.SourceRecord];
-            return row with {
-                SessionStableId = session.SessionStableId,
-                SessionOrdinal = session.Ordinal
-            };
-        }).ToList();
-
-        DateTimeOffset? first = rows.Count == 0 ? null : rows.Min(x => x.TimestampUtc);
-        DateTimeOffset? last = rows.Count == 0 ? null : rows.Max(x => x.TimestampUtc);
-        return new ParsedMagFile(path, FieldMagSensorFamily.Gsm19T, role, [], rows, first, last,
-            evidence, warnings, SourceFileStableId: sourceFileStableId, GsmSessions: sessions);
-    }
-
     private static string ComputeGsmSourceFileStableId(string text)
     {
         // Identity is content-derived, so moving/renaming the immutable raw file does not change it.
@@ -2660,52 +2449,6 @@ public sealed class FieldMagDataService
             .Replace("\r", "\n", StringComparison.Ordinal));
         string hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         return "gsm-file-" + hash[..32];
-    }
-
-    private static IReadOnlyList<GsmSession> BuildGsmSessions(
-        string sourceFileStableId,
-        string path,
-        IReadOnlyList<Gsm19TCanonicalSample> rows,
-        IReadOnlyList<(int SourceRecord, GsmSessionBoundaryKind Kind, string Detail)> seeds)
-    {
-        if (rows.Count == 0) return [];
-        var starts = seeds.GroupBy(x => x.SourceRecord).OrderBy(x => x.Key).ToArray();
-        var result = new List<GsmSession>();
-        for (int i = 0; i < starts.Length; i++)
-        {
-            int firstRecord = starts[i].Key;
-            int lastRecord = i + 1 < starts.Length ? starts[i + 1].Key - 1 : rows[^1].SourceRecord;
-            Gsm19TCanonicalSample[] members = rows
-                .Where(x => x.SourceRecord >= firstRecord && x.SourceRecord <= lastRecord)
-                .OrderBy(x => x.SourceRecord).ToArray();
-            if (members.Length == 0) continue;
-            string stableId = ComputeGsmSessionStableId(
-                sourceFileStableId, firstRecord, members[0].TimestampUtc);
-            var evidence = starts[i].Select(seed => new GsmSessionBoundaryEvidence(
-                seed.Kind, seed.SourceRecord, members[0].TimestampUtc, seed.Detail)).ToArray();
-            string sessionColumnEvidence = starts[i]
-                .Where(seed => seed.Kind == GsmSessionBoundaryKind.ExplicitHeader)
-                .Select(seed => seed.Detail)
-                .FirstOrDefault() ?? "inherited/fallback column mapping";
-            result.Add(new GsmSession(
-                stableId, sourceFileStableId, path, result.Count + 1,
-                members[0].TimestampUtc, members[^1].TimestampUtc,
-                firstRecord, lastRecord, members.Length,
-                sessionColumnEvidence, evidence, "PENDING", []));
-        }
-        return result;
-    }
-
-    private static string ComputeGsmSessionStableId(
-        string sourceFileStableId, int firstSourceRecord, DateTimeOffset startTimeUtc)
-    {
-        string evidence = string.Join("|",
-            sourceFileStableId,
-            firstSourceRecord.ToString(CultureInfo.InvariantCulture),
-            startTimeUtc.UtcDateTime.Ticks.ToString(CultureInfo.InvariantCulture));
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)))
-            .ToLowerInvariant();
-        return "gsm-session-" + hash[..32];
     }
 
     private sealed record Gsm19TColumnMap(
@@ -2787,10 +2530,12 @@ public sealed class FieldMagDataService
     private static IReadOnlyList<UavMagCanonicalSample> BuildCanonicalUav(
         IReadOnlyList<ParsedMagFile> parsed,
         out int duplicateCount,
+        out Dictionary<string, (int Kept, int Duplicates)> sourceCounts,
         out bool usedAggregateFallback)
     {
         List<ParsedMagFile> raw = parsed
-            .Where(x => x.SensorFamily == FieldMagSensorFamily.UavOpticalPump && x.DataRole == FieldMagDataRole.Raw && x.UavRows.Count > 0)
+            .Where(x => x.SensorFamily == FieldMagSensorFamily.UavOpticalPump && x.DataRole == FieldMagDataRole.Raw &&
+                (x.UavRows.Count > 0 || x.UavAcquisitionSession is { PendingRecordCount: > 0 }))
             .ToList();
         List<ParsedMagFile> selected = raw.Count > 0
             ? raw
@@ -2805,18 +2550,33 @@ public sealed class FieldMagDataService
             .ToList();
         var exactKeys = new HashSet<string>(StringComparer.Ordinal);
         var unique = new List<UavMagCanonicalSample>(all.Count);
+        sourceCounts = new(StringComparer.OrdinalIgnoreCase);
         duplicateCount = 0;
         foreach (UavMagCanonicalSample row in all)
         {
-            if (!exactKeys.Add(UavExactKey(row)))
+            var counts = sourceCounts.GetValueOrDefault(row.SourceFile);
+            string key = UavExactKey(row);
+            if (!exactKeys.Add(key))
             {
+                // Only a duplicate of the immediately preceding retained row in this file
+                // can support a one-record spatial bridge. Never infer this from a gap alone.
+                var previous = unique[^1];
+                if (previous.SourceFile == row.SourceFile && previous.SourceRecord + 1 == row.SourceRecord &&
+                    previous.GpsStatus == row.GpsStatus && UavExactKey(previous) == key)
+                    unique[^1] = previous with { NextIsExactRepeat = true };
                 duplicateCount++;
+                sourceCounts[row.SourceFile] = (counts.Kept, counts.Duplicates + 1);
                 continue;
             }
+            sourceCounts[row.SourceFile] = (counts.Kept + 1, counts.Duplicates);
             unique.Add(row);
         }
 
-        return ApplyUavQualityFlags(unique);
+        var coarseClocks = selected.Where(f => f.UavAcquisitionSession is
+            { InstrumentModel: "QuSpin", InstrumentSerialNumber.Length: > 0, WholeSecondOnly: true,
+                ReferenceStatus: FieldMagTimeReferenceStatus.ExplicitUtc })
+            .Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ApplyUavQualityFlags(unique, coarseClocks);
     }
 
     private static IReadOnlyList<Gsm19TCanonicalSample> BuildCanonicalBase(
@@ -2825,7 +2585,8 @@ public sealed class FieldMagDataService
         out bool usedAggregateFallback)
     {
         List<ParsedMagFile> raw = parsed
-            .Where(x => x.SensorFamily == FieldMagSensorFamily.Gsm19T && x.DataRole == FieldMagDataRole.Raw && x.BaseRows.Count > 0)
+            .Where(x => x.SensorFamily == FieldMagSensorFamily.Gsm19T && x.DataRole == FieldMagDataRole.Raw &&
+                (x.BaseRows.Count > 0 || x.GsmAcquisitionSessions?.Any(s => s.RequiresDateReview) == true))
             .ToList();
         List<ParsedMagFile> selected = raw.Count > 0
             ? raw
@@ -2854,7 +2615,8 @@ public sealed class FieldMagDataService
         return ApplyBaseQualityFlags(unique);
     }
 
-    private static IReadOnlyList<UavMagCanonicalSample> ApplyUavQualityFlags(IReadOnlyList<UavMagCanonicalSample> rows)
+    private static IReadOnlyList<UavMagCanonicalSample> ApplyUavQualityFlags(
+        IReadOnlyList<UavMagCanonicalSample> rows, IReadOnlySet<string> coarseClocks)
     {
         if (rows.Count == 0)
             return [];
@@ -2869,6 +2631,10 @@ public sealed class FieldMagDataService
         HashSet<long> timestampConflicts = rows
             .GroupBy(x => x.TimestampUtc.UtcDateTime.Ticks)
             .Where(group => group.Count() > 1)
+            // A verified whole-second QuSpin clock can label successive observations identically.
+            // A collision between sources or at a precise clock key still needs review.
+            .Where(group => !coarseClocks.Contains(group.First().SourceFile) ||
+                group.Any(p => !p.SourceFile.Equals(group.First().SourceFile, StringComparison.OrdinalIgnoreCase)))
             .Select(group => group.Key)
             .ToHashSet();
 
@@ -2883,6 +2649,8 @@ public sealed class FieldMagDataService
                 flags.Add("SENSOR_F");
             if (!IsLonLat(row.Longitude, row.Latitude))
                 flags.Add("NO_GNSS");
+            if (row.GpsStatus == "0")
+                flags.Add("GPS_STATUS_ZERO");
             if (row.MagneticFieldNt.HasValue && mags.Count > 0 && Math.Abs(row.MagneticFieldNt.Value - median) > outlierThreshold)
                 flags.Add("MAG_OUTLIER");
             if (i > 0)
@@ -2992,19 +2760,16 @@ public sealed class FieldMagDataService
             }
         }
 
-        // Pass 3: first-class GSM session gate. Session identity is assigned by
-        // deterministic parser boundaries; QC no longer invents SourceFile+UTC-date sessions.
-        foreach (IGrouping<string, int> session in
-                 Enumerable.Range(0, rows.Count)
-                     .GroupBy(
-                         i => string.IsNullOrWhiteSpace(rows[i].SessionStableId)
-                             ? string.Join("\u001f", "legacy-review", rows[i].SourceFile,
-                                 rows[i].TimestampUtc.UtcDateTime.Date.ToString(
-                                     "yyyy-MM-dd", CultureInfo.InvariantCulture))
-                             : rows[i].SessionStableId,
-                         StringComparer.OrdinalIgnoreCase))
+        // Pass 3: a device-clock session can straddle UTC midnight after a timezone choice.
+        // Keep the acquisition identity, but evaluate its quality against each effective UTC day separately.
+        var acquisitions = Enumerable.Range(0, rows.Count)
+            .GroupBy(i => string.IsNullOrWhiteSpace(rows[i].SessionStableId)
+                ? "legacy-review\u001f" + rows[i].SourceFile
+                : rows[i].SessionStableId, StringComparer.OrdinalIgnoreCase);
+        foreach (var sessionDay in acquisitions.SelectMany(session =>
+                     session.GroupBy(i => rows[i].TimestampUtc.UtcDateTime.Date)))
         {
-            List<int> indices = session.ToList();
+            List<int> indices = sessionDay.ToList();
             int invalidCount = indices.Count(i => HasAnyFlag(
                 flagsByIndex[i],
                 "BASE_VALUE_OUT_OF_RANGE",
@@ -3028,10 +2793,9 @@ public sealed class FieldMagDataService
                 invalidCount / (double)indices.Count >=
                 DiurnalBaseValidityGate.SessionInvalidFraction;
 
-            DateTime utcDate = rows[indices[0]].TimestampUtc.UtcDateTime.Date;
             bool sourceLevelMismatch = false;
             if (validValues.Count > 0 &&
-                dayStats.TryGetValue(utcDate, out var dayStat) &&
+                dayStats.TryGetValue(sessionDay.Key, out var dayStat) &&
                 dayStat.CandidateCount >= 5)
             {
                 double sessionMedian = Median(validValues);
@@ -3148,22 +2912,7 @@ public sealed class FieldMagDataService
         if (baseDuplicates > 0)
             issues.Add(new FieldDataQualityIssue("INFO", "BASE_EXACT_DUPLICATE", "GSM19T", "—", $"GSM-19T 发现 {baseDuplicates} 条时间戳与数据内容均相同的重复记录，规范数据集中去重；原始文件保持不变。"));
 
-        AddFlagIssue(issues, uav, "TIMESTAMP_CONFLICT", "WARNING", "UAV_TIMESTAMP_CONFLICT", "UAV", "UAV 存在相同 UTC 时间戳但数据内容不同的记录；完整整合数据全部保留，MagOps 原生日变按源记录逐条处理并要求人工复核。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "TIMESTAMP_CONFLICT", "WARNING", "BASE_TIMESTAMP_CONFLICT", "GSM19T", "GSM-19T 存在相同 UTC 时间戳但磁值/SQ 不同的记录；完整整合数据全部保留。若 0.1 秒兼容键重复，原生日变将保守拒绝该 UTC 日并要求人工复核。", x => x.TimestampUtc);
-
-        AddFlagIssue(issues, uav, "SENSOR_F", "WARNING", "UAV_SENSOR_F", "UAV", "UAV 记录的传感器状态为 F；完整整合数据保留，但默认不用于航迹完成度和 MagOps 原生日变数值计算。", x => x.TimestampUtc);
-        AddFlagIssue(issues, uav, "MAG_OUTLIER", "WARNING", "UAV_MAG_OUTLIER", "UAV", "UAV 磁值相对当日主体分布出现显著离群；仅标记，不自动删除。", x => x.TimestampUtc);
-        AddFlagIssue(issues, uav, "NO_GNSS", "WARNING", "UAV_NO_GNSS", "UAV", "UAV 记录未识别到有效经纬度；可参与磁值留档，但不能用于航迹进度匹配。", x => x.TimestampUtc);
-        AddFlagIssue(issues, uav, "TIME_GAP", "WARNING", "UAV_TIME_GAP", "UAV", "UAV 时间轴存在大于 2 秒的记录间隔，请核对文件缺失、停机或跨段情况。", x => x.TimestampUtc);
-
-        AddFlagIssue(issues, baseSamples, "BASE_VALUE_OUT_OF_RANGE", "ERROR", "BASE_VALUE_OUT_OF_RANGE", "GSM19T", $"GSM-19T 磁值超出生产安全范围 {DiurnalBaseValidityGate.MinPhysicalFieldNt:0}–{DiurnalBaseValidityGate.MaxPhysicalFieldNt:0} nT；canonical 仍保留，但原生日变生产模式会排除这些记录。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "SQ_OUT_OF_RANGE", "ERROR", "BASE_SQ_OUT_OF_RANGE", "GSM19T", $"GSM-19T SQ 超出 0–{DiurnalBaseValidityGate.MaxSq:0} 合法范围，可能存在字段错位/源文件损坏；生产日变会排除。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "LOW_SQ", "WARNING", "BASE_LOW_SQ", "GSM19T", $"GSM-19T 存在 SQ < {DiurnalBaseValidityGate.MinSq:0} 的记录；完整数据保留，但生产日变不会使用这些 Base 点。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "BASE_DAY_OUTLIER", "ERROR", "BASE_DAY_OUTLIER", "GSM19T", $"GSM-19T 磁值相对同一 UTC 日的稳健主体分布偏离过大（阈值至少 {DiurnalBaseValidityGate.DayOutlierFloorNt:0} nT）；生产日变会排除。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "BASE_SESSION_INVALID", "ERROR", "BASE_SESSION_INVALID", "GSM19T", "GSM-19T 某采集 Session 被判定为无效（坏值占比过高、无有效记录或整体场值与当日主体明显不一致）；该 Session 仅留档，不进入生产日变。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "MAG_JUMP", "WARNING", "BASE_MAG_JUMP", "GSM19T", "GSM-19T 在 60 秒内出现超过 200 nT 的跳变，请核对基站启动、干扰或记录质量；该标记本身不单独剔除，生产门控由物理/SQ/稳健离群规则决定。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "TIME_GAP", "WARNING", "BASE_TIME_GAP", "GSM19T", "GSM-19T 时间轴存在超过 60 秒的空档。", x => x.TimestampUtc);
-        AddFlagIssue(issues, baseSamples, "GEMLINK_LONG_GAP", "WARNING", "GEMLINK_LONG_GAP", "GSM19T", "GSM-19T 相邻记录间隔超过 999 秒；GEMLink 对照包仍可保留该事实，但 MagOps 生产日变默认拒绝跨越此类长空档插值。", x => x.TimestampUtc);
+        AddPointQualityIssues(issues, uav, baseSamples);
 
         int utcDates = uav.Select(x => x.TimestampUtc.UtcDateTime.Date)
             .Concat(baseSamples.Select(x => x.TimestampUtc.UtcDateTime.Date))
@@ -3181,9 +2930,32 @@ public sealed class FieldMagDataService
         return issues;
     }
 
+    private static void AddPointQualityIssues(List<FieldDataQualityIssue> issues,
+        IReadOnlyList<UavMagCanonicalSample> uav, IReadOnlyList<Gsm19TCanonicalSample> baseSamples)
+    {
+        AddFlagIssue(issues, uav, "TIMESTAMP_CONFLICT", "WARNING", "UAV_TIMESTAMP_CONFLICT", "UAV", "UAV 存在相同 UTC 时间戳但数据内容不同的记录；完整整合数据全部保留，MagOps 原生日变按源记录逐条处理并要求人工复核。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "TIMESTAMP_CONFLICT", "WARNING", "BASE_TIMESTAMP_CONFLICT", "GSM19T", "GSM-19T 存在相同 UTC 时间戳但磁值/SQ 不同的记录；完整整合数据全部保留。若 0.1 秒兼容键重复，原生日变将保守拒绝该 UTC 日并要求人工复核。", x => x.TimestampUtc);
+
+        AddFlagIssue(issues, uav, "SENSOR_F", "WARNING", "UAV_SENSOR_F", "UAV", "UAV 记录的传感器状态为 F；完整整合数据保留，但默认不用于航迹完成度和 MagOps 原生日变数值计算。", x => x.TimestampUtc);
+        AddFlagIssue(issues, uav, "MAG_OUTLIER", "WARNING", "UAV_MAG_OUTLIER", "UAV", "UAV 磁值相对当日主体分布出现显著离群；仅标记，不自动删除。", x => x.TimestampUtc);
+        AddFlagIssue(issues, uav, "NO_GNSS", "WARNING", "UAV_NO_GNSS", "UAV", "UAV 记录未识别到有效经纬度；可参与磁值留档，但不能用于航迹进度匹配。", x => x.TimestampUtc);
+        AddFlagIssue(issues, uav, "GPS_STATUS_ZERO", "WARNING", "UAV_GPS_STATUS_ZERO", "UAV", "无人机定位状态为 0。请核实定位与轨迹，日报有效覆盖排除此类点，原始磁场仍留档。", x => x.TimestampUtc);
+        AddFlagIssue(issues, uav, "TIME_GAP", "WARNING", "UAV_TIME_GAP", "UAV", "UAV 时间轴存在大于 2 秒的记录间隔，请核对文件缺失、停机或跨段情况。", x => x.TimestampUtc);
+
+        AddFlagIssue(issues, baseSamples, "BASE_VALUE_OUT_OF_RANGE", "ERROR", "BASE_VALUE_OUT_OF_RANGE", "GSM19T", $"GSM-19T 磁值超出生产安全范围 {DiurnalBaseValidityGate.MinPhysicalFieldNt:0}–{DiurnalBaseValidityGate.MaxPhysicalFieldNt:0} nT；canonical 仍保留，但原生日变生产模式会排除这些记录。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "SQ_OUT_OF_RANGE", "ERROR", "BASE_SQ_OUT_OF_RANGE", "GSM19T", $"GSM-19T SQ 超出 0–{DiurnalBaseValidityGate.MaxSq:0} 合法范围，可能存在字段错位/源文件损坏；生产日变会排除。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "LOW_SQ", "WARNING", "BASE_LOW_SQ", "GSM19T", $"GSM-19T 存在 SQ < {DiurnalBaseValidityGate.MinSq:0} 的记录；完整数据保留，但生产日变不会使用这些 Base 点。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "BASE_DAY_OUTLIER", "ERROR", "BASE_DAY_OUTLIER", "GSM19T", $"GSM-19T 磁值相对同一 UTC 日的稳健主体分布偏离过大（阈值至少 {DiurnalBaseValidityGate.DayOutlierFloorNt:0} nT）；生产日变会排除。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "BASE_SESSION_INVALID", "ERROR", "BASE_SESSION_INVALID", "GSM19T", "GSM-19T 某采集 Session 被判定为无效（坏值占比过高、无有效记录或整体场值与当日主体明显不一致）；该 Session 仅留档，不进入生产日变。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "MAG_JUMP", "WARNING", "BASE_MAG_JUMP", "GSM19T", "GSM-19T 在 60 秒内出现超过 200 nT 的跳变，请核对基站启动、干扰或记录质量；该标记本身不单独剔除，生产门控由物理/SQ/稳健离群规则决定。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "TIME_GAP", "WARNING", "BASE_TIME_GAP", "GSM19T", "GSM-19T 时间轴存在超过 60 秒的空档。", x => x.TimestampUtc);
+        AddFlagIssue(issues, baseSamples, "GEMLINK_LONG_GAP", "WARNING", "GEMLINK_LONG_GAP", "GSM19T", "GSM-19T 相邻记录间隔超过 999 秒；GEMLink 对照包仍可保留该事实，但 MagOps 生产日变默认拒绝跨越此类长空档插值。", x => x.TimestampUtc);
+    }
+
     private static IReadOnlyList<GemLinkBridgeJob> BuildGemLinkJobs(
         IReadOnlyList<UavMagCanonicalSample> uav,
-        IReadOnlyList<Gsm19TCanonicalSample> baseSamples)
+        IReadOnlyList<Gsm19TCanonicalSample> baseSamples,
+        bool projectSlice = false)
     {
         IReadOnlyList<UavMagCanonicalSample> bridgeUav = ResolveUavTimestampConflicts(uav);
         IReadOnlyList<Gsm19TCanonicalSample> bridgeBase = ResolveBaseTimestampConflicts(baseSamples);
@@ -3203,10 +2975,11 @@ public sealed class FieldMagDataService
                 .Where(x => x.TimestampUtc.UtcDateTime.Date == date)
                 .ToList();
             var warnings = new List<string>();
+            string scope = projectSlice ? "当前作业日范围内，该 UTC 日期" : "该 UTC 日期";
             if (rover.Count == 0)
-                warnings.Add("该 UTC 日期没有可用 Rover 记录");
+                warnings.Add(scope + "没有可用 Rover 记录");
             if (baseRows.Count == 0)
-                warnings.Add("该 UTC 日期没有 Base 记录");
+                warnings.Add(scope + "没有 Base 记录");
             if (baseRows.Any(x => x.QualityFlags.Contains("GEMLINK_LONG_GAP")))
                 warnings.Add("Base 含 >999 s 长空档");
             if (baseRows.Any(x => x.QualityFlags.Contains("LOW_SQ")))
@@ -3267,7 +3040,7 @@ public sealed class FieldMagDataService
         Number(row.LaserAltitudeM, "R"),
         Number(row.MagneticFieldNt, "R"),
         Number(row.Signal, "R"),
-        row.GpsStatus,
+        row.UsesGpsStaAlias ? "" : row.GpsStatus,
         row.Satellites?.ToString(CultureInfo.InvariantCulture) ?? "",
         row.SensorStatus);
 
@@ -3328,24 +3101,6 @@ public sealed class FieldMagDataService
     private static bool IsUsableUavForDiurnal(UavMagCanonicalSample row) =>
         !row.SensorStatus.Equals("F", StringComparison.OrdinalIgnoreCase) &&
         row.MagneticFieldNt.HasValue;
-
-    private static string? FindUavHeaderLine(string text)
-    {
-        using var reader = new StringReader(text);
-        for (int i = 0; i < 120; i++)
-        {
-            string? line = reader.ReadLine();
-            if (line is null)
-                break;
-            string normalized = NormalizeToken(line);
-            if ((normalized.Contains("utcdate", StringComparison.OrdinalIgnoreCase) ||
-                 normalized.Contains("utcdata", StringComparison.OrdinalIgnoreCase)) &&
-                normalized.Contains("utctime", StringComparison.OrdinalIgnoreCase) &&
-                (normalized.Contains("lon", StringComparison.OrdinalIgnoreCase) || normalized.Contains("longitude", StringComparison.OrdinalIgnoreCase)))
-                return line;
-        }
-        return null;
-    }
 
     private static string[] SplitUavSegment(string segment, char delimiter)
     {
@@ -3412,38 +3167,6 @@ public sealed class FieldMagDataService
         return "";
     }
 
-    private static bool TryFindHeaderDate(string text, string path, out DateTime date)
-    {
-        string header = text.Length > 8192 ? text[..8192] : text;
-
-        // Prefer the survey-file date because GEM headers can also contain
-        // firmware/calibration dates that are not the acquisition date.
-        Match gsmSurveyDate = GsmSurveyFileDateRegex.Match(header);
-        if (gsmSurveyDate.Success && TryGsmSurveyDateParts(gsmSurveyDate, out date))
-            return true;
-
-        Match iso = IsoDateRegex.Match(header);
-        if (iso.Success && TryDateParts(iso, out date))
-            return true;
-        Match shortDate = ShortDateRegex.Match(header);
-        if (shortDate.Success &&
-            int.TryParse(shortDate.Groups["year"].Value, out int yy) &&
-            int.TryParse(shortDate.Groups["month"].Value, out int mm) &&
-            int.TryParse(shortDate.Groups["day"].Value, out int dd))
-        {
-            int year = yy >= 70 ? 1900 + yy : 2000 + yy;
-            if (TryCreateDate(year, mm, dd, out date))
-                return true;
-        }
-
-        Match fileDate = IsoDateRegex.Match(Path.GetFileName(path));
-        if (fileDate.Success && TryDateParts(fileDate, out date))
-            return true;
-
-        date = default;
-        return false;
-    }
-
     private static bool TryGsmSurveyDateParts(Match match, out DateTime date)
     {
         date = default;
@@ -3452,7 +3175,7 @@ public sealed class FieldMagDataService
             !TryRomanMonth(match.Groups["month"].Value, out int month))
             return false;
 
-        if (year < 100)
+        if (match.Groups["year"].Length == 2)
             year = year >= 70 ? 1900 + year : 2000 + year;
 
         return TryCreateDate(year, month, day, out date);
@@ -3490,37 +3213,6 @@ public sealed class FieldMagDataService
         return false;
     }
 
-    private static int CountMalformedBaseDataLines(string text)
-    {
-        int count = 0;
-        bool inData = false;
-        using var reader = new StringReader(text);
-        while (reader.ReadLine() is { } line)
-        {
-            if (!inData)
-            {
-                if (Regex.IsMatch(
-                    line,
-                    @"^[\t ]*/time[\t ]+n?t[\t ]+sq",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-                {
-                    inData = true;
-                }
-                continue;
-            }
-
-            if (string.IsNullOrWhiteSpace(line) || BaseRowRegex.IsMatch(line))
-                continue;
-
-            // After the /time nT sq header, a numeric-looking non-matching line
-            // is suspicious source data. Report it, but do not guess how to split,
-            // repair, or invent missing fields.
-            if (Regex.IsMatch(line, @"^[\t ]*\d", RegexOptions.CultureInvariant))
-                count++;
-        }
-        return count;
-    }
-
     private static bool TryCreateDate(int year, int month, int day, out DateTime date)
     {
         try
@@ -3538,21 +3230,9 @@ public sealed class FieldMagDataService
     private static bool TryParseUtcTimestamp(string dateText, string timeText, out DateTimeOffset stamp)
     {
         stamp = default;
-        string compactDate = dateText.Replace("-", "").Replace("/", "").Replace(".", "");
-        if (compactDate.Length != 8 || !int.TryParse(compactDate[..4], out int year) || !int.TryParse(compactDate.Substring(4, 2), out int month) || !int.TryParse(compactDate.Substring(6, 2), out int day))
-            return false;
-        if (!TimeSpan.TryParse(timeText, CultureInfo.InvariantCulture, out TimeSpan time))
-            return false;
-        try
-        {
-            stamp = new DateTimeOffset(year, month, day, time.Hours, time.Minutes, time.Seconds, TimeSpan.Zero)
-                .AddTicks(time.Ticks % TimeSpan.TicksPerSecond);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
+        if (!TryUavClock(dateText, timeText, out var clock)) return false;
+        stamp = new DateTimeOffset(clock, TimeSpan.Zero);
+        return true;
     }
 
     private static bool TryParseCompactTime(
@@ -3578,21 +3258,19 @@ public sealed class FieldMagDataService
             return false;
         }
 
-        double fractional = 0d;
-        if (pieces.Length == 2 &&
-            !double.TryParse(
-                "0." + pieces[1],
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out fractional))
-        {
+        // Parse the fractional second in integer ticks. Floating point conversion can move a
+        // perfectly representable time back one tick. RawTimeText preserves any extra digits.
+        string digits = pieces.Length == 2 ? pieces[1] : "";
+        if (pieces.Length == 2 && (digits.Length == 0 || digits.Any(c => !char.IsAsciiDigit(c))))
             return false;
-        }
+        int fractionalTicks = 0;
+        for (int i = 0; i < 7; i++)
+            fractionalTicks = fractionalTicks * 10 + (i < digits.Length ? digits[i] - '0' : 0);
 
         if (hour == 24 &&
             minute == 0 &&
             second == 0 &&
-            Math.Abs(fractional) < 1e-12)
+            digits.All(c => c == '0'))
         {
             // GEMLink-compatible 240000.0 semantics. At the canonical
             // layer this means the next UTC date at 00:00:00.
@@ -3608,28 +3286,8 @@ public sealed class FieldMagDataService
             return false;
         }
 
-        time =
-            new TimeSpan(
-                0,
-                hour,
-                minute,
-                second)
-            .Add(
-                TimeSpan.FromSeconds(
-                    fractional));
+        time = new TimeSpan(hour, minute, second).Add(TimeSpan.FromTicks(fractionalTicks));
         return true;
-    }
-
-    private static int CountPhysicalDataLines(string text)
-    {
-        int count = 0;
-        using var reader = new StringReader(text);
-        while (reader.ReadLine() is { } line)
-        {
-            if (UavTimestampRegex.IsMatch(line))
-                count++;
-        }
-        return count;
     }
 
     private static bool ContainsCoordinateHeaders(string text)
@@ -4197,7 +3855,9 @@ public sealed class FieldMagDataService
         int? ExplicitRecordCount,
         string SourceFileStableId,
         IReadOnlyList<GsmSession> GsmSessions,
-        string SourceContentSha256);
+        string SourceContentSha256,
+        IReadOnlyList<GsmAcquisitionSession>? GsmAcquisitionSessions,
+        UavAcquisitionSession? UavAcquisitionSession);
 
     private sealed record ParsedMagFile(
         string Path,
@@ -4212,7 +3872,9 @@ public sealed class FieldMagDataService
         int? ExplicitRecordCount = null,
         string SourceFileStableId = "",
         IReadOnlyList<GsmSession>? GsmSessions = null,
-        string SourceContentSha256 = "")
+        string SourceContentSha256 = "",
+        IReadOnlyList<GsmAcquisitionSession>? GsmAcquisitionSessions = null,
+        UavAcquisitionSession? UavAcquisitionSession = null)
     {
         public IReadOnlyList<GsmSession> Sessions => GsmSessions ?? [];
         public int RecordCount => ExplicitRecordCount ?? (UavRows.Count > 0 ? UavRows.Count : BaseRows.Count > 0 ? BaseRows.Count : 0);
@@ -4229,6 +3891,7 @@ public sealed class FieldMagDataService
         public int LaserAltitudeIndex { get; init; } = -1;
         public int MagIndex { get; init; } = -1;
         public int SignalIndex { get; init; } = -1;
+        public int GpsStaAliasIndex { get; init; } = -1;
         public int GpsStatusIndex { get; init; } = -1;
         public int SatellitesIndex { get; init; } = -1;
         public int SensorStatusIndex { get; init; } = -1;
@@ -4252,6 +3915,7 @@ public sealed class FieldMagDataService
                 LaserAltitudeIndex = FindHeader(headers, ["laseraltimeter", "laseraltitude", "laserheight", "激光高度"]),
                 MagIndex = FindHeader(headers, ["mag", "magnt", "magneticfield", "totalfield", "field"]),
                 SignalIndex = FindHeader(headers, ["signal", "signalstrength"]),
+                GpsStaAliasIndex = Array.FindIndex(headers, h => NormalizeToken(h) == "gpssta"),
                 GpsStatusIndex = FindHeader(headers, ["gpsstatus", "gpsfix", "fix"]),
                 SatellitesIndex = FindHeader(headers, ["satellite", "satellites", "satnum", "numsats"]),
                 SensorStatusIndex = FindHeader(headers, ["sensorstatus", "magstatus", "status"])

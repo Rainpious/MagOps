@@ -9,6 +9,7 @@ public sealed partial class MainForm
     private string _latestOasisExport = "";
     private bool _oasisInputIsManual;
     private CancellationTokenSource? _oasisLookup;
+    private ProcessingWorkspace? _processingWorkspace;
 
     private void BuildOasisMapTab()
     {
@@ -27,6 +28,7 @@ public sealed partial class MainForm
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         content.Controls.Add(UiComponents.PageHeader("Oasis 成图"), 0, 0);
         var inputStatus = UiComponents.HelpLabel("");
+        inputStatus.Name = "oasis.inputStatus";
         inputStatus.Text = "选择一份分线成果，或拖入 CSV / CSV.GZ。";
         var nextStep = Button("前往分线与处理", (_, _) =>
             NavigateFeature(FeatureIds.SegmentationProcessing), UiButtonRole.Subtle);
@@ -60,7 +62,7 @@ public sealed partial class MainForm
         }
         var row = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 3,
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 5,
             BackColor = UiTheme.Surface, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 6)
         };
         row.ColumnStyles.Add(new(SizeType.AutoSize));
@@ -88,11 +90,64 @@ public sealed partial class MainForm
             FileInteractions.For(this, "processing_oasis").Prepare(open, InputPath());
             if (open.ShowDialog(this) == DialogResult.OK) input.Text = open.FileName;
         }, UiButtonRole.Primary);
+        var projection = new ComboBox
+        {
+            Name = "oasis.projection", AccessibleName = "成图投影", DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 310, DropDownWidth = 420, Anchor = AnchorStyles.Left
+        };
+        projection.Items.AddRange(["自动识别（经纬度与 XY）", "高斯-克吕格（三度带）",
+            "EPSG:3375 · GDM2000 RSO", "EPSG:3168 · Kertau RSO",
+            MagOps.Core.Coordinates.CoordinateProjectionService.CustomRsoLabel, "WGS84 / UTM（核验带号与半球）"]);
+        projection.SelectedIndex = 0;
+        OasisProjectionMode Selection() => projection.SelectedIndex >= 0
+            ? (OasisProjectionMode)projection.SelectedIndex : throw new InvalidDataException("请先选择成图投影。");
+        var evidence = UiComponents.HelpLabel("");
+        evidence.Name = "oasis.check";
+        evidence.Visible = false;
+        projection.SelectedIndexChanged += (_, _) => evidence.Visible = false;
+        var verify = Button("核验坐标…", (_, _) => RunUi("核验成图坐标", () =>
+        {
+            evidence.Visible = false;
+            var check = InspectOasisInput(InputPath(), Selection()).ProjectionCheck!;
+            static double Rounded(double value) => Math.Abs(value) < .0005 ? 0 : value;
+            evidence.Text = (Selection() == OasisProjectionMode.Auto ? "推荐 " : "已选 ") + check.Summary +
+                $"\n原表 XY 减投影值，平均东差 {Rounded(check.MeanDeltaEastM):F3} m，北差 {Rounded(check.MeanDeltaNorthM):F3} m。" +
+                (check.RequiresConfirmation ? "\n" + check.Note : "") +
+                (check.Alternative == null ? "" : "\n" + check.Comparison);
+            evidence.Visible = true;
+        }), UiButtonRole.Subtle);
+        verify.Enabled = false;
+        var remember = Button("存为本工区默认", (_, _) => RunUi("工区成图投影", () =>
+        {
+            var scope = _projectWorkareaContext.Current;
+            if (!scope.HasWorkarea || !scope.HasProject) return;
+            _workspace.SaveOasisProjection(scope.ProjectRoot, scope.WorkareaRelativePath, Selection());
+            SetStatus($"已保存 {scope.WorkareaId} 的成图投影设置：{projection.Text}");
+        }), UiButtonRole.Subtle);
+        remember.Enabled = false;
+        _toolTip.SetToolTip(remember, "仅影响当前工区的 Oasis 成图。保存自动识别可取消固定投影，不修改航线中央经线。");
+        (string, string)? currentScope = null;
+        void RefreshProjection()
+        {
+            var scope = _projectWorkareaContext.Current;
+            var key = (scope.ProjectRoot, scope.WorkareaRelativePath);
+            if (currentScope == key) return;
+            bool canSave = scope.HasWorkarea && scope.HasProject;
+            remember.Enabled = canSave;
+            projection.SelectedIndex = -1;
+            RunUi("读取成图投影", () =>
+            {
+                projection.SelectedIndex = canSave
+                    ? (int)_workspace.ReadOasisProjection(scope.ProjectRoot, scope.WorkareaRelativePath) : 0;
+                currentScope = key;
+            });
+        }
         var draw = Button("生成图件与 KMZ…", (_, _) => RunUi("Oasis 航磁成图", () =>
         {
-            if (DrawOasisMaps(InputPath()) is not { } result) return;
+            if (DrawOasisMaps(InputPath(), Selection()) is not { } result) return;
             ShowMapsResult(result, current: true);
         }), UiButtonRole.Primary);
+        draw.Name = "oasis.draw";
         draw.Enabled = false;
         int inputRevision = 0;
         input.TextChanged += async (_, _) =>
@@ -104,7 +159,7 @@ public sealed partial class MainForm
             }
             string path = InputPath();
             int revision = ++inputRevision;
-            draw.Enabled = false;
+            draw.Enabled = verify.Enabled = evidence.Visible = false;
             UiComponents.SetButtonRole(browse, UiButtonRole.Primary);
             _toolTip.SetToolTip(input, path);
             var area = _projectWorkareaContext.Current;
@@ -131,7 +186,7 @@ public sealed partial class MainForm
                 await UpdateInputUi(() =>
                 {
                     if (revision != inputRevision) return;
-                    draw.Enabled = header.Ready;
+                    draw.Enabled = verify.Enabled = header.Ready;
                     nextStep.Visible = area.HasWorkarea && !header.Ready && !header.HasLine;
                     UiComponents.SetButtonRole(browse, header.Ready ? UiButtonRole.Neutral : UiButtonRole.Primary);
                     inputStatus.Text = header.Ready ? $"{origin} · {fileName} · {header.Message}" : $"{fileName} · {header.Message}";
@@ -142,7 +197,7 @@ public sealed partial class MainForm
             {
                 await UpdateInputUi(() =>
                 {
-                    if (revision == inputRevision) inputStatus.Text = $"无法读取 {fileName} 的 CSV 表头。{ex.Message}";
+                    if (revision == inputRevision) inputStatus.Text = $"{fileName} · {ex.Message}";
                 });
             }
         };
@@ -152,14 +207,22 @@ public sealed partial class MainForm
         row.Controls.Add(input, 1, 0);
         row.Controls.Add(browse, 2, 0);
         row.Controls.Add(draw, 3, 0);
-        row.Controls.Add(inputStatus, 0, 1);
+        row.RowCount = 5;
+        row.Controls.Add(new Label { Text = "成图投影", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        var controls = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty };
+        controls.Controls.AddRange([projection, verify, remember]);
+        row.Controls.Add(controls, 1, 1);
+        row.SetColumnSpan(controls, 3);
+        row.Controls.Add(inputStatus, 0, 2);
         row.SetColumnSpan(inputStatus, 4);
-        row.Controls.Add(nextStep, 0, 2);
+        row.Controls.Add(evidence, 0, 3);
+        row.SetColumnSpan(evidence, 4);
+        row.Controls.Add(nextStep, 0, 4);
         row.SetColumnSpan(nextStep, 4);
         row.ClientSizeChanged += (_, _) =>
         {
             var maximum = new Size(Math.Max(1, row.ClientSize.Width - row.Padding.Horizontal - inputStatus.Margin.Horizontal), 0);
-            if (inputStatus.MaximumSize != maximum) inputStatus.MaximumSize = maximum;
+            if (inputStatus.MaximumSize != maximum) inputStatus.MaximumSize = evidence.MaximumSize = maximum;
         };
         content.Controls.Add(row, 0, 1);
         content.Controls.Add(results, 0, 2);
@@ -168,6 +231,7 @@ public sealed partial class MainForm
         {
             _oasisLookup?.Cancel();
             if (_nativeOasisWorkspace is not null) return;
+            RefreshProjection();
             var area = _projectWorkareaContext.Current;
             if (!area.HasProject || !area.HasWorkarea) return;
             if (mapsDirectory.Length == 0)
@@ -218,10 +282,79 @@ public sealed partial class MainForm
             _oasisLookup?.Cancel();
             _oasisLookup = null;
         };
+        var processingPage = new TabPage { Padding = Padding.Empty };
+        void ActivateProcessing() => QueueFeatureActivation(FeatureIds.ProcessingWorkspace,
+            () => RunUi("数据处理与成图", ShowProcessing, message =>
+            {
+                if (processingPage.Controls.Count > 0) return;
+                var retry = Button("重新打开数据处理与成图", (_, _) => ActivateProcessing());
+                retry.Dock = DockStyle.Top;
+                _toolTip.SetToolTip(retry, message);
+                processingPage.Controls.Add(retry);
+            }));
+        void ShowProcessing()
+        {
+            // Restoring a remembered area can itself enqueue a new activation.
+            long revision = _projectWorkareaContext.Current.Revision;
+            EnsureRememberedWorkareaContextLoaded();
+            if (revision != _projectWorkareaContext.Current.Revision) return;
+            _oasisLookup?.Cancel();
+            RefreshProjection();
+            var scope = _projectWorkareaContext.Current;
+            if (_statusLabel.Text.StartsWith("资料台账：", StringComparison.Ordinal))
+                SetStatus("数据处理与成图 · F5 执行至选中步骤，Ctrl+S 保存方案");
+            string recent = _latestOasisExport;
+            string chosen = _oasisInputIsManual ? InputPath() : "";
+            Func<CancellationToken, string>? lookup = scope.HasProject && scope.HasWorkarea
+                ? token => FindOasisProcessingFile(scope, recent, token) : null;
+            if (_processingWorkspace is { IsDisposed: false } active)
+            {
+                _ = active.UseInput(chosen, chosen.Length > 0, Selection(), lookup, recent);
+                return;
+            }
+            string ResolveOutput() => ResolveToolOutputDirectory("processing_oasis", "数据处理与成图");
+            var preferences = new GlobalWorkspaceService().Load();
+            bool choose = _saveElsewhere || (preferences.Root.Length > 0
+                ? !preferences.AutomaticOutput : !TryGetManagedOutputContext(out _, out _, out _));
+            string output = choose ? "" : ResolveOutput();
+            if (revision != _projectWorkareaContext.Current.Revision) return;
+            string area = scope.HasWorkarea ? Path.GetFileName(scope.WorkareaRelativePath) : "";
+            var workspace = new ProcessingWorkspace(output, area, chosen, Selection(), chosen.Length > 0,
+                onOpened: (path, manual) =>
+                {
+                    if (revision != _projectWorkareaContext.Current.Revision) return;
+                    if (IsFeatureActive(FeatureIds.OasisProcessing) && _oasisInputIsManual &&
+                        !InputPath().Equals(path, StringComparison.OrdinalIgnoreCase)) return;
+                    _oasisInputIsManual = manual;
+                    if (manual) input.Text = path;
+                    else Fill(path);
+                    FileInteractions.For(this, "processing_oasis").InputSucceeded(path);
+                },
+                onAdopted: result =>
+                {
+                    if (revision != _projectWorkareaContext.Current.Revision)
+                        throw new InvalidOperationException("工区已切换，请返回原工区复核后再采用图件。");
+                    RegisterOasisMapResult(result);
+                    FileInteractions.For(this, "processing_oasis", "output").OutputSucceeded(result, directory: true);
+                    ShowMapsResult(result, current: true);
+                },
+                findInitialInput: lookup, chooseOutput: ResolveOutput);
+            if (processingPage.Controls.Count > 0) processingPage.Controls[0].Dispose();
+            _processingWorkspace = workspace;
+            processingPage.Controls.Add(workspace);
+        }
+        RegisterFeaturePage(FeatureIds.ProcessingWorkspace, processingPage, activated: ActivateProcessing,
+            contextChanged: _ =>
+            {
+                _processingWorkspace?.Dispose();
+                _processingWorkspace = null;
+                ActivateProcessing();
+            });
         RegisterFeaturePage(FeatureIds.OasisProcessing, page, activated: RefreshInput,
             deactivated: () => _oasisLookup?.Cancel(), contextChanged: _ =>
             {
                 _oasisLookup?.Cancel();
+                currentScope = null;
                 _latestOasisExport = "";
                 _oasisInputIsManual = false;
                 mapsDirectory = "";
@@ -246,15 +379,44 @@ public sealed partial class MainForm
     private static bool HasOasisMaps(string directory) =>
         File.Exists(Path.Combine(directory, "result.json")) && Directory.Exists(Path.Combine(directory, "maps"));
 
-    private string? DrawOasisMaps(string inputPath)
+    private OasisPreparation InspectOasisInput(string inputPath, OasisProjectionMode mode) =>
+        BusyOperationDialog.RunCancellable(this, "检查航磁测点", "读取测线、通道与坐标配准信息…",
+            (_, token) => OasisPreparation.InspectFile(inputPath, mode, token));
+
+    private string? DrawOasisMaps(string inputPath, OasisProjectionMode projectionMode)
     {
-        var prep = BusyOperationDialog.RunCancellable(this, "检查航磁测点",
-            "读取测线、通道与坐标配准信息…", (_, token) => OasisPreparation.Inspect(inputPath, token));
-        var (isLevelled, azimuth, spacing, firstCell) = prep;
+        var prep = InspectOasisInput(inputPath, projectionMode);
         FileInteractions.For(this, "processing_oasis").InputSucceeded(inputPath);
+        var context = _projectWorkareaContext.Current;
+        string area = !_oasisInputIsManual && context.HasWorkarea
+            ? Path.GetFileName(context.WorkareaRelativePath) : Path.GetFileNameWithoutExtension(inputPath);
+        var defaults = DefaultOasisOptions(prep, projectionMode, area);
+        if (EditOasisOptions(this, prep, defaults, workspace: false) is not { } options) return null;
+        var parent = ResolveToolOutputDirectory("processing_oasis", "Oasis 航磁成图");
+        string result = BusyOperationDialog.RunCancellable(this, "Oasis 航磁成图", "正在准备成图作业…",
+            (progress, token) => OasisMapJob.Run(inputPath, parent, options, OasisMapImage.Export, progress, token));
+        RegisterOasisMapResult(result);
+        FileInteractions.For(this, "processing_oasis", "output").OutputSucceeded(result, directory: true);
+        return result;
+    }
+
+    internal static OasisMapOptions DefaultOasisOptions(OasisPreparation prep, OasisProjectionMode mode, string area) =>
+        new(FindOasisEngine(), prep.Spacing, Math.Round(prep.Azimuth, 2) % 180, prep.FirstCell, 1,
+            (int)Math.Max(Math.Max(prep.FirstCell, 3), Math.Ceiling(prep.Spacing / 2)), prep.Spacing, [20], "PNG")
+        {
+            ProjectionMode = mode, ExpectedProjection = prep.ProjectionCheck, AreaTitle = area
+        };
+
+    internal static OasisMapOptions? EditOasisOptions(IWin32Window owner, OasisPreparation prep,
+        OasisMapOptions settings, bool workspace)
+    {
+        var check = settings.ExpectedProjection ?? prep.ProjectionCheck!;
+        var projectionMode = settings.ProjectionMode;
+        static string Value(double number) => number.ToString("G", CultureInfo.InvariantCulture);
+        static string Range(OasisColourRange? range) => range is null ? "" : $"{Value(range.Low)}, {Value(range.High)}";
         using var dialog = new Form
         {
-            Text = "Oasis 航磁成图",
+            Text = workspace ? "成图设置 · 数据处理与成图" : "Oasis 航磁成图",
             StartPosition = FormStartPosition.CenterParent,
             AutoScaleMode = AutoScaleMode.Dpi,
             Size = new Size(760, 630),
@@ -283,11 +445,38 @@ public sealed partial class MainForm
             Row(label, control);
             return control;
         }
-        Row("输入通道", new Label { AutoSize = true, Text = isLevelled ? "dT · 从成品网格化开始" : "dTgz · 先调用 Oasis 微调平" });
-        var reduction = new Label { AutoSize = true, Text = prep.ReductionSummary(OasisMapOptions.DefaultReductionInclinationThreshold) };
+        var crs = UiComponents.HelpLabel(check.Label + $"\n{check.PointCount:N0} 点，最大残差 {check.MaxErrorM:0.000###} m");
+        Row(projectionMode == OasisProjectionMode.Auto ? "识别投影" : "成图投影", crs);
+        CheckBox? acknowledge = null, channelCheck = null;
+        if (check.RequiresConfirmation)
+        {
+            if (check.Alternative != null) Row("其他候选", UiComponents.HelpLabel(check.Comparison));
+            Row("", UiComponents.HelpLabel(check.Note));
+            acknowledge = new CheckBox { Name = "oasis.confirmProjection", AutoSize = true, Text = check.Epsg is int code ? $"确认使用 EPSG:{code}，沿用原表 XY" : "确认使用上述投影，沿用原表 XY" };
+            Row("", acknowledge);
+        }
+        layout.ClientSizeChanged += (_, _) =>
+        {
+            int width = Math.Max(160, layout.ClientSize.Width - layout.GetColumnWidths().FirstOrDefault() - 16);
+            foreach (var text in layout.Controls.Cast<Control>().Where(l => (l is Label || l == acknowledge || l == channelCheck) && layout.GetColumn(l) == 1))
+                if (text.MaximumSize.Width != width) text.MaximumSize = new Size(width, 0);
+        };
+        string route = prep.IsLevelled ? "已调平异常，直接网格化" :
+            prep.FromRigai ? "站差，求 IGRF 与 T0 后微调平" : "调平前异常，先微调平";
+        Row("输入通道", new Label { Name = "oasis.inputField", AutoSize = true, Text = workspace ?
+            "通道与处理顺序以当前方案的步骤为准。" : $"{prep.InputField} · {route}" });
+        if (!workspace && prep.ConfirmLegacyField)
+        {
+            channelCheck = new CheckBox { Name = "oasis.confirmField", AutoSize = true,
+                Text = "已核实上述含义，排除网格回采值" };
+            Row("旧表通道核对",channelCheck);
+        }
+        if (workspace) Row("方案参数", UiComponents.HelpLabel(
+            "此处为成图默认值。仅将本次修改的公共参数同步至现有步骤。更换上延高度将另建模板方案。"));
+        var reduction = new Label { AutoSize = true, Text = prep.ReductionSummary(settings.ReductionInclinationThreshold) };
         Row("自动化极／化赤", reduction);
         int firstEngineRow = layout.RowCount;
-        var executable = Field("Oasis 程序（omscore.exe）", FindOasisEngine());
+        var executable = Field("Oasis 程序（omscore.exe）", settings.Executable);
         var locate = new Button { Text = "选择 Oasis 安装程序…", AutoSize = true };
         locate.Click += (_, _) =>
         {
@@ -296,51 +485,52 @@ public sealed partial class MainForm
         };
         Row("", locate);
         int firstAdvancedRow = layout.RowCount;
-        var distance = Field("实测线距（m）", spacing.ToString(CultureInfo.InvariantCulture));
-        var bearing = Field("测线方位（°，自格网北顺时针）", (Math.Round(azimuth, 2) % 180).ToString("F2", CultureInfo.InvariantCulture));
-        var strip = Field("连续空隙判定长度（m）", spacing.ToString(CultureInfo.InvariantCulture));
-        var first = Field("候选格距起点（m）", firstCell.ToString());
-        var step = Field("候选格距步长（m）", "1");
-        var last = Field("候选格距上限（m）", Math.Max(Math.Max(firstCell, 3), Math.Ceiling(spacing / 2)).ToString(CultureInfo.InvariantCulture));
-        var hanning = Field("汉宁滤波遍数", "5");
-        var threshold = Field("化极／化赤倾角阈值（°）", OasisMapOptions.DefaultReductionInclinationThreshold.ToString(CultureInfo.InvariantCulture));
+        var distance = Field("实测线距（m）", Value(settings.Spacing));
+        var bearing = Field("测线方位（°，自格网北顺时针）", settings.Azimuth.ToString("F2", CultureInfo.InvariantCulture));
+        var strip = Field("连续空隙判定长度（m）", Value(settings.StripLength));
+        var first = Field("候选格距起点（m）", settings.FirstCell.ToString());
+        var step = Field("候选格距步长（m）", settings.CellStep.ToString());
+        var last = Field("候选格距上限（m）", settings.LastCell.ToString());
+        var hanning = Field("汉宁滤波遍数", settings.HanningPasses.ToString(CultureInfo.InvariantCulture));
+        var threshold = Field("化极／化赤倾角阈值（°）", Value(settings.ReductionInclinationThreshold));
         bool TryReductionThreshold(out double value) =>
             double.TryParse(threshold.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
             && OasisMapOptions.IsValidReductionThreshold(value);
         threshold.TextChanged += (_, _) => reduction.Text = TryReductionThreshold(out double value)
             ? prep.ReductionSummary(value) : "倾角阈值应为 0–90°。";
-        var amplitude = Field("化极振幅校正倾角（°）", "20");
+        var amplitude = Field("化极振幅校正倾角（°）", Value(settings.RtpAmplitudeInclination));
         var advancedFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= firstAdvancedRow).ToArray();
         var engineFields = layout.Controls.Cast<Control>()
             .Where(c => layout.GetRow(c) >= firstEngineRow && layout.GetRow(c) < firstAdvancedRow).ToArray();
         var presets = new CheckedListBox { CheckOnClick = true, Height = 64, Width = 300, IntegralHeight = false };
-        foreach (int h in new[] { 0, 20, 50, 100 }) presets.Items.Add(h, h == 20);
+        int[] presetValues = [0, 20, 50, 100];
+        foreach (int h in presetValues) presets.Items.Add(h, settings.Heights.Contains((double)h));
         Row("上延距离（m，可多选）", presets);
-        var heights = Field("其他上延距离（m）", "");
+        var heights = Field("其他上延距离（m）", string.Join(", ",
+            settings.Heights.Where(h => !presetValues.Any(p => p == h)).Select(Value)));
         heights.PlaceholderText = "可自定多个，例如 30, 75";
-        var context = _projectWorkareaContext.Current;
-        string area = !_oasisInputIsManual && context.HasWorkarea
-            ? Path.GetFileName(context.WorkareaRelativePath) : Path.GetFileNameWithoutExtension(inputPath);
-        var title = Field("图件名称", area);
+        var title = Field("图件名称", settings.AreaTitle);
         var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         mode.Items.AddRange(["Oasis 原生（默认）", "统一色标", "自定义色标"]);
-        mode.SelectedIndex = 0;
+        mode.SelectedIndex = settings.Scale.Mode switch { OasisScaleMode.Native => 0, OasisScaleMode.Custom => 2, _ => 1 };
         Row("成图模式", mode);
         var hint = new Label { AutoSize = true };
         Row("", hint);
         int commonRow = layout.RowCount;
         var scale = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         scale.Items.AddRange(["自动", "全量程", "手动锁定"]);
-        scale.SelectedIndex = 0;
+        scale.SelectedIndex = settings.Scale.Mode switch { OasisScaleMode.Full => 1, OasisScaleMode.Locked => 2, _ => 0 };
         Row("统一范围", scale);
         var commonFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) == commonRow).ToArray();
         int lockRow = layout.RowCount;
-        var fieldLimit = Field("磁场上限（± nT）", "");
-        var firstLimit = Field("一阶垂导上限（± nT/m）", "");
-        var secondLimit = Field("二阶垂导上限（± nT/m²）", "");
+        string Limit(double limit) => settings.Scale.Mode == OasisScaleMode.Locked ? Value(limit) : "";
+        var fieldLimit = Field("磁场上限（± nT）", Limit(settings.Scale.Field));
+        var firstLimit = Field("一阶垂导上限（± nT/m）", Limit(settings.Scale.FirstDerivative));
+        var secondLimit = Field("二阶垂导上限（± nT/m²）", Limit(settings.Scale.SecondDerivative));
         var lockFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= lockRow).ToArray();
         int customRow = layout.RowCount;
-        var table = Field("Oasis 色卡（.tbl）", "");
+        var colours = settings.Scale.Custom;
+        var table = Field("Oasis 色卡（.tbl）", colours?.Table ?? "");
         var browse = UiComponents.Button("选择色卡…", (_, _) =>
         {
             using var file = new OpenFileDialog { Filter = "Oasis 色卡|*.tbl" };
@@ -348,11 +538,11 @@ public sealed partial class MainForm
             if (file.ShowDialog(dialog) == DialogResult.OK) table.Text = file.FileName;
         }, UiButtonRole.Subtle);
         Row("", browse);
-        var fieldRange = Field("磁场下限、上限（nT）", "");
-        var firstRange = Field("一阶下限、上限（nT/m）", "");
-        var secondRange = Field("二阶下限、上限（nT/m²）", "");
+        var fieldRange = Field("磁场下限、上限（nT）", Range(colours?.Field));
+        var firstRange = Field("一阶下限、上限（nT/m）", Range(colours?.First));
+        var secondRange = Field("二阶下限、上限（nT/m²）", Range(colours?.Second));
         foreach (var box in new[] { fieldRange, firstRange, secondRange }) box.PlaceholderText = "下限, 上限";
-        var gamma = Field("异常增强 γ（0.2–5）", "1");
+        var gamma = Field("异常增强 γ（0.2–5）", Value(colours?.Gamma ?? 1));
         var customFields = layout.Controls.Cast<Control>().Where(c => layout.GetRow(c) >= customRow).ToArray();
         void UpdateScale()
         {
@@ -377,7 +567,7 @@ public sealed partial class MainForm
             if (pair.Length != 2) throw new InvalidDataException("请按“下限, 上限”填写各量纲范围。");
             return new(Number(pair[0]), Number(pair[1]));
         }
-        var format = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; format.Items.AddRange(["PNG", "JPG"]); format.SelectedIndex = 0;
+        var format = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; format.Items.AddRange(["PNG", "JPG"]); format.SelectedIndex = settings.Format == "JPG" ? 1 : 0;
         Row("图片格式", format);
         ComboBox Multiplier(string name, int value)
         {
@@ -386,14 +576,20 @@ public sealed partial class MainForm
             box.SelectedItem = $"{value}×";
             return box;
         }
-        var defaults = new OasisDisplayResolution();
+        var defaults = settings.Resolution;
         var pictureScale = Multiplier("图片显示倍率", defaults.ImageMultiplier);
         var overlayScale = Multiplier("KMZ 显示倍率", defaults.KmzMultiplier);
         var resolution = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
         resolution.Controls.AddRange([new Label { Text = "图片", AutoSize = true, Anchor = AnchorStyles.Left },
             pictureScale, new Label { Text = "KMZ", AutoSize = true, Anchor = AnchorStyles.Left }, overlayScale]);
+        var contours = new CheckBox
+        {
+            Name = "oasis.contours", Text = "添加等值线", AccessibleName = "添加等值线",
+            AutoSize = true, Anchor = AnchorStyles.Left, Checked = settings.ShowContours
+        };
+        resolution.Controls.Add(contours);
         Row("显示倍率", resolution);
-        Row("", new Label { AutoSize = true, Text = "图片含单图和合并图。显示倍率不改变计算格距。" });
+        Row("", new Label { AutoSize = true, Text = "等值距按网格自动选取，适用于图片和 KMZ。" });
         var advanced = new CheckBox { Text = "高级设置", AutoSize = true };
         Row("", advanced);
         void RefreshAdvanced()
@@ -403,8 +599,12 @@ public sealed partial class MainForm
         }
         advanced.CheckedChanged += (_, _) => RefreshAdvanced();
         RefreshAdvanced();
-        var run = UiComponents.Button("生成成果", (_, _) => { }, UiButtonRole.Primary);
+        var run = UiComponents.Button(workspace ? "应用设置" : "生成成果", (_, _) => { }, UiButtonRole.Primary);
         run.DialogResult = DialogResult.OK;
+        void CheckInputs() => run.Enabled = acknowledge?.Checked != false && channelCheck?.Checked != false;
+        if (acknowledge != null) acknowledge.CheckedChanged += (_, _) => CheckInputs();
+        if (channelCheck != null) channelCheck.CheckedChanged += (_, _) => CheckInputs();
+        CheckInputs();
         var cancel = UiComponents.Button("取消", (_, _) => { }, UiButtonRole.Subtle);
         cancel.DialogResult = DialogResult.Cancel;
         var actions = new FlowLayoutPanel { Margin = new Padding(0, 8, 0, 0) };
@@ -448,7 +648,7 @@ public sealed partial class MainForm
                 break;
             }
         };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
         static double Number(string s) => double.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
         var options = new OasisMapOptions(executable.Text.Trim(), Number(distance.Text), Number(bearing.Text),
             int.Parse(first.Text), int.Parse(step.Text), int.Parse(last.Text), Number(strip.Text),
@@ -456,7 +656,11 @@ public sealed partial class MainForm
                 heights.Text.Split([',', '，', ';', '；', ' '], StringSplitOptions.RemoveEmptyEntries).Select(Number)).Distinct().ToArray(), format.Text,
             int.Parse(hanning.Text), Number(amplitude.Text))
         {
+            ProjectionMode = projectionMode,
+            ExpectedProjection = check,
+            ExpectedInputSha256 = workspace ? null : prep.InputSha256,
             AreaTitle = title.Text,
+            ShowContours = contours.Checked,
             Resolution = new(OasisDisplayResolution.Choices[pictureScale.SelectedIndex],
                 OasisDisplayResolution.Choices[overlayScale.SelectedIndex]),
             ReductionInclinationThreshold = Number(threshold.Text),
@@ -466,19 +670,12 @@ public sealed partial class MainForm
                 ? new(OasisScaleMode.Locked, Number(fieldLimit.Text), Number(firstLimit.Text), Number(secondLimit.Text))
                 : new(scale.SelectedIndex == 1 ? OasisScaleMode.Full : OasisScaleMode.Auto)
         };
-        var parent = ResolveToolOutputDirectory("processing_oasis", "Oasis 航磁成图");
-        string result = BusyOperationDialog.RunCancellable(this, "Oasis 航磁成图", "正在准备成图作业…",
-            (progress, token) => OasisMapJob.Run(inputPath, parent, options, OasisMapImage.Export, progress, token));
-        RegisterOasisMapResult(result);
-        FileInteractions.For(this, "processing_oasis", "output").OutputSucceeded(result, directory: true);
-        return result;
+        return options;
     }
 
     private string RegisterOasisMapResult(string result)
     {
-        var maps = Directory.GetFiles(Path.Combine(result, "maps")).Order()
-            .Concat(Directory.EnumerateFiles(result, "*.zon", SearchOption.AllDirectories))
-            .Append(Path.Combine(result, "result.json")).ToList();
+        var maps = ProcessingSession.MapFilesForRegistration(result);
         RegisterGeneratedBusinessFiles(maps, "oasis_magnetic_maps");
         using var report = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(result, "result.json")));
         var palette = report.RootElement.GetProperty("palette");

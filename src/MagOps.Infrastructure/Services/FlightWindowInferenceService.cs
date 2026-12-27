@@ -20,7 +20,7 @@ public sealed record FlightWindowInferenceResult(
 /// </summary>
 public sealed class FlightWindowInferenceService
 {
-    public const string AlgorithmVersion = "flight-window-inference-3-second-motion";
+    public const string AlgorithmVersion = "flight-window-inference-4-positive-duration";
 
     public FlightWindowInferenceResult Infer(IReadOnlyList<UavMagCanonicalSample> samples)
     {
@@ -82,6 +82,11 @@ public sealed class FlightWindowInferenceService
         {
             DateTimeOffset start = group[0].TimestampUtc;
             DateTimeOffset end = group[^1].TimestampUtc;
+            if (end <= start)
+            {
+                warnings.Add($"{Path.GetFileName(group[0].SourceFile)} {start:O} 共 {group.Count} 点无持续时间，保留原始记录，不创建飞行窗口。");
+                continue;
+            }
             bool hasAltitude = group.Any(x => x.AltitudeM.HasValue);
             bool hasFileBoundary = group.Select(x => x.SourceFile).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
             string evidence = string.Join("; ", new[]

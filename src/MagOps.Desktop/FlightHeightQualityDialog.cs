@@ -153,7 +153,7 @@ internal sealed class FlightHeightQualityDialog : Form
                 _table = loaded.table;
                 _sourceHash = loaded.hash;
                 _csv.Text = Path.GetFullPath(csv);
-                var proposed = QualityFlightHeightImport.SuggestColumns(loaded.table.Headers, null);
+                var proposed = QualityFlightHeightImport.SuggestColumns(loaded.table, null);
                 _crs.SelectedIndex = proposed.X is not null && proposed.Y is not null ? 1 : 0;
                 var mappings = new[] { proposed.Line, proposed.X, proposed.Y, proposed.Altitude };
                 for (int i = 0; i < _columns.Length; i++)

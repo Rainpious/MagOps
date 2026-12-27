@@ -1,4 +1,4 @@
-﻿using MagOps.Core.Domain;
+using MagOps.Core.Domain;
 using MagOps.Infrastructure.Services;
 using MagOps.Infrastructure.Storage;
 
@@ -579,8 +579,8 @@ public sealed partial class MainForm
             $"修改时间：{FormatArtifactTime(row.ModifiedAt)}\r\n" +
             $"资料 ID：{row.ArtifactId}\r\n" +
             $"哈希状态：{UiText.Display(row.HashStatus)}\r\n" +
-            $"SHA-256：{row.Sha256 ?? "—"}\r\n" +
-            $"大小：{row.SizeBytes:N0} B\r\n" +
+            $"{(row.SourceKind == "external_package" ? "登记 SHA-256" : "SHA-256")}：{row.Sha256 ?? "—"}\r\n" +
+            $"{(row.SourceKind == "external_package" ? "登记大小" : "大小")}：{row.SizeBytes:N0} B\r\n" +
             $"来源类型：{row.SourceKind}\r\n" +
             $"来源引用：{(string.IsNullOrWhiteSpace(row.SourceRef) ? "—" : row.SourceRef)}\r\n" +
             $"派生自：{derived}\r\n" +
@@ -706,6 +706,11 @@ public sealed partial class MainForm
 
     private void EditArtifactProperty(ArtifactRecord row, string property)
     {
+        if (row.SourceKind == "external_package" && property is not (nameof(ArtifactRecord.VersionLabel) or nameof(ArtifactRecord.Notes)))
+        {
+            OpenExternalPackageReviews(row.VersionFamily);
+            return;
+        }
         PromptField field = property switch
         {
             nameof(ArtifactRecord.Role) => new PromptField(
@@ -775,6 +780,11 @@ public sealed partial class MainForm
 
     private void ToggleArtifactSelected(ArtifactRecord row)
     {
+        if (row.SourceKind == "external_package")
+        {
+            SetStatus("外部包成员不单独选用。请在“外业管理 → 外部成果登记 → 复核与汇总”核对整包。");
+            return;
+        }
         bool next = row.Selected != true;
         ArtifactRecord updated = _artifacts.Update(
             Root,
@@ -865,6 +875,11 @@ public sealed partial class MainForm
     private void EditArtifact(ArtifactRecord row)
     {
         EnsureInitialized();
+        if (row.SourceKind == "external_package")
+        {
+            OpenExternalPackageReviews(row.VersionFamily);
+            return;
+        }
         var values = PromptDialog.Show(
             this,
             $"编辑资料 - {row.Name}",
@@ -919,6 +934,11 @@ public sealed partial class MainForm
     private void AssignArtifactWorkarea(ArtifactRecord row)
     {
         EnsureInitialized();
+        if (row.SourceKind == "external_package")
+        {
+            SetStatus("外部包沿用登记的工区。如需更正归属，请核对声明后另行登记。");
+            return;
+        }
         List<WorkareaRecord> workareas = _workspace.GetWorkareas(Root);
 
         var labels = new List<string> { "项目级" };

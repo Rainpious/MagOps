@@ -92,7 +92,7 @@ public sealed record DjiDailyFlightSummary(
         DateTimeOffset.TryParse(
             value,
             CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out DateTimeOffset parsed)
             ? parsed.ToUniversalTime()
             : null;
@@ -639,29 +639,36 @@ public sealed class DjiPilotFlightRecordService
                 .ToList();
     }
 
+    private IEnumerable<(DateTime Date, DjiFlightSessionRecord Session)> DatedSessions(
+        string root, string workareaPath, TimeZoneInfo timeZone)
+    {
+        string workarea = NormalizeWorkarea(workareaPath);
+        foreach (var session in ListSessions(root))
+        {
+            if (workarea.Equals(session.WorkareaPath, StringComparison.OrdinalIgnoreCase) &&
+                DateTimeOffset.TryParse(session.InternalStartUtc, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset stamp))
+                yield return (ProjectTime.Date(stamp, timeZone), session);
+        }
+    }
+
+    public IReadOnlyDictionary<DateTime,int> WorkDateCounts(string root, string workareaPath, TimeZoneInfo timeZone) =>
+        DatedSessions(root, workareaPath, timeZone).GroupBy(s => s.Date).ToDictionary(g => g.Key, g => g.Count());
+
     public DjiDailyFlightSummary BuildDailySummary(
         string root,
         string workareaPath,
         DateTime beijingDate,
-        FieldMagFolderAnalysis? dailyMagAnalysis)
+        FieldMagFolderAnalysis? dailyMagAnalysis,
+        TimeZoneInfo? projectTimeZone = null)
     {
-        TimeZoneInfo timeZone = TimeZoneInfo.FindSystemTimeZoneById(dailyMagAnalysis?.ProjectTimeZoneId ?? "Asia/Shanghai");
-        string workarea =
-            NormalizeWorkarea(workareaPath);
-        string dateText =
-            beijingDate.Date.ToString(
-                "yyyy-MM-dd",
-                CultureInfo.InvariantCulture);
-
+        if (projectTimeZone is null && dailyMagAnalysis is null && File.Exists(ProjectPaths.ExistingProject(root)))
+            projectTimeZone = ProjectTime.FromBasis(new WorkspaceService(_store).GetWorkspaceReadOnly(root).TimeZoneId);
+        TimeZoneInfo timeZone = ProjectTime.ForAnalysis(dailyMagAnalysis, projectTimeZone);
         List<DjiFlightSessionRecord> sessions =
-            ListSessions(root)
-                .Where(x =>
-                    x.WorkareaPath.Equals(
-                        workarea,
-                        StringComparison.OrdinalIgnoreCase) &&
-                    (DateTimeOffset.TryParse(x.InternalStartUtc, CultureInfo.InvariantCulture,
-                        DateTimeStyles.RoundtripKind, out DateTimeOffset stamp) &&
-                        ProjectTime.Date(stamp, timeZone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) == dateText))
+            DatedSessions(root, workareaPath, timeZone)
+                .Where(item => item.Date == beijingDate.Date)
+                .Select(item => item.Session)
                 .OrderBy(x =>
                     x.InternalStartUtc,
                     StringComparer.Ordinal)
@@ -767,7 +774,7 @@ public sealed class DjiPilotFlightRecordService
         if (DateTimeOffset.TryParse(
                 value,
                 CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
                 out result))
         {
             result =

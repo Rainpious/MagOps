@@ -9,7 +9,7 @@ namespace MagOps.Infrastructure.Services;
 /// <summary>Reads immutable acquisition blocks, without canonical UTC conversion, QC deletion or value deduplication.</summary>
 public sealed class GsmGroundInputReader
 {
-    public const string ParserVersion = "gsm-ground-reader-2";
+    public const string ParserVersion = "gsm-ground-reader-3";
     private static readonly Regex Model = new(@"\bGSM-19(TG|T)\b[\t ]+(?<serial>\d+)", RegexOptions.IgnoreCase);
     private static readonly Regex Header = new(@"^/ID\b.*?\bfile\s+(?<file>\d+)\s*survey\.(?<type>[bg])(?:\s+(?<day>\d{1,2})\s+(?<month>[IVX]+)\s+(?<year>\d{4}|\d{2}))?(?:\s|$)", RegexOptions.IgnoreCase);
     private static readonly string[] Months = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
@@ -67,6 +67,53 @@ public sealed class GsmGroundInputReader
         return new(ParserVersion, sources.Values.ToArray(), diagnostics);
     }
 
+    internal static string NormalizeBaseHeader(string line) =>
+        Regex.Replace(Regex.Replace(line,@"(\b[IVX]+)(\d{2})$", "$1 $2"),@"^(\/ID\s+\d+\s+file\s+\d+)\(\s+(?=\.b\s+)", "$1 survey",RegexOptions.IgnoreCase);
+
+    internal static bool IsScalarTgBase(string text)
+    {
+        bool header=false, columns=false, records=false;
+        using var reader=new StringReader(text);
+        while(reader.ReadLine() is { } raw)
+        {
+            var line=raw.Trim();
+            if(line.Length==0)continue;
+            if(line.StartsWith("/Gem",StringComparison.OrdinalIgnoreCase))
+            {
+                if(!Regex.IsMatch(line,@"^/Gem\s+Systems\s+GSM-19TG\b",RegexOptions.IgnoreCase))return false;
+                if(header && !columns)return false;
+                header=columns=false;
+                continue;
+            }
+            if(line.StartsWith("/ID",StringComparison.OrdinalIgnoreCase))
+            {
+                if(header && !columns)return false;
+                var match=Header.Match(NormalizeBaseHeader(line));
+                if(!match.Success || !match.Groups["type"].Value.Equals("b",StringComparison.OrdinalIgnoreCase))return false;
+                header=true;
+                columns=false;
+            }
+            else if(Regex.IsMatch(line,@"^/(time|X)\b",RegexOptions.IgnoreCase))
+            {
+                if(!header || !Regex.IsMatch(line,@"^/time\s+nT\s+sq$",RegexOptions.IgnoreCase))return false;
+                columns=true;
+            }
+            else if(char.IsDigit(line[0]))
+            {
+                if(!columns || line.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Length!=3)return false;
+                records=true;
+            }
+            else if(line.Contains("survey.g",StringComparison.OrdinalIgnoreCase))return false;
+        }
+        return records && columns;
+    }
+
+    public static IReadOnlyList<GsmRawSession> ReadStaticBase(string path)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        return Parse(File.ReadAllText(path).ReplaceLineEndings("\n"), path, hash, hash, [], default);
+    }
+
     private static IReadOnlyList<GsmRawSession> Parse(string text, string path, string sourceId, string sha,
         List<GsmDiagnostic> diagnostics, CancellationToken cancellation)
     {
@@ -103,6 +150,9 @@ public sealed class GsmGroundInputReader
             {
                 Flush();
                 var match = Header.Match(line);
+                // Some 19TG Base headers have a damaged survey label. Retain the physical header.
+                if(!match.Success && model=="GSM-19TG")
+                    match=Header.Match(NormalizeBaseHeader(line));
                 string type = match.Success ? match.Groups["type"].Value.ToLowerInvariant() : "";
                 DateOnly? date = null;
                 string dateText = "";
@@ -149,7 +199,7 @@ public sealed class GsmGroundInputReader
             record++;
             string[] fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             bool ground = block.Type == "g";
-            bool validModel = ground ? block.Model == "GSM-19TG" : block.Type == "b" && block.Model == "GSM-19T";
+            bool validModel = ground ? block.Model == "GSM-19TG" : block.Type == "b" && (block.Model == "GSM-19T" || block.Model == "GSM-19TG");
             if (!validModel || !block.ValidColumns || fields.Length != (ground ? 8 : 3))
             {
                 diagnostics.Add(new("UNPARSED_DATA_ROW", path, physicalLine, "Unknown device/role, missing column map or wrong field count."));
